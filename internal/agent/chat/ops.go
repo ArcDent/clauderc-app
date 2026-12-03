@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"clauderc/internal/agent"
 	"clauderc/internal/agent/attach"
@@ -394,50 +396,174 @@ func answerSteps(p *protocol.Pending, body protocol.ChatAnswerRequest) ([][]atta
 	return groups, nil
 }
 
-// interrupt sends Esc only while the session works. Otherwise Esc would
-// deny a pending prompt or close a dialog, so nothing is sent.
+// interruptWait is how long the message may take to come back into the
+// input box after Esc, interruptClear how long clearing it may take then.
+const (
+	interruptWait  = 3 * time.Second
+	interruptClear = 2 * time.Second
+)
+
+// interrupt sends Esc only while the session works and shows its input.
+// Before any output, Claude Code can return the message instead of recording
+// an interruption. It then belongs in the device's draft, not the chat.
 func (h *Handler) interrupt(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatInterruptRequest
 	target, err := h.decodeSession(ctx, req, &body)
 	if err != nil {
 		return failWith(req, err)
 	}
-	if target.SessionState(h.currentPending(target) != nil) == protocol.StateWorking {
-		err = h.withTerm(ctx, target, func(t *attach.Term) error {
-			// A prompt may have come up while the terminal was being taken.
-			if awayFromInput(t.View()) {
-				return errPoppedOp
+	var res protocol.ChatInterruptResponse
+	if target.SessionState(false) != protocol.StateWorking || target.Blocked() && h.currentPending(target) != nil {
+		return agent.Reply(req, res)
+	}
+	err = h.withTerm(ctx, target, func(t *attach.Term) error {
+		f := openFollower(h.opts.Source.ClaudeDir, target.SessionID)
+		prompt := interruptPrompt(f)
+		v := t.View()
+		if !inputShown(v) {
+			return errPoppedOp
+		}
+		empty := inputEmpty(v.Text())
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Keep the write and its cleanup together if the request ends mid-write.
+		t, cancel := t.Detached(interruptWait + interruptClear)
+		defer cancel()
+		deadline := time.Now().Add(interruptWait + interruptClear)
+		if err := t.Send(attach.InterruptKeys()); err != nil {
+			return err
+		}
+		if !empty || prompt.UUID == "" || prompt.Text == "" {
+			return nil
+		}
+		previous, _ := interruptMarkers(v.Lines)
+		flat := squash(prompt.Text)
+		promptCount := max(1, screenUserCount(v.Lines, flat))
+		interrupted := func(screen string) bool {
+			lines := strings.Split(screen, "\n")
+			n, latest := interruptMarkers(lines)
+			// When an early interrupt removes the latest prompt, a marker
+			// from an older turn can be the last thing above the input.
+			return latest && (n > previous || screenUserCount(lines, flat) >= promptCount)
+		}
+		matches := func(screen string) bool {
+			return !interrupted(screen) && restoredInputMatches(screen, prompt.Text)
+		}
+		if !t.WaitFor(func(screen string) bool {
+			return interrupted(screen) || restoredInputMatches(screen, prompt.Text)
+		}, interruptWait) || !matches(t.Screen()) {
+			return nil
+		}
+		if _, err := f.Poll(); err != nil || interruptPrompt(f).UUID != prompt.UUID || !matches(t.Screen()) {
+			return nil
+		}
+		clearInput(t, deadline)
+		h.rewound(target, rewindMark{prompt.UUID, f.Last()})
+		res.Restored = prompt.Text
+		return nil
+	})
+	if err != nil {
+		return failWith(req, err)
+	}
+	return agent.Reply(req, res)
+}
+
+// interruptPrompt finds the last sent user message if no output follows it.
+func interruptPrompt(f *transcript.Follower) transcript.Item {
+	if f != nil {
+		for before := int64(0); ; {
+			items, more := f.Page(before, protocol.ChatPageSize)
+			for _, it := range slices.Backward(items) {
+				switch it.Kind {
+				case protocol.ItemAssistant, protocol.ItemTool, protocol.ItemInterrupted:
+					return transcript.Item{}
+				case protocol.ItemUser:
+					if !it.Queued {
+						return it
+					}
+				}
 			}
-			return t.Send(attach.InterruptKeys())
-		})
-		if err != nil {
-			return failWith(req, err)
+			if !more {
+				break
+			}
+			before = items[0].Seq
 		}
 	}
-	return agent.Reply(req, struct{}{})
+	return transcript.Item{}
+}
+
+func interruptMarkers(lines []string) (n int, latest bool) {
+	current := true
+	for _, line := range slices.Backward(lines[:inputRule(lines)]) {
+		if strings.HasPrefix(line, "❯") {
+			current = false
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "⎿"))
+		if line == "Interrupted" || strings.HasPrefix(line, "Interrupted · ") {
+			n++
+			latest = latest || current
+		}
+	}
+	return n, latest
+}
+
+var pasteSummary = regexp.MustCompile(`^\[Pastedtext#[1-9][0-9]*\+([0-9]+)lines\]$`)
+
+func restoredInputMatches(screen, message string) bool {
+	input, ok := inputText(screen)
+	if !ok {
+		return false
+	}
+	shown, full := squash(input), squash(message)
+	if shown == "" {
+		return false
+	}
+	if shown == full {
+		return true
+	}
+	if m := pasteSummary.FindStringSubmatch(shown); m != nil {
+		return m[1] == strconv.Itoa(strings.Count(message, "\n"))
+	}
+	// A long prompt may be clipped. Without an ellipsis, don't match a
+	// short fragment that could be an unrelated draft.
+	if strings.HasSuffix(shown, "…") && restoredQuote(shown, full) {
+		return true
+	}
+	if tail, clipped := strings.CutPrefix(shown, "…"); clipped && tail != "" {
+		return strings.HasSuffix(full, tail)
+	}
+	return utf8.RuneCountInString(shown) >= 24 && (strings.HasPrefix(full, shown) || strings.HasSuffix(full, shown))
 }
 
 // openPicker runs /model and reads the picker. It types nothing off the
 // input or while the picker is open already: the Enter after /model would
 // land on the list and save the default model, or on a prompt and allow it.
-// Once /model went out, every failure leaves with Esc, so the picker is not
-// left open, not even when it shows up late or the request was given up.
+// Once /model went out, Esc closes the picker even if the request was
+// given up, unless another prompt has taken its place.
 func openPicker(t *attach.Term) ([]attach.PickerItem, error) {
 	if err := checkInput(t); err != nil {
 		return nil, err
 	}
 	fail := func(err error) ([]attach.PickerItem, error) {
+		v := t.View()
+		if v.Unreliable {
+			return nil, attach.ErrUnreliableScreen
+		}
+		if !inputShown(v) && !attach.PickerOpen(strings.Join(v.Lines, "\n")) {
+			return nil, errPoppedOp
+		}
 		if cerr := closePanel(t); errors.Is(cerr, attach.ErrUnreliableScreen) {
 			return nil, cerr
 		}
 		return nil, err
 	}
 	keys := attach.OpenModelPickerKeys()
-	if err := t.Send(keys[:len(keys)-1]); err != nil {
+	if err := sendInputKeys(t, keys[:len(keys)-1], errPoppedOp); err != nil {
 		return nil, err
 	}
 	// No Esc for a prompt that came up meanwhile: it would deny it.
-	if awayFromInput(t.View()) {
+	if !inputShown(t.View()) {
 		return nil, errPoppedOp
 	}
 	if err := t.Send(keys[len(keys)-1:]); err != nil {
@@ -566,11 +692,15 @@ var switchableModes = map[protocol.PermissionMode]bool{
 
 // readMode redraws the screen and reads the mode from the status line.
 func readMode(t *attach.Term) (protocol.PermissionMode, bool, error) {
-	if err := t.Send(attach.RedrawKeys()); err != nil {
+	if err := sendInputKeys(t, attach.RedrawKeys(), errPoppedOp); err != nil {
 		return "", false, err
 	}
 	t.WaitQuiet(redrawQuiet, redrawMax)
-	mode, ok := attach.ParseMode(t.Screen())
+	v := t.View()
+	if !inputShown(v) {
+		return "", false, errPoppedOp
+	}
+	mode, ok := attach.ParseMode(strings.Join(v.Lines, "\n"))
 	return mode, ok, nil
 }
 
@@ -583,16 +713,34 @@ func (h *Handler) setPermissionMode(ctx context.Context, req protocol.Envelope) 
 	if !switchableModes[body.Mode] {
 		return agent.Fail(req, protocol.CodeInvalidParams, "这个权限模式不能从设备切换")
 	}
-	err = h.withTerm(ctx, target, func(t *attach.Term) error {
+	err = h.withTerm(ctx, target, func(t *attach.Term) (opErr error) {
 		if err := checkInput(t); err != nil {
 			return err
 		}
+		var beforePress string
+		defer func() {
+			if opErr != nil && beforePress != "" {
+				// The last Shift+Tab may have landed even if its wait was canceled.
+				t, cancel := t.Detached(redrawMax)
+				defer cancel()
+				if errors.Is(opErr, context.Canceled) || errors.Is(opErr, context.DeadlineExceeded) {
+					t.WaitFor(func(screen string) bool { return screen != beforePress }, time.Second)
+				}
+				t.WaitQuiet(redrawQuiet, redrawMax)
+				if mode, ok := attach.ParseMode(t.Screen()); ok {
+					h.setScreenMode(target.ID, mode)
+				}
+			}
+		}()
 		// start is the first mode read; moved is set once another mode shows,
 		// so a press the screen has not caught up with is not a full cycle.
 		var start protocol.PermissionMode
 		moved := false
 		for presses := 0; ; presses++ {
 			mode, ok, err := readMode(t)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err != nil {
 				return err
 			}
@@ -615,9 +763,11 @@ func (h *Handler) setPermissionMode(ctx context.Context, req protocol.Envelope) 
 			}
 			// Shift+Tab on a permission prompt for an edit allows all
 			// edits for the session.
-			if awayFromInput(t.View()) {
+			v := t.View()
+			if !inputShown(v) {
 				return errPoppedOp
 			}
+			beforePress = strings.Join(v.Lines, "\n")
 			if err := t.Send(attach.CycleModeKeys()); err != nil {
 				return err
 			}

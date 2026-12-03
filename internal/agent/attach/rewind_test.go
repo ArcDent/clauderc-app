@@ -85,6 +85,7 @@ func TestParseLongRewindList(t *testing.T) {
 func TestParseRewindOptions(t *testing.T) {
 	for name, want := range map[string]string{
 		"rewind-options.txt":        "> 1 Restore code and conversation|2 Restore conversation|3 Restore code|4 Summarize from here|5 Summarize up to here|6 Never mind",
+		"rewind-options-picked.txt": "1 Restore code and conversation|> 2 Restore conversation|3 Restore code|4 Summarize from here|5 Summarize up to here|6 Never mind",
 		"rewind-options-nocode.txt": "> 1 Restore conversation|2 Summarize from here|3 Summarize up to here|4 Never mind",
 	} {
 		opts, ok := ParseRewindOptions(screenOf(t, name))

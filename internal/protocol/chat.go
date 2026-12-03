@@ -452,6 +452,13 @@ type ChatInterruptRequest struct {
 	SessionID string `json:"sessionId"`
 }
 
+// ChatInterruptResponse reports whether Claude Code restored the interrupted message.
+type ChatInterruptResponse struct {
+	// Restored is the original message Claude Code put back in the input box
+	// after an interrupt before any model output. The device puts it in the draft.
+	Restored string `json:"restored,omitempty"`
+}
+
 // ChatModelsRequest asks for the models of the session's /model picker.
 type ChatModelsRequest struct {
 	SessionID string `json:"sessionId"`

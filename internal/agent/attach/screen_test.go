@@ -187,3 +187,46 @@ func TestViewCursorCountsCharacters(t *testing.T) {
 		t.Errorf("after two wide characters and a: %+v, want col 3", v)
 	}
 }
+
+func TestScreenSuggestion(t *testing.T) {
+	const prompt = "❯ "
+	const suggestion = "只回复 FOUR"
+	const rule = "────────"
+	for _, c := range []struct {
+		name, input, cursor, want, next string
+	}{
+		{"suggestion", "\x1b[2m" + suggestion, "3", prompt, rule},
+		{"wrapped", "\x1b[2m只回复\r\x1b[1B FOUR", "3", prompt, ""},
+		{"indexed color", "\x1b[38;5;2m" + suggestion, "3", prompt + suggestion, rule},
+		{"truecolor", "\x1b[48;2;2;2;2;58:5:2m" + suggestion, "3", prompt + suggestion, rule},
+		{"cursor at end", "\x1b[2m" + suggestion, "14", prompt + suggestion, rule},
+		{"mixed text", "\x1b[2m只回复\x1b[22m FOUR", "3", prompt + suggestion, rule},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := attach.NewScreen(5, 20)
+			s.Write([]byte(rule + "\r\x1b[1B\x1b[39m" + prompt + c.input + "\r\x1b[1B\x1b[22m\x1b[38;5;244m" + rule + "\r\x1b[1Bordinary\x1b[2;" + c.cursor + "H"))
+			text := s.Text()
+			if lines := strings.Split(text, "\n"); lines[1] != c.want || lines[2] != c.next || !strings.Contains(text, "\nordinary") {
+				t.Errorf("screen text = %q, want prompt %q, next line %q and ordinary text", text, c.want, c.next)
+			}
+			v := s.View()
+			if v.Text() != text {
+				t.Errorf("view text = %q, want %q", v.Text(), text)
+			}
+			visible := v.Lines
+			if c.name == "wrapped" {
+				if visible[1] != prompt+"只回复" || visible[2] != " FOUR" {
+					t.Errorf("visible lines = %q", visible)
+				}
+			} else if visible[1] != prompt+suggestion {
+				t.Errorf("visible prompt = %q", visible[1])
+			}
+			if c.name == "suggestion" {
+				s.Write([]byte("\x1b[?2026h\x1b[2J\x1b[Hredrawing"))
+				if frozen := s.View(); !frozen.Unreliable || frozen.Text() != text || s.Text() != text || frozen.Lines[1] != visible[1] {
+					t.Errorf("frozen view = %+v, text = %q", frozen, s.Text())
+				}
+			}
+		})
+	}
+}

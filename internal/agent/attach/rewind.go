@@ -32,6 +32,9 @@ import (
 //	    5. Summarize up to here
 //	    6. Never mind
 //
+// Enter on one marks it with "✔" in place of the cursor until the panel
+// closes, which can take most of a second.
+//
 // A list longer than the screen scrolls, keeping the cursor in sight, and
 // says how many rows are out of sight above and below it:
 //
@@ -151,7 +154,8 @@ func ParseRewindOptions(screen string) ([]RewindOption, bool) {
 			for _, d := range m[2] {
 				n = n*10 + int(d-'0')
 			}
-			opts = append(opts, RewindOption{Number: n, Label: m[3], Cursor: m[1] == "❯ "})
+			label, picked := strings.CutSuffix(m[3], " ✔")
+			opts = append(opts, RewindOption{Number: n, Label: label, Cursor: picked || m[1] == "❯ "})
 		}
 	}
 	return opts, len(opts) > 0

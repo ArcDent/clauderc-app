@@ -60,10 +60,10 @@ func screenActivity(lines []string) string {
 // toolBlock matches the first line of a tool call or a folded group of
 // them, which are not reply text: "⏺ Bash(ls)", "⏺ Read 2 files (ctrl+o to
 // expand)".
-var toolBlock = regexp.MustCompile(`^⏺ ([\w.:-]+\(|.*\(ctrl\+o to expand\))`)
+var toolBlock = regexp.MustCompile(`^[⏺●] ([\w.:-]+\(|.*\(ctrl\+o to expand\))`)
 
 // screenPartial returns the reply Claude Code is drawing on screen: the
-// last block that starts with "⏺" after the last prompt line, up to the
+// last block that starts with "⏺" or "●" after the last prompt line, up to the
 // status line, a run of two blank lines outside code, or the input box.
 // The bool distinguishes reaching a user prompt from a missing reply.
 func screenPartial(lines []string, previous string, endFenced bool) (partial string, atPrompt, fenced bool) {
@@ -77,7 +77,7 @@ func screenPartial(lines []string, previous string, endFenced bool) (partial str
 		if strings.HasPrefix(lines[i], "❯") {
 			return "", true, false
 		}
-		if strings.HasPrefix(lines[i], "⏺") {
+		if strings.HasPrefix(lines[i], "⏺") || strings.HasPrefix(lines[i], "●") {
 			start = i
 			break
 		}
@@ -101,7 +101,7 @@ func formatScreenReply(block []string, marked, fenced bool) (string, bool) {
 	var lastLiteral, paragraphBreak bool
 	for i, l := range block {
 		if i == 0 && marked {
-			l = strings.TrimPrefix(strings.TrimPrefix(l, "⏺"), " ")
+			l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(l, "⏺"), "●"), " ")
 		} else {
 			if l != "" && !strings.HasPrefix(l, "  ") && !strings.HasPrefix(l, "\t") {
 				break

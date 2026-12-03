@@ -176,9 +176,10 @@ func IsPanelCommand(text string) bool {
 // chat.send reports it undelivered. The second group first showed in a
 // 2.1.330 session logged in with a claude.ai account: they open account
 // dialogs or the browser, hand work to Chrome, the desktop app, Slack,
-// GitHub or a cloud session, or toggle voice input on the target. The last
-// group are Claude Code's own skills that its skill listing leaves out; a
-// background session's popup only shows them in --safe-mode.
+// GitHub or a cloud session, or toggle voice input on the target; /access
+// joined them in 2.1.335. The last group are Claude Code's own skills that
+// its skill listing leaves out; a background session's popup only shows
+// them in --safe-mode.
 var UnofferedCommands = []string{
 	"advisor", "auto-mode-setup", "autocompact", "background", "branch", "btw", "bug", "cd", "color",
 	"copy", "design-login", "exit", "export", "fast", "feedback", "focus",
@@ -186,7 +187,7 @@ var UnofferedCommands = []string{
 	"memory", "mobile", "output-style", "powerup", "radio",
 	"release-notes", "resume", "sandbox", "scroll-speed", "skill-doctor",
 	"stickers", "stop", "terminal-setup", "theme", "tui", "workflows",
-	"artifacts", "autofix-pr", "chrome", "desktop", "install-github-app",
+	"access", "artifacts", "autofix-pr", "chrome", "desktop", "install-github-app",
 	"install-slack-app", "privacy-settings", "rate-limit-options",
 	"remote-control", "remote-env", "send-to-project", "ship", "teleport",
 	"ultrareview", "upgrade", "usage-credits", "voice", "web-setup",
