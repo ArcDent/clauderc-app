@@ -41,7 +41,7 @@ class ImageCache(
 }
 
 /** Decodes [b] at a power-of-two scale that keeps its longest side within 4096 pixels. */
-private fun decodeFitting(b: ByteArray): ImageBitmap? {
+internal fun decodeFitting(b: ByteArray): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(b, 0, b.size, bounds)
     var sample = 1

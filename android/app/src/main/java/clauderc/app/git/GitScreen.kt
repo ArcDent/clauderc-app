@@ -5,14 +5,21 @@ import clauderc.app.ui.components.smallButtonTint
 import clauderc.app.ui.components.CardCorner
 import clauderc.app.ui.components.FieldLabel
 import clauderc.app.ui.components.LocalMorphClose
+import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.PlateClipShape
 import clauderc.app.ui.components.PlateSweep
 import clauderc.app.ui.components.UnderlineField
+import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.components.plateBox
 import clauderc.app.ui.components.plateHardShadow
 import clauderc.app.ui.components.plateStamp
 import clauderc.app.ui.components.plateSweepFill
+import clauderc.app.ui.components.growSwap
+import clauderc.app.ui.components.rememberGrowSwap
+import clauderc.app.ui.components.rememberLoadReveal
+import clauderc.app.ui.components.rememberSwapIn
+import clauderc.app.ui.components.swapIn
 import clauderc.app.ui.components.tileSurface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -80,6 +87,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -227,6 +235,26 @@ fun GitScreen(
             active.firstVisibleItemIndex > 0 || active.firstVisibleItemScrollOffset > tileScrollPx
         }
     }
+    val gitLoading = dir != null && !state.notRepo && state.loading && state.status == null && state.commits.isEmpty()
+    val loadReveal = rememberLoadReveal(loading = gitLoading, ready = !gitLoading && dir != null)
+    var hadMachine by remember { mutableStateOf(currentMachineId != null) }
+    val machineSwap = rememberSwapIn(key = currentMachineId, shift = true, enabled = hadMachine)
+    if (currentMachineId != null && !hadMachine) hadMachine = true
+    val tabGrow = rememberGrowSwap()
+    LaunchedEffect(currentMachineId, dir) { tabGrow.clear() }
+    var tapTargetTab by remember(currentMachineId, dir) { mutableStateOf<GitTab?>(null) }
+    var lastTab by remember(currentMachineId, dir) { mutableStateOf(state.tab) }
+    var tabSwapGen by remember(currentMachineId, dir) { mutableIntStateOf(0) }
+    if (state.tab != lastTab) {
+        if (state.tab != tapTargetTab) {
+            tabGrow.clear()
+            tabSwapGen++
+        }
+        tapTargetTab = null
+        lastTab = state.tab
+    }
+    val tabSwap = rememberSwapIn(key = tabSwapGen, shift = true, enabled = !gitLoading && !tabGrow.running)
+    val hasChanges = state.status?.let { it.staged.isNotEmpty() || it.unstaged.isNotEmpty() } == true
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -264,42 +292,115 @@ fun GitScreen(
                     onOpenPending = onOpenPending,
                 )
             }
-            when {
-                dir == null -> Empty("还没有目录", null, "选择目录") { sheet = GitSheet.Repo() }
-                state.notRepo -> Empty("不是 git 仓库", shortPath(dir), "换一个目录") { sheet = GitSheet.Repo() }
-                else -> Column(Modifier.weight(1f).fillMaxWidth()) {
-                    Tabs(state, actions.onTab, clearHaze)
-                    BranchBar(state) { rect -> actions.onLoadBranches(); sheet = GitSheet.Branches(rect) }
-                    if (state.loading && state.status == null && state.commits.isEmpty()) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
-                    } else if (ui == UiStyle.Plate) {
-                        // 印版: leaving pane wipes out to the right while the new pane prints in from the left.
-                        AnimatedContent(
-                            targetState = state.tab,
-                            modifier = Modifier.weight(1f),
-                            transitionSpec = {
-                                fadeIn(tween(510), initialAlpha = 0.999f)
-                                    .togetherWith(fadeOut(tween(210), targetAlpha = 0.999f))
+            Box(Modifier.weight(1f).fillMaxWidth().swapIn(machineSwap)) {
+                when {
+                    dir == null -> Empty("还没有目录", null, "选择目录", Modifier.swapIn(loadReveal)) { sheet = GitSheet.Repo() }
+                    state.notRepo -> Empty("不是 git 仓库", shortPath(dir), "换一个目录", Modifier.swapIn(loadReveal)) { sheet = GitSheet.Repo() }
+                    else -> Column(Modifier.fillMaxSize()) {
+                        Tabs(
+                            state = state,
+                            onTab = actions.onTab,
+                            clearHaze = clearHaze,
+                            onInkTab = { next, at ->
+                                if (next != state.tab) {
+                                    tapTargetTab = next
+                                    tabGrow.start(at) { actions.onTab(next) }
+                                } else if (tabGrow.cancelPending()) {
+                                    tapTargetTab = null
+                                }
                             },
-                            label = "plateGitPanes",
-                        ) { tab ->
-                            val leftClip by transition.animateFloat(
-                                transitionSpec = { tween(210, easing = Motion.inkEaseIn) },
-                                label = "platePaneWipe",
-                            ) { st -> if (st == EnterExitState.PostExit) 1f else 0f }
-                            val rightClip by transition.animateFloat(
-                                transitionSpec = { tween(420, delayMillis = 90, easing = Motion.plateEasePress) },
-                                label = "platePanePrint",
-                            ) { st -> if (st == EnterExitState.PreEnter) 0f else 1f }
-                            val paneShape = remember { PlateClipShape({ leftClip }, { rightClip }) }
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        clip = leftClip > 0.001f || rightClip < 0.999f
-                                        shape = paneShape
-                                    },
-                            ) {
+                        )
+                        BranchBar(state) { rect -> actions.onLoadBranches(); sheet = GitSheet.Branches(rect) }
+                        if (gitLoading) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
+                        } else if (ui == UiStyle.Plate) {
+                            // 印版: leaving pane wipes out to the right while the new pane prints in from the left.
+                            AnimatedContent(
+                                targetState = state.tab,
+                                modifier = Modifier.weight(1f),
+                                transitionSpec = {
+                                    fadeIn(tween(510), initialAlpha = 0.999f)
+                                        .togetherWith(fadeOut(tween(210), targetAlpha = 0.999f))
+                                },
+                                label = "plateGitPanes",
+                            ) { tab ->
+                                val leftClip by transition.animateFloat(
+                                    transitionSpec = { tween(210, easing = Motion.inkEaseIn) },
+                                    label = "platePaneWipe",
+                                ) { st -> if (st == EnterExitState.PostExit) 1f else 0f }
+                                val rightClip by transition.animateFloat(
+                                    transitionSpec = { tween(420, delayMillis = 90, easing = Motion.plateEasePress) },
+                                    label = "platePanePrint",
+                                ) { st -> if (st == EnterExitState.PreEnter) 0f else 1f }
+                                val paneShape = remember { PlateClipShape({ leftClip }, { rightClip }) }
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            clip = leftClip > 0.001f || rightClip < 0.999f
+                                            shape = paneShape
+                                        },
+                                ) {
+                                    if (tab == GitTab.Log) {
+                                        Timeline(state, actions, timelineList)
+                                    } else {
+                                        StatusPage(
+                                            state = state,
+                                            actions = actions,
+                                            changesList = changesList,
+                                            pendingCount = pendingCount,
+                                            clearHaze = clearHaze,
+                                            onNeedStage = { snack.show("先点右侧 + 暂存要提交的文件") },
+                                            onOpenCommit = { rect -> sheet = GitSheet.Commit(rect) },
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (ui == UiStyle.Ink) {
+                            // 浮墨: commit bar sits outside GrowSwap so only the list pane expands from the tap.
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .swapIn(loadReveal)
+                                        .swapIn(tabSwap)
+                                        .growSwap(tabGrow, c.bg, c.fg),
+                                ) {
+                                    if (state.tab == GitTab.Log) {
+                                        Timeline(state, actions, timelineList)
+                                    } else {
+                                        StatusPage(
+                                            state = state,
+                                            actions = actions,
+                                            changesList = changesList,
+                                            pendingCount = pendingCount,
+                                            clearHaze = clearHaze,
+                                            showCommitBar = false,
+                                        )
+                                    }
+                                }
+                                GitCommitBarOverlay(
+                                    visible = state.tab == GitTab.Status && hasChanges,
+                                    state = state,
+                                    pendingCount = pendingCount,
+                                    clearHaze = clearHaze,
+                                    onNeedStage = { snack.show("先点右侧 + 暂存要提交的文件") },
+                                    onOpenCommit = { rect -> sheet = GitSheet.Commit(rect) },
+                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                )
+                            }
+                        } else {
+                            // The two tabs swap like the top-level pages: a 24dp shift and a fade.
+                            val shift = with(LocalDensity.current) { 24.dp.roundToPx() }
+                            AnimatedContent(
+                                targetState = state.tab,
+                                modifier = Modifier.weight(1f).swapIn(loadReveal),
+                                transitionSpec = {
+                                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                    Motion.tabIn(shift, dir).togetherWith(Motion.tabOut(shift, dir))
+                                },
+                                label = "gitTabs",
+                            ) { tab ->
                                 if (tab == GitTab.Log) {
                                     Timeline(state, actions, timelineList)
                                 } else {
@@ -313,32 +414,6 @@ fun GitScreen(
                                         onOpenCommit = { rect -> sheet = GitSheet.Commit(rect) },
                                     )
                                 }
-                            }
-                        }
-                    } else {
-                        // The two tabs swap like the top-level pages: a 24dp shift and a fade.
-                        val shift = with(LocalDensity.current) { 24.dp.roundToPx() }
-                        AnimatedContent(
-                            targetState = state.tab,
-                            modifier = Modifier.weight(1f),
-                            transitionSpec = {
-                                val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                                Motion.tabIn(shift, dir).togetherWith(Motion.tabOut(shift, dir))
-                            },
-                            label = "gitTabs",
-                        ) { tab ->
-                            if (tab == GitTab.Log) {
-                                Timeline(state, actions, timelineList)
-                            } else {
-                                StatusPage(
-                                    state = state,
-                                    actions = actions,
-                                    changesList = changesList,
-                                    pendingCount = pendingCount,
-                                    clearHaze = clearHaze,
-                                    onNeedStage = { snack.show("先点右侧 + 暂存要提交的文件") },
-                                    onOpenCommit = { rect -> sheet = GitSheet.Commit(rect) },
-                                )
                             }
                         }
                     }
@@ -373,7 +448,6 @@ fun GitScreen(
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
-        val hasChanges = state.status?.let { it.staged.isNotEmpty() || it.unstaged.isNotEmpty() } == true
         val snackBottom = when {
             state.tab == GitTab.Status && hasChanges -> if (ui == UiStyle.Clear && pendingCount > 0) 208.dp else 154.dp
             ui == UiStyle.Clear && pendingCount > 0 -> 148.dp
@@ -384,15 +458,27 @@ fun GitScreen(
 
     when (val s = sheet) {
         is GitSheet.Repo -> ClaudercSheet(onDismiss = { sheet = null }, anchor = s.anchor, fromTop = s.fromTop) {
+            val close = inkMorphClose()
             SheetHead("最近的目录")
             if (state.dirs.isEmpty()) {
                 Text("目标机上还没有最近用过的目录", Modifier.padding(horizontal = Clauderc.spacing.page), color = c.fg3, fontSize = Clauderc.fontSizes.label)
             }
             state.dirs.forEach { d ->
-                MenuItem(baseName(d), onClick = { sheet = null; actions.onPickDir(d) }, icon = Symbols.Folder, supporting = shortPath(d), supportingMono = true, checked = d == dir)
+                MenuItem(
+                    baseName(d),
+                    onClick = {
+                        if (close != null) close { actions.onPickDir(d) }
+                        else { sheet = null; actions.onPickDir(d) }
+                    },
+                    icon = Symbols.Folder,
+                    supporting = shortPath(d),
+                    supportingMono = true,
+                    checked = d == dir,
+                )
             }
         }
         is GitSheet.Branches -> ClaudercSheet(onDismiss = { sheet = null }, anchor = s.anchor, fromTop = ui == UiStyle.Ink) {
+            val close = inkMorphClose()
             SheetHead("切换分支")
             val b = state.branches
             if (b == null) {
@@ -400,13 +486,29 @@ fun GitScreen(
             } else {
                 SheetSection("本地")
                 b.local.forEach { name ->
-                    MenuItem(name, onClick = { sheet = null; if (name != b.current) actions.onRequest(GitOp.Switch(name)) }, mono = true, checked = name == b.current)
+                    MenuItem(
+                        name,
+                        onClick = {
+                            val go = { if (name != b.current) actions.onRequest(GitOp.Switch(name)) }
+                            if (close != null) close(go) else { sheet = null; go() }
+                        },
+                        mono = true,
+                        checked = name == b.current,
+                    )
                 }
                 val remoteOnly = b.remote.filter { r -> r.name !in b.local && r.name != "HEAD" }
                 if (remoteOnly.isNotEmpty()) {
                     SheetSection("只在远端")
                     remoteOnly.forEach { r ->
-                        MenuItem("${r.remote}/${r.name}", onClick = { sheet = null; actions.onRequest(GitOp.Switch(r.name)) }, mono = true, supporting = "在本地创建 ${r.name} 并跟踪")
+                        MenuItem(
+                            "${r.remote}/${r.name}",
+                            onClick = {
+                                val go = { actions.onRequest(GitOp.Switch(r.name)) }
+                                if (close != null) close(go) else { sheet = null; go() }
+                            },
+                            mono = true,
+                            supporting = "在本地创建 ${r.name} 并跟踪",
+                        )
                     }
                 }
             }
@@ -423,40 +525,69 @@ fun GitScreen(
     }
 
     when (val confirm = state.confirm) {
-        is GitConfirm.Busy -> ClaudercDialog(
-            onDismiss = actions.onDismissConfirm,
-            title = busyTitle(confirm.unsure),
-            text = busyText(confirm.sessionName, confirm.unsure, baseName(confirm.dir), confirm.op.verb),
-            buttons = {
-                TextAction("取消", onClick = actions.onDismissConfirm)
-                TextAction("仍然${confirm.op.verb}", onClick = actions.onConfirm)
-            },
-        )
-        is GitConfirm.Upstream -> ClaudercDialog(
-            onDismiss = actions.onDismissConfirm,
-            title = "${confirm.branch} 还没有上游",
-            body = {
-                Text(
-                    buildAnnotatedString {
-                        append("推送到 ")
-                        withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)) { append("origin/${confirm.branch}") }
-                        append(" 并设为上游。")
-                    },
-                    fontSize = Clauderc.fontSizes.label,
-                    color = c.fg2,
-                    lineHeight = 1.65.em,
-                )
-            },
-            buttons = {
-                TextAction("取消", onClick = actions.onDismissConfirm)
-                TextAction("推送", onClick = actions.onConfirm)
-            },
-        )
+        is GitConfirm.Busy -> {
+            var confirming by remember(confirm) { mutableStateOf(false) }
+            ClaudercDialog(
+                onDismiss = { if (!confirming) actions.onDismissConfirm() },
+                title = busyTitle(confirm.unsure),
+                text = busyText(confirm.sessionName, confirm.unsure, baseName(confirm.dir), confirm.op.verb),
+                buttons = {
+                    val close = inkMorphClose()
+                    val isClosing = LocalMorphClosing.current
+                    TextAction("取消", onClick = { close?.invoke(null) ?: actions.onDismissConfirm() })
+                    TextAction("仍然${confirm.op.verb}", onClick = {
+                        if (close != null) {
+                            if (!isClosing()) {
+                                confirming = true
+                                close(actions.onConfirm)
+                            }
+                        } else {
+                            actions.onConfirm()
+                        }
+                    })
+                },
+            )
+        }
+        is GitConfirm.Upstream -> {
+            var confirming by remember(confirm) { mutableStateOf(false) }
+            ClaudercDialog(
+                onDismiss = { if (!confirming) actions.onDismissConfirm() },
+                title = "${confirm.branch} 还没有上游",
+                body = {
+                    Text(
+                        buildAnnotatedString {
+                            append("推送到 ")
+                            withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)) { append("origin/${confirm.branch}") }
+                            append(" 并设为上游。")
+                        },
+                        fontSize = Clauderc.fontSizes.label,
+                        color = c.fg2,
+                        lineHeight = 1.65.em,
+                    )
+                },
+                buttons = {
+                    val close = inkMorphClose()
+                    val isClosing = LocalMorphClosing.current
+                    TextAction("取消", onClick = { close?.invoke(null) ?: actions.onDismissConfirm() })
+                    TextAction("推送", onClick = {
+                        if (close != null) {
+                            if (!isClosing()) {
+                                confirming = true
+                                close(actions.onConfirm)
+                            }
+                        } else {
+                            actions.onConfirm()
+                        }
+                    })
+                },
+            )
+        }
         null -> Unit
     }
 
     state.failure?.let { f ->
         ClaudercSheet(onDismiss = actions.onDismissFailure) {
+            val close = inkMorphClose()
             SheetHead(f.title, f.text)
             Text(
                 buildAnnotatedString {
@@ -477,7 +608,7 @@ fun GitScreen(
             )
             Text("时间线和改动已刷新", Modifier.padding(start = Clauderc.spacing.page, top = Clauderc.spacing.sp3), fontSize = Clauderc.fontSizes.caption, color = c.fg3)
             Row(Modifier.fillMaxWidth().padding(start = Clauderc.spacing.sp3, end = Clauderc.spacing.sp3, top = Clauderc.spacing.sp3), horizontalArrangement = Arrangement.End) {
-                TextAction("好", onClick = actions.onDismissFailure)
+                TextAction("好", onClick = { close?.invoke(null) ?: actions.onDismissFailure() })
             }
         }
     }
@@ -741,10 +872,10 @@ private fun TileGitHeader(
 }
 
 @Composable
-private fun Empty(title: String, path: String?, button: String, onClick: () -> Unit) {
+private fun Empty(title: String, path: String?, button: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Clauderc.colors
     Column(
-        Modifier.fillMaxSize().padding(Clauderc.spacing.sp8),
+        modifier.fillMaxSize().padding(Clauderc.spacing.sp8),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp3, Alignment.CenterVertically),
     ) {
@@ -756,7 +887,12 @@ private fun Empty(title: String, path: String?, button: String, onClick: () -> U
 }
 
 @Composable
-private fun Tabs(state: GitUiState, onTab: (GitTab) -> Unit, clearHaze: HazeState? = null) {
+private fun Tabs(
+    state: GitUiState,
+    onTab: (GitTab) -> Unit,
+    clearHaze: HazeState? = null,
+    onInkTab: ((GitTab, Offset) -> Unit)? = null,
+) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val ui = Clauderc.style
@@ -765,7 +901,10 @@ private fun Tabs(state: GitUiState, onTab: (GitTab) -> Unit, clearHaze: HazeStat
         InkBrushTabs(
             labels = listOf("时间线" to null, "改动" to count?.takeIf { it > 0 }?.toString()),
             selected = if (state.tab == GitTab.Log) 0 else 1,
-            onSelect = { onTab(if (it == 0) GitTab.Log else GitTab.Status) },
+            onSelect = { idx, at ->
+                val next = if (idx == 0) GitTab.Log else GitTab.Status
+                onInkTab?.invoke(next, at) ?: onTab(next)
+            },
         )
         return
     }
@@ -1205,6 +1344,7 @@ private fun StatusPage(
     clearHaze: HazeState? = null,
     onNeedStage: () -> Unit = {},
     onOpenCommit: (Rect?) -> Unit = {},
+    showCommitBar: Boolean = true,
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
@@ -1310,30 +1450,55 @@ private fun StatusPage(
                 }
             }
         }
-        val barBottom by animateDpAsState(
-            targetValue = when {
-                ui == UiStyle.Clear && pendingCount > 0 -> 148.dp
-                ui == UiStyle.Plate -> 86.dp
-                else -> 92.dp
-            },
-            animationSpec = Motion.enter(),
-            label = "gitCommitBarBottom",
-        )
-        AnimatedVisibility(
-            visible = hasFiles,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = barBottom),
-            enter = fadeIn(Motion.enter()) + slideInVertically(Motion.enter()) { it / 3 },
-            exit = fadeOut(Motion.exit()) + slideOutVertically(Motion.exit()) { it / 3 },
-        ) {
-            CommitCapsuleBar(
-                draft = state.message,
-                ready = staged.isNotEmpty() && !state.running,
-                hasStaged = staged.isNotEmpty(),
+        if (showCommitBar) {
+            GitCommitBarOverlay(
+                visible = hasFiles,
+                state = state,
+                pendingCount = pendingCount,
                 clearHaze = clearHaze,
                 onNeedStage = onNeedStage,
                 onOpenCommit = onOpenCommit,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+    }
+}
+
+@Composable
+private fun GitCommitBarOverlay(
+    visible: Boolean,
+    state: GitUiState,
+    pendingCount: Int,
+    clearHaze: HazeState?,
+    onNeedStage: () -> Unit,
+    onOpenCommit: (Rect?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ui = Clauderc.style
+    val staged = state.status?.staged.orEmpty()
+    val barBottom by animateDpAsState(
+        targetValue = when {
+            ui == UiStyle.Clear && pendingCount > 0 -> 148.dp
+            ui == UiStyle.Plate -> 86.dp
+            else -> 92.dp
+        },
+        animationSpec = Motion.enter(),
+        label = "gitCommitBarBottom",
+    )
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier.navigationBarsPadding().padding(bottom = barBottom),
+        enter = fadeIn(Motion.enter()) + slideInVertically(Motion.enter()) { it / 3 },
+        exit = fadeOut(Motion.exit()) + slideOutVertically(Motion.exit()) { it / 3 },
+    ) {
+        CommitCapsuleBar(
+            draft = state.message,
+            ready = staged.isNotEmpty() && !state.running,
+            hasStaged = staged.isNotEmpty(),
+            clearHaze = clearHaze,
+            onNeedStage = onNeedStage,
+            onOpenCommit = onOpenCommit,
+        )
     }
 }
 

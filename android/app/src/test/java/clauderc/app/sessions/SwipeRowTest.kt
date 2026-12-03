@@ -10,6 +10,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.cancel
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -19,6 +20,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeDown
@@ -147,6 +150,7 @@ class SwipeRowTest {
         compose.onNode(hasText("打断当前任务", substring = true)).assertIsDisplayed()
         assertTrue(stopped.isEmpty())
         compose.onNode(hasText("停止") and !hasText("「", substring = true)).performClick()
+        compose.waitForIdle()
         assertEquals(listOf("s-work"), stopped)
     }
 
@@ -157,7 +161,8 @@ class SwipeRowTest {
         compose.onNodeWithText("移出「landing 页」？").assertIsDisplayed()
         compose.mainClock.autoAdvance = false
         compose.onNode(hasText("移出") and !hasText("「", substring = true) and !hasTestTag("swipeAction")).performClick()
-        compose.mainClock.advanceTimeBy(100)
+        // Wait for 浮墨's confirm dialog to finish its morph exit before the row starts folding away.
+        compose.mainClock.advanceTimeBy(430)
         val h = heightOf(compose.onNodeWithTag("leaving:s-stop"))
         compose.mainClock.advanceTimeBy(64)
         assertTrue("folding: ${heightOf(compose.onNodeWithTag("leaving:s-stop"))} < $h", heightOf(compose.onNodeWithTag("leaving:s-stop")) in 1 until h)
@@ -165,6 +170,77 @@ class SwipeRowTest {
         compose.mainClock.advanceTimeBy(1_000)
         assertEquals(listOf("s-stop"), removed)
         compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun aDrawerDirectorySwitchDoesNotConsumeTheFirstSessionTap() {
+        val sessions = listOf(
+            session("a", "会话 A", SessionState.Working, "default", cwd = "/repo/alpha"),
+            session("b", "会话 B", SessionState.Working, "default", cwd = "/repo/beta"),
+        )
+        val state = sessionsState().copy(groups = groupSessions(sampleSessions.copy(sessions = sessions), emptyMap()))
+        var dir by mutableStateOf<String?>("/repo/alpha")
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                SessionsScreen(
+                    state = state, onRefresh = {}, onOpenChat = { opened += it.id }, onCreate = {},
+                    onRename = { _, _ -> }, onStop = {}, onRemove = {}, dirFilter = dir,
+                    onSelectDirFilter = { dir = it }, initialInkTab = InkListTab.All,
+                )
+            }
+        }
+        slide("a")
+        assertEquals(1, actionOf("a"))
+        compose.onNodeWithTag("inkDrawerButton").performClick()
+        compose.onNode(hasText("beta") and hasAnyAncestor(hasTestTag("inkDrawer"))).performClick()
+        compose.waitForIdle()
+        row("b").performTouchInput { click(center) }
+        assertEquals(listOf("b"), opened)
+    }
+
+    @Test fun removingAndForgettingStillFinishWhenRowsScrollAwayInEveryStyle() {
+        val extras = (1..20).map { i -> session("extra-$i", "会话 $i", SessionState.Working, "default", cwd = "/repo/$i") }
+        val list = sampleSessions.copy(sessions = listOf(sampleSessions.sessions.first { it.id == "s-stop" }) + extras)
+        val state = sessionsState().copy(groups = groupSessions(list, emptyMap()))
+        var style by mutableStateOf(UiStyle.Ink)
+        var show by mutableStateOf(true)
+        val forgotten = mutableListOf<String>()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = style) {
+                if (show) SessionsScreen(
+                    state = state, onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> },
+                    onStop = {}, onRemove = { removed += it.id }, onForget = { forgotten += it.profile.id },
+                    initialInkTab = InkListTab.All,
+                )
+            }
+        }
+        val scroll = compose.onNodeWithTag("sessionList")
+        for (look in UiStyle.entries) {
+            for (forget in listOf(false, true)) {
+                compose.mainClock.autoAdvance = true
+                compose.runOnUiThread { style = look; show = true }
+                val rowTag = if (forget) "forgetProfile:anyrouter.top" else "sessionRow:s-stop"
+                scroll.performScrollToNode(hasTestTag(rowTag))
+                if (forget) compose.onNodeWithTag(rowTag).performClick() else {
+                    slide("s-stop")
+                    compose.onNodeWithContentDescription("移出").performClick()
+                }
+                compose.waitForIdle()
+                compose.mainClock.autoAdvance = false
+                val button = if (forget) "删除" else "移出"
+                val sent = if (forget) forgotten else removed
+                val before = sent.size
+                compose.onNode(hasText(button) and !hasTestTag("swipeAction")).performClick()
+                if (look == UiStyle.Ink) compose.mainClock.advanceTimeBy(384)
+                else compose.mainClock.advanceTimeBy(32)
+                assertEquals("not sent while $look folds the row", before, sent.size)
+                scroll.performScrollToIndex(0)
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals(before + 1, sent.size)
+                compose.runOnUiThread { show = false }
+                compose.mainClock.advanceTimeBy(600)
+                assertEquals(before + 1, sent.size)
+            }
+        }
     }
 
     private fun heightOf(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().size.height

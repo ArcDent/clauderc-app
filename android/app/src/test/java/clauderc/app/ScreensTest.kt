@@ -66,6 +66,7 @@ import clauderc.app.chat.ChatScreen
 import clauderc.app.chat.ChatUiState
 import clauderc.app.chat.ImageViewer
 import clauderc.app.chat.ToolThumb
+import clauderc.app.chat.ViewerImages
 import clauderc.app.chat.Viewing
 import clauderc.app.data.AccentChoice
 import clauderc.app.data.Appearance
@@ -440,7 +441,7 @@ class ScreensTest {
         shot("05d-chat-images-tile", look = UiStyle.Tile) { ChatScreen(pictures, ChatActions()) }
         val shotImage = pictures.items.first { it.tool?.toolUseId == "t1" }.tool!!.result!!.images!!.single()
         val shotWhole = java.util.Base64.getDecoder().decode(shotImage.thumb!!)
-        shot("05e-viewer") { Box { ChatScreen(pictures, ChatActions()); ImageViewer(Viewing(shotImage, null), shotWhole, false) {} } }
+        shot("05e-viewer") { Box { ChatScreen(pictures, ChatActions()); ImageViewer(ViewerImages(listOf(Viewing(shotImage, null))), wholeOf = { shotWhole }, failedOf = { false }, onClosed = {}) } }
         val permission = chat.copy(pending = Pending("t3", PendingKind.PERMISSION, "Bash", buildJsonObject { put("command", "go vet ./... && go test ./internal/protocol/...") }))
         shot("06-chat-permission") { ChatScreen(permission, ChatActions()) }
         shot("06-chat-permission-dark", isDark = true) { ChatScreen(permission, ChatActions()) }

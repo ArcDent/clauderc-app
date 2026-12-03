@@ -1,5 +1,8 @@
 package clauderc.app.ui.theme
 
+import android.animation.ValueAnimator
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
@@ -27,14 +30,17 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,13 +65,38 @@ object Motion {
     fun <T> exit(): FiniteAnimationSpec<T> = tween(t.durS, easing = t.easeEmphIn)
     fun <T> fade(): FiniteAnimationSpec<T> = tween(t.durS)
 
-    /** 浮墨's signature curves (demo.html --goo / --ease / --ease-in). */
+    /** 浮墨's signature curves (demo.html --goo / --ease / --ease-in / --grow-*). */
     val inkGoo: Easing = CubicBezierEasing(0.34f, 1.24f, 0.64f, 1f)
     val inkEase: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val inkEaseIn: Easing = CubicBezierEasing(0.55f, 0f, 0.85f, 0.35f)
+    val inkGrowEase: Easing = CubicBezierEasing(0.35f, 0f, 0.15f, 1f)
     const val INK_MORPH_OPEN_MS = 460
     const val INK_MORPH_CLOSE_MS = 280
     const val INK_MORPH_RESIZE_MS = 360
+    const val INK_SWAP_IN_MS = 380
+    const val INK_GROW_MS = 440
+    const val INK_GROW_FROM = 0.94f
+    val INK_GROW_EDGE: Dp = 28.dp
+    val INK_GROW_RIM: Dp = 110.dp
+    /** The whole page growing from a tap in the drawer takes longer: it also slides back to full size meanwhile. */
+    val inkGrowPageEase: Easing = CubicBezierEasing(0.4f, 0f, 0.4f, 1f)
+    const val INK_GROW_PAGE_MS = 760
+    const val INK_GROW_PAGE_FROM = 0.9f
+
+    internal fun animationsEnabled(context: Context, durationScale: Float = 1f): Boolean {
+        if (durationScale <= 0f) return false
+        val global = runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        }.getOrDefault(1f)
+        return global > 0f && ValueAnimator.areAnimatorsEnabled()
+    }
+
+    /** False when the system animator scale is turned off. */
+    @Composable
+    fun animationsEnabled(): Boolean {
+        val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+        return animationsEnabled(LocalContext.current, scale)
+    }
 
     /** 印版's crisp letterpress easing & slip/pulse timings (demo.html --ease-press). */
     val plateEasePress: Easing = CubicBezierEasing(0.18f, 0.92f, 0.26f, 1f)

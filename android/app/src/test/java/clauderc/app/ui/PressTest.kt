@@ -51,6 +51,7 @@ import clauderc.app.chat.ChatActions
 import clauderc.app.chat.ChatScreen
 import clauderc.app.chat.ChatUiState
 import clauderc.app.chat.ImageViewer
+import clauderc.app.chat.ViewerImages
 import clauderc.app.chat.Viewing
 import clauderc.app.chat.TermUiState
 import clauderc.app.chat.TerminalScreen
@@ -354,10 +355,10 @@ class PressTest {
         compose.setContent {
             ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
                 if (viewer) {
-                    ImageViewer(Viewing(ToolImage("press", "image/png"), null), whole = null, failed = true, onClosed = {})
+                    ImageViewer(ViewerImages(listOf(Viewing(ToolImage("press", "image/png"), null))), wholeOf = { null }, failedOf = { true }, onClosed = {})
                 } else {
                     InkPushDrawerHost(open = true, machine = null, dirs = emptyList(), totalSessions = 0,
-                        selectedDir = null, onSelectDir = {}, onScanPairAt = {}, onClose = {}) {}
+                        selectedDir = null, onSelectDir = { _, _ -> }, onScanPairAt = {}, onClose = {}) {}
                 }
             }
         }

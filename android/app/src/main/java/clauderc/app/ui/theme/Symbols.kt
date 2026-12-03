@@ -74,6 +74,7 @@ object Symbols {
     val Settings by lazy { symbol("settings", SymbolPaths.settings) }
     val SettingsFilled by lazy { symbol("settings_filled", SymbolPaths.settingsFilled) }
     val Style by lazy { symbol("style", SymbolPaths.style) }
+    val SystemUpdate by lazy { symbol("system_update", SymbolPaths.systemUpdate) }
     val Terminal by lazy { symbol("terminal", SymbolPaths.terminal) }
     val Upload by lazy { symbol("upload", SymbolPaths.upload) }
     val Visibility by lazy { symbol("visibility", SymbolPaths.visibility) }

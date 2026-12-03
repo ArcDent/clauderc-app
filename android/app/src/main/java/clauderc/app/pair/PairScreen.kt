@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import clauderc.app.ui.components.LocalMorphClose
+import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.MorphOverlay
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
@@ -162,6 +163,9 @@ fun PairMorphPanel(
     onDismiss: () -> Unit,
     anchor: Rect? = null,
     fromTop: Boolean = false,
+    onDone: () -> Unit = {},
+    onClosing: () -> Unit = {},
+    onSuccessWhileClosing: () -> Unit = {},
     scanner: @Composable (Modifier, (String) -> Unit) -> Unit = { m, cb -> QrScanner(m, cb) },
 ) {
     val c = Clauderc.colors
@@ -172,8 +176,17 @@ fun PairMorphPanel(
         delay(320)
         cameraReady = true
     }
-    MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, tag = "inkPairMorph") {
+    MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, tag = "inkPairMorph", onClosing = onClosing) {
         val close = LocalMorphClose.current
+        val closing = LocalMorphClosing.current
+        val latestDone by rememberUpdatedState(onDone)
+        val finished = state is PairUiState.Paired || state is PairUiState.Known
+        LaunchedEffect(finished) {
+            if (finished) {
+                if (closing()) onSuccessWhileClosing()
+                else if (close != null) close { latestDone() } else { onDismiss(); latestDone() }
+            }
+        }
         Column(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -195,7 +208,9 @@ fun PairMorphPanel(
                 contentAlignment = Alignment.Center,
             ) {
                 Viewfinder(Modifier, scanning = state is PairUiState.Scanning, boxSize = 220.dp) { m ->
-                    if (cameraReady && (state is PairUiState.Scanning || state is PairUiState.Pairing)) scanner(m, onScanned)
+                    if (cameraReady && (state is PairUiState.Scanning || state is PairUiState.Pairing)) {
+                        scanner(m) { if (!closing()) onScanned(it) }
+                    }
                 }
             }
             if (!failed) {

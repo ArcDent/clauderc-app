@@ -82,6 +82,8 @@ import clauderc.app.ui.components.CardCorner
 import clauderc.app.ui.components.CookieShape
 import clauderc.app.ui.components.buildCookiePath
 import clauderc.app.ui.components.captureAnchor
+import clauderc.app.ui.components.captureTapPoint
+import clauderc.app.ui.components.rememberTapPoint
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -257,7 +259,7 @@ fun InkPushDrawerHost(
     dirs: List<DirGroup>,
     totalSessions: Int,
     selectedDir: String?,
-    onSelectDir: (String?) -> Unit,
+    onSelectDir: (String?, Offset) -> Unit,
     onScanPairAt: (Rect?) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -318,7 +320,7 @@ fun InkPushDrawerHost(
                         title = "全部目录",
                         subtitle = "${machine?.name ?: "未配对"} · $totalSessions 个会话",
                         selected = selectedDir == null,
-                        onClick = { onSelectDir(null); onClose() },
+                        onClick = { at -> onSelectDir(null, at); onClose() },
                     )
                     if (dirs.isNotEmpty()) {
                         Text(
@@ -337,7 +339,7 @@ fun InkPushDrawerHost(
                                 title = d.title,
                                 subtitle = sub,
                                 selected = selectedDir == d.cwd,
-                                onClick = { onSelectDir(d.cwd); onClose() },
+                                onClick = { at -> onSelectDir(d.cwd, at); onClose() },
                             )
                         }
                     }
@@ -401,10 +403,11 @@ private fun DrawerRow(
     title: String,
     subtitle: String,
     selected: Boolean,
-    onClick: () -> Unit,
+    onClick: (Offset) -> Unit,
 ) {
     val c = Clauderc.colors
     val shape = RoundedCornerShape(22.dp)
+    val tap = rememberTapPoint()
     Row(
         Modifier
             .width(268.dp)
@@ -412,7 +415,8 @@ private fun DrawerRow(
             .clip(shape)
             .background(if (selected) c.card else Color.Transparent)
             .then(if (selected) Modifier.border(1.dp, c.edge, shape) else Modifier)
-            .listRowPress(PressRow.Panel, onClick = onClick)
+            .captureTapPoint(tap)
+            .listRowPress(PressRow.Panel, onClick = { onClick(tap.take()) })
             .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -433,7 +437,7 @@ private fun DrawerRow(
 fun InkBrushTabs(
     labels: List<Pair<String, String?>>,
     selected: Int,
-    onSelect: (Int) -> Unit,
+    onSelect: (Int, Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = Clauderc.colors
@@ -481,13 +485,15 @@ fun InkBrushTabs(
                 val on = idx == selected
                 val press = remember { MutableInteractionSource() }
                 val hit by pressProgress(press, PressKind.Segment)
+                val tap = rememberTapPoint()
                 Row(
                     Modifier
                         .onGloballyPositioned { coords ->
                             slots[idx] = coords.positionInParent().x to coords.size.width.toFloat()
                         }
                         .pressShrink(press, PressKind.Segment)
-                        .clickable(press, indication = null, role = Role.Tab) { onSelect(idx) }
+                        .captureTapPoint(tap)
+                        .clickable(press, indication = null, role = Role.Tab) { onSelect(idx, tap.take()) }
                         .padding(vertical = 2.dp)
                         .testTag("brushTab:$idx"),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),

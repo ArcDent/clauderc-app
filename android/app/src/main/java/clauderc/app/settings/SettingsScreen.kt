@@ -107,6 +107,8 @@ import clauderc.app.ui.components.Switch
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.TextTone
 import clauderc.app.ui.components.captureAnchor
+import clauderc.app.ui.components.inkMorphClose
+import clauderc.app.ui.components.inkMorphConfirm
 import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.components.rememberAnchorBox
 import clauderc.app.ui.components.tileSurface
@@ -143,6 +145,15 @@ val AccentChoice.label: String
         AccentChoice.Gray -> "灰色"
     }
 
+private class UpdateHandlers(
+    val onCheck: () -> Unit,
+    val onDownload: () -> Unit,
+    val onCancel: () -> Unit,
+    val onRetry: () -> Unit,
+    val onBannerAction: () -> Unit,
+    val onDismissBanner: () -> Unit,
+)
+
 private sealed interface SettingsOverlay {
     data class Relay(val anchor: Rect? = null) : SettingsOverlay
     data class ClearConfirm(val anchor: Rect? = null) : SettingsOverlay
@@ -177,6 +188,13 @@ fun SettingsScreen(
     onPairAt: ((Rect?) -> Unit)? = null,
     machine: Machine? = null,
     machines: List<Machine> = emptyList(),
+    updateState: UpdateState = UpdateState(),
+    onCheckUpdate: () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
+    onCancelUpdate: () -> Unit = {},
+    onRetryUpdate: () -> Unit = {},
+    onUpdateBannerAction: () -> Unit = {},
+    onDismissUpdateBanner: () -> Unit = {},
 ) {
     val c = Clauderc.colors
     val ui = Clauderc.style
@@ -187,6 +205,16 @@ fun SettingsScreen(
     }
     val bottomClearance = if (ui == UiStyle.Clear) 144.dp else NavClearance
     var overlay by remember { mutableStateOf<SettingsOverlay?>(null) }
+    val updateHandlers = remember(onCheckUpdate, onDownloadUpdate, onCancelUpdate, onRetryUpdate, onUpdateBannerAction, onDismissUpdateBanner) {
+        UpdateHandlers(
+            onCheck = onCheckUpdate,
+            onDownload = onDownloadUpdate,
+            onCancel = onCancelUpdate,
+            onRetry = onRetryUpdate,
+            onBannerAction = onUpdateBannerAction,
+            onDismissBanner = onDismissUpdateBanner,
+        )
+    }
 
     if (ui == UiStyle.Ink) {
         InkSettingsContent(
@@ -198,6 +226,8 @@ fun SettingsScreen(
             machine = machine,
             resolvedVersion = resolvedVersion,
             bottomClearance = bottomClearance,
+            updateState = updateState,
+            updateHandlers = updateHandlers,
             onStyle = onStyle,
             onMode = onMode,
             onAccent = onAccent,
@@ -220,6 +250,8 @@ fun SettingsScreen(
             pendingCount = pendingCount,
             resolvedVersion = resolvedVersion,
             bottomClearance = bottomClearance,
+            updateState = updateState,
+            updateHandlers = updateHandlers,
             onStyle = onStyle,
             onMode = onMode,
             onPlateInk = onPlateInk,
@@ -239,6 +271,8 @@ fun SettingsScreen(
             relays = relays,
             resolvedVersion = resolvedVersion,
             bottomClearance = bottomClearance,
+            updateState = updateState,
+            updateHandlers = updateHandlers,
             onStyle = onStyle,
             onMode = onMode,
             onAccent = onAccent,
@@ -257,6 +291,8 @@ fun SettingsScreen(
             pendingCount = pendingCount,
             resolvedVersion = resolvedVersion,
             bottomClearance = bottomClearance,
+            updateState = updateState,
+            updateHandlers = updateHandlers,
             onStyle = onStyle,
             onMode = onMode,
             onAccent = onAccent,
@@ -281,8 +317,12 @@ fun SettingsScreen(
             text = "这台手机会忘记所有中转服务器的凭证，需要重新扫码配对。",
             anchor = o.anchor,
             buttons = {
-                TextAction("取消", onClick = { overlay = null })
-                TextAction("清除", onClick = { overlay = null; onClearAll() }, tone = TextTone.Danger)
+                val close = inkMorphClose()
+                val confirm = inkMorphConfirm()
+                TextAction("取消", onClick = { close?.invoke(null) ?: run { overlay = null } })
+                TextAction("清除", onClick = {
+                    if (confirm != null) confirm(onClearAll) else { overlay = null; onClearAll() }
+                }, tone = TextTone.Danger)
             },
         )
         is SettingsOverlay.About -> ClaudercSheet(
@@ -342,6 +382,8 @@ private fun TileSettingsContent(
     pendingCount: Int,
     resolvedVersion: String,
     bottomClearance: androidx.compose.ui.unit.Dp,
+    updateState: UpdateState,
+    updateHandlers: UpdateHandlers,
     onStyle: (UiStyle, Offset) -> Unit,
     onMode: (ThemeMode, Offset) -> Unit,
     onAccent: (AccentChoice, Offset) -> Unit,
@@ -479,8 +521,24 @@ private fun TileSettingsContent(
                     tag = "settingsAboutRow",
                     onClick = { onOpenAbout(null) },
                 )
+                HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 1.dp, color = c.line)
+                UpdateRow(
+                    state = updateState,
+                    onCheck = updateHandlers.onCheck,
+                    onDownload = updateHandlers.onDownload,
+                    onCancel = updateHandlers.onCancel,
+                    onRetry = updateHandlers.onRetry,
+                )
             }
         }
+
+        UpdateBannerOverlay(
+            banner = updateState.banner,
+            onAction = updateHandlers.onBannerAction,
+            onDismiss = updateHandlers.onDismissBanner,
+            topBarHeight = 52.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
 
         TileMiniBar(
             visible = scrolled,
@@ -596,6 +654,8 @@ private fun ClearSettingsContent(
     relays: List<RelayLink>,
     resolvedVersion: String,
     bottomClearance: androidx.compose.ui.unit.Dp,
+    updateState: UpdateState,
+    updateHandlers: UpdateHandlers,
     onStyle: (UiStyle, Offset) -> Unit,
     onMode: (ThemeMode, Offset) -> Unit,
     onAccent: (AccentChoice, Offset) -> Unit,
@@ -712,7 +772,23 @@ private fun ClearSettingsContent(
                 tag = "settingsAboutRow",
                 onClick = { onOpenAbout(null) },
             )
+            UpdateRow(
+                state = updateState,
+                onCheck = updateHandlers.onCheck,
+                onDownload = updateHandlers.onDownload,
+                onCancel = updateHandlers.onCancel,
+                onRetry = updateHandlers.onRetry,
+            )
         }
+
+        UpdateBannerOverlay(
+            banner = updateState.banner,
+            onAction = updateHandlers.onBannerAction,
+            onDismiss = updateHandlers.onDismissBanner,
+            topBarHeight = 48.dp,
+            haze = haze,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
 
         ClearGlassTopBar(
             visible = scrolled,
@@ -785,6 +861,8 @@ private fun PlateSettingsContent(
     pendingCount: Int,
     resolvedVersion: String,
     bottomClearance: androidx.compose.ui.unit.Dp,
+    updateState: UpdateState,
+    updateHandlers: UpdateHandlers,
     onStyle: (UiStyle, Offset) -> Unit,
     onMode: (ThemeMode, Offset) -> Unit,
     onPlateInk: (PlateInk, Offset) -> Unit,
@@ -796,168 +874,184 @@ private fun PlateSettingsContent(
     onOpenAbout: (Rect?) -> Unit,
 ) {
     val c = Clauderc.colors
-    Column(
-        Modifier
-            .fillMaxSize()
-            .page()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(bottom = bottomClearance)
-            .testTag("plateSettings"),
-    ) {
-        // Compact header with right-aligned solid-ink pending stamp + 30sp Black 设置 title
-        Row(
+    Box(Modifier.fillMaxSize().page()) {
+        Column(
             Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .padding(bottom = bottomClearance)
+                .testTag("plateSettings"),
         ) {
-            Text("设置", fontSize = 30.sp, fontWeight = FontWeight.Black, color = c.fg, modifier = Modifier.weight(1f))
-            PendingJumpBadge(pendingCount, onOpenPending)
-        }
-
-        // 外观 section
-        PlateSettingsSectionRule("外观")
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            for (style in UiStyle.entries) {
-                PlateMiniStyleOption(style, look.style == style, dark, cardAccent, look.plateInk, onStyle)
+            // Compact header with right-aligned solid-ink pending stamp + 30sp Black 设置 title
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("设置", fontSize = 30.sp, fontWeight = FontWeight.Black, color = c.fg, modifier = Modifier.weight(1f))
+                PendingJumpBadge(pendingCount, onOpenPending)
             }
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 1.dp, color = c.line)
-        // Single-row 深浅色 with animated underline .modes buttons
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("深浅色", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.fg, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(ThemeMode.System to "跟随系统", ThemeMode.Light to "浅色", ThemeMode.Dark to "深色").forEach { (mode, label) ->
-                    PlateUnderlineOption(
-                        label = label,
-                        selected = look.mode == mode,
-                        onClick = { onMode(mode, it) },
-                    )
+
+            // 外观 section
+            PlateSettingsSectionRule("外观")
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                for (style in UiStyle.entries) {
+                    PlateMiniStyleOption(style, look.style == style, dark, cardAccent, look.plateInk, onStyle)
                 }
             }
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 1.dp, color = c.line)
-        // 4×2 墨色 grid (demo.html .inks)
-        Text(
-            "墨色",
-            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 6.dp),
-            fontSize = 12.sp,
-            fontFamily = MonoFamily,
-            fontWeight = FontWeight.ExtraBold,
-            color = c.fg2,
-        )
-        Column(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PlateInk.entries.chunked(4).forEach { line ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (ink in line) {
-                        val selected = ink == look.plateInk
-                        val swatch = Color(0xFF000000 or if (dark) ink.darkInk else ink.lightInk)
-                        val press = remember { MutableInteractionSource() }
-                        var center by remember { mutableStateOf(Offset.Zero) }
-                        Row(
-                            Modifier
-                                .weight(1f)
-                                .onGloballyPositioned { center = it.boundsInRoot().center }
-                                .pressShrink(press, PressKind.Swatch)
-                                .semantics { contentDescription = ink.label }
-                                .selectable(selected, press, controlPress(PressKind.Swatch), role = Role.RadioButton) { onPlateInk(ink, center) }
-                                .padding(horizontal = 2.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 1.dp, color = c.line)
+            // Single-row 深浅色 with animated underline .modes buttons
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("深浅色", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.fg, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf(ThemeMode.System to "跟随系统", ThemeMode.Light to "浅色", ThemeMode.Dark to "深色").forEach { (mode, label) ->
+                        PlateUnderlineOption(
+                            label = label,
+                            selected = look.mode == mode,
+                            onClick = { onMode(mode, it) },
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 1.dp, color = c.line)
+            // 4×2 墨色 grid (demo.html .inks)
+            Text(
+                "墨色",
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 6.dp),
+                fontSize = 12.sp,
+                fontFamily = MonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                color = c.fg2,
+            )
+            Column(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PlateInk.entries.chunked(4).forEach { line ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (ink in line) {
+                            val selected = ink == look.plateInk
+                            val swatch = Color(0xFF000000 or if (dark) ink.darkInk else ink.lightInk)
+                            val press = remember { MutableInteractionSource() }
+                            var center by remember { mutableStateOf(Offset.Zero) }
+                            Row(
                                 Modifier
-                                    .size(20.dp)
-                                    .then(if (selected) Modifier.border(2.dp, c.fg, RectangleShape).padding(2.dp) else Modifier.padding(1.dp))
-                                    .background(swatch, RectangleShape)
-                                    .border(1.dp, c.fg.copy(alpha = 0.28f), RectangleShape),
-                            )
-                            Text(
-                                ink.label,
-                                fontSize = 12.5.sp,
-                                fontFamily = MonoFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (selected) c.fg else lerp(c.fg2, c.fg, pressProgress(press, PressKind.Swatch).value),
-                                maxLines = 1,
-                            )
+                                    .weight(1f)
+                                    .onGloballyPositioned { center = it.boundsInRoot().center }
+                                    .pressShrink(press, PressKind.Swatch)
+                                    .semantics { contentDescription = ink.label }
+                                    .selectable(selected, press, controlPress(PressKind.Swatch), role = Role.RadioButton) { onPlateInk(ink, center) }
+                                    .padding(horizontal = 2.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .then(if (selected) Modifier.border(2.dp, c.fg, RectangleShape).padding(2.dp) else Modifier.padding(1.dp))
+                                        .background(swatch, RectangleShape)
+                                        .border(1.dp, c.fg.copy(alpha = 0.28f), RectangleShape),
+                                )
+                                Text(
+                                    ink.label,
+                                    fontSize = 12.5.sp,
+                                    fontFamily = MonoFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (selected) c.fg else lerp(c.fg2, c.fg, pressProgress(press, PressKind.Swatch).value),
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 1.dp, color = c.line)
-        // Single-row 底栏样式 with underline toggle
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("底栏样式", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.fg, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlateNavStyle.entries.forEach { option ->
-                    PlateUnderlineOption(
-                        label = option.label,
-                        selected = look.plateNav == option,
-                        onClick = { onPlateNav(option) },
-                    )
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp), thickness = 1.dp, color = c.line)
+            // Single-row 底栏样式 with underline toggle
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("底栏样式", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = c.fg, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PlateNavStyle.entries.forEach { option ->
+                        PlateUnderlineOption(
+                            label = option.label,
+                            selected = look.plateNav == option,
+                            onClick = { onPlateNav(option) },
+                        )
+                    }
                 }
             }
-        }
 
-        // 连接 section
-        PlateSettingsSectionRule("连接")
-        val primaryHost = relays.firstOrNull()?.host
-        val relayStateText = when {
-            relays.isEmpty() -> "未配对"
-            relays.all { it.state is ConnectionState.Connected } -> "已连接"
-            relays.any { it.state is ConnectionState.Waiting } -> "重连中"
-            else -> "连接中"
-        }
-        PlateSettingsRow(
-            title = "中转服务器",
-            subtitle = primaryHost?.let { if (relays.size > 1) "$it 等 ${relays.size} 台" else it },
-            trailing = relayStateText,
-            tag = "settingsRelayRow",
-            onClick = { onOpenRelay(null) },
-        )
-        PlateSettingsRow(
-            title = "配对新的目标机",
-            trailing = "→",
-            tag = "settingsPairRow",
-            onClick = { onPairAt(null) },
-        )
-        if (relays.isNotEmpty()) {
+            // 连接 section
+            PlateSettingsSectionRule("连接")
+            val primaryHost = relays.firstOrNull()?.host
+            val relayStateText = when {
+                relays.isEmpty() -> "未配对"
+                relays.all { it.state is ConnectionState.Connected } -> "已连接"
+                relays.any { it.state is ConnectionState.Waiting } -> "重连中"
+                else -> "连接中"
+            }
             PlateSettingsRow(
-                title = "清除全部配对",
-                danger = true,
-                tag = "settingsClearPairingsRow",
-                onClick = { onRequestClear(null) },
+                title = "中转服务器",
+                subtitle = primaryHost?.let { if (relays.size > 1) "$it 等 ${relays.size} 台" else it },
+                trailing = relayStateText,
+                tag = "settingsRelayRow",
+                onClick = { onOpenRelay(null) },
+            )
+            PlateSettingsRow(
+                title = "配对新的目标机",
+                trailing = "→",
+                tag = "settingsPairRow",
+                onClick = { onPairAt(null) },
+            )
+            if (relays.isNotEmpty()) {
+                PlateSettingsRow(
+                    title = "清除全部配对",
+                    danger = true,
+                    tag = "settingsClearPairingsRow",
+                    onClick = { onRequestClear(null) },
+                )
+            }
+
+            // 关于 section
+            PlateSettingsSectionRule("关于")
+            PlateSettingsRow(
+                title = "clauderc",
+                trailing = resolvedVersion,
+                tag = "settingsAboutRow",
+                showDivider = true,
+                onClick = { onOpenAbout(null) },
+            )
+            UpdateRow(
+                state = updateState,
+                onCheck = updateHandlers.onCheck,
+                onDownload = updateHandlers.onDownload,
+                onCancel = updateHandlers.onCancel,
+                onRetry = updateHandlers.onRetry,
             )
         }
 
-        // 关于 section
-        PlateSettingsSectionRule("关于")
-        PlateSettingsRow(
-            title = "clauderc",
-            trailing = resolvedVersion,
-            tag = "settingsAboutRow",
-            showDivider = false,
-            onClick = { onOpenAbout(null) },
+        UpdateBannerOverlay(
+            banner = updateState.banner,
+            onAction = updateHandlers.onBannerAction,
+            onDismiss = updateHandlers.onDismissBanner,
+            topBarHeight = 52.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
         )
     }
 }
@@ -1126,6 +1220,8 @@ private fun InkSettingsContent(
     machine: Machine?,
     resolvedVersion: String,
     bottomClearance: androidx.compose.ui.unit.Dp,
+    updateState: UpdateState,
+    updateHandlers: UpdateHandlers,
     onStyle: (UiStyle, Offset) -> Unit,
     onMode: (ThemeMode, Offset) -> Unit,
     onAccent: (AccentChoice, Offset) -> Unit,
@@ -1304,8 +1400,24 @@ private fun InkSettingsContent(
                     Text("clauderc", modifier = Modifier.weight(1f), fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = c.fg)
                     Text(resolvedVersion, fontFamily = MonoFamily, fontSize = 13.sp, color = c.fg2)
                 }
+                HorizontalDivider(thickness = 1.dp, color = c.edge)
+                UpdateRow(
+                    state = updateState,
+                    onCheck = updateHandlers.onCheck,
+                    onDownload = updateHandlers.onDownload,
+                    onCancel = updateHandlers.onCancel,
+                    onRetry = updateHandlers.onRetry,
+                )
             }
         }
+
+        UpdateBannerOverlay(
+            banner = updateState.banner,
+            onAction = updateHandlers.onBannerAction,
+            onDismiss = updateHandlers.onDismissBanner,
+            topBarHeight = 62.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
 
         InkTopBar(
             title = if (relays.isEmpty() && machine == null) "未配对" else machine?.name ?: "设置",

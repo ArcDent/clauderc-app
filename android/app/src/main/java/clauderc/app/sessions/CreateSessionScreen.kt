@@ -29,8 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +69,9 @@ import clauderc.app.ui.components.FieldLabel
 import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.CardCorner
 import clauderc.app.ui.components.LocalMorphClose
+import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.MorphOverlay
+import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.inkSurface
@@ -134,11 +139,22 @@ fun CreateSessionMorphPanel(
     onToggleModels: () -> Unit = {},
     onModel: (ModelTier, String) -> Unit = { _, _ -> },
     onDismissNote: () -> Unit = {},
+    createdSessionId: String? = null,
+    onCreatedDone: (String) -> Unit = {},
+    onClosing: () -> Unit = {},
+    onCreatedWhileClosing: () -> Unit = {},
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    MorphOverlay(onDismiss = onClose, anchor = anchor, fromTop = true, tall = true, tag = "inkCreateMorph") {
+    MorphOverlay(onDismiss = onClose, anchor = anchor, fromTop = true, tall = true, tag = "inkCreateMorph", onClosing = onClosing) {
         val close = LocalMorphClose.current
+        val closing = LocalMorphClosing.current
+        val latestCreatedDone by rememberUpdatedState(onCreatedDone)
+        LaunchedEffect(createdSessionId) {
+            val id = createdSessionId ?: return@LaunchedEffect
+            if (closing()) onCreatedWhileClosing()
+            else if (close != null) close { latestCreatedDone(id) } else { onClose(); latestCreatedDone(id) }
+        }
         Column(Modifier.fillMaxWidth().imePadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
@@ -182,11 +198,11 @@ fun CreateSessionMorphPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 PillButton("取消", onClick = { close?.invoke(null) ?: onClose() }, style = PillStyle.Tonal, modifier = Modifier.weight(1f))
-                PillButton(if (state.submitting) "正在启动" else "启动", onClick = onSubmit, style = PillStyle.Ink, enabled = state.canSubmit, modifier = Modifier.weight(1.3f))
+                PillButton(if (state.submitting) "正在启动" else "启动", onClick = { if (!closing()) onSubmit() }, style = PillStyle.Ink, enabled = state.canSubmit, modifier = Modifier.weight(1.3f))
             }
         }
     }
-    state.untrusted?.let { TrustSheet(it, state.trusting, onTrust, onDismissTrust) }
+    TrustSheetHost(state.untrusted, state.trusting, onTrust, onDismissTrust)
 }
 
 @Composable
@@ -234,7 +250,7 @@ fun CreateSessionScreen(
             NoteCard(state.note, onDismissNote, Modifier.align(Alignment.TopCenter))
         }
     }
-    state.untrusted?.let { TrustSheet(it, state.trusting, onTrust, onDismissTrust) }
+    TrustSheetHost(state.untrusted, state.trusting, onTrust, onDismissTrust)
 }
 
 @Composable
@@ -471,14 +487,66 @@ private fun NoteCard(note: FormNote?, onDismiss: () -> Unit, modifier: Modifier 
 }
 
 /**
+ * Keeps 浮墨's trust sheet mounted while its exit morph plays after [untrusted] clears (for instance
+ * when 「信任并新建」 succeeds), leaving the other styles untouched.
+ */
+@Composable
+private fun TrustSheetHost(dir: String?, trusting: Boolean, onTrust: () -> Unit, onDismiss: () -> Unit) {
+    if (Clauderc.style != UiStyle.Ink) {
+        dir?.let { TrustSheet(it, trusting, onTrust, onDismiss) }
+        return
+    }
+    var shownDir by remember { mutableStateOf<String?>(null) }
+    var closingByState by remember { mutableStateOf(false) }
+    var serial by remember { mutableIntStateOf(0) }
+    if (dir != null) {
+        if (closingByState) {
+            serial++
+            closingByState = false
+        }
+        if (shownDir != dir) shownDir = dir
+    } else if (shownDir != null && !closingByState) {
+        closingByState = true
+    }
+    val active = shownDir ?: return
+    key(serial) {
+        TrustSheet(
+            dir = active,
+            trusting = trusting,
+            closing = closingByState,
+            onTrust = onTrust,
+            onDismiss = {
+                val fromState = closingByState
+                shownDir = null
+                closingByState = false
+                if (!fromState) onDismiss()
+            },
+        )
+    }
+}
+
+/**
  * Claude Code does not trust the directory yet: the sheet names it and starts the session after
  * saying yes to Claude Code's own trust prompt, in one step.
  */
 @Composable
-private fun TrustSheet(dir: String, trusting: Boolean, onTrust: () -> Unit, onDismiss: () -> Unit) {
+private fun TrustSheet(
+    dir: String,
+    trusting: Boolean,
+    onTrust: () -> Unit,
+    onDismiss: () -> Unit,
+    closing: Boolean = false,
+) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     ClaudercSheet(onDismiss = onDismiss) {
+        val close = inkMorphClose()
+        val morphClosing = LocalMorphClosing.current
+        LaunchedEffect(closing) {
+            if (closing) {
+                if (close != null) close(null) else onDismiss()
+            }
+        }
         SheetHead("这个目录还没被信任", "Claude Code 信任目录后才能在里面启动会话，之后它能读写和运行这里的文件。")
         // .trust-dir
         Row(
@@ -501,8 +569,8 @@ private fun TrustSheet(dir: String, trusting: Boolean, onTrust: () -> Unit, onDi
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 「取消」 looks the same while it works, as in the mockup; swiping the sheet down closes it without sticking.
-            TextAction("取消", onClick = { if (!trusting) onDismiss() })
-            TextAction(if (trusting) "正在信任" else "信任并新建", onClick = onTrust, busy = trusting)
+            TextAction("取消", onClick = { if (!trusting) { close?.invoke(null) ?: onDismiss() } })
+            TextAction(if (trusting) "正在信任" else "信任并新建", onClick = { if (!morphClosing()) onTrust() }, busy = trusting)
         }
     }
 }

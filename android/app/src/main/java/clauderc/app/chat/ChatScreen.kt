@@ -102,6 +102,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -173,10 +174,14 @@ import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.MorphOverlay
 import clauderc.app.ui.components.PopMenu
 import clauderc.app.ui.components.PopMenuItem
+import clauderc.app.ui.components.SwapIn
 import clauderc.app.ui.components.Switch
 import clauderc.app.ui.components.UnderlineField
 import clauderc.app.ui.components.captureAnchor
+import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.rememberAnchorBox
+import clauderc.app.ui.components.rememberLoadReveal
+import clauderc.app.ui.components.swapIn
 import androidx.compose.foundation.selection.toggleable
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.SheetHead
@@ -289,12 +294,9 @@ fun ChatScreen(
     // The seq of the user's message whose rewind sheet is open; saved across rotation.
     var rewindingSeq by rememberSaveable { mutableStateOf<Long?>(null) }
     val rewinding = rewindingSeq?.let { seq -> state.items.firstOrNull { it.seq == seq } }
-    var viewing by remember { mutableStateOf<Viewing?>(null) }
-    val openImage: OpenImage = { v ->
-        viewing = v
-        val id = v.image.id
-        if (v.local == null && id !in state.wholeImages && id !in state.fetchingImages) actions.onImage(id)
-    }
+    var viewing by remember { mutableStateOf<ViewerImages?>(null) }
+    val openImage: OpenImage = { v -> viewing = viewerImages(state.items, v) }
+    val thumbSpots = remember { ThumbSpots() }
     val openModels = { actions.onLoadModels(); sheet = ChatSheet.Model }
     val haptic = LocalHapticFeedback.current
     val title = state.session?.let(::display) ?: "会话"
@@ -678,6 +680,9 @@ fun ChatScreen(
             }
         }
     }
+    val initialLoading = state.loading && state.items.isEmpty()
+    val loadReveal = rememberLoadReveal(loading = initialLoading, ready = !initialLoading)
+    CompositionLocalProvider(LocalThumbSpots provides thumbSpots) {
     Box(Modifier.fillMaxSize().page()) {
         if (floating) {
             var barHeight by remember { mutableIntStateOf(0) }
@@ -685,7 +690,7 @@ fun ChatScreen(
             val density = LocalDensity.current
             Box(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.fillMaxSize()) {
-                    if (state.loading && state.items.isEmpty()) {
+                    if (initialLoading) {
                         Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() }, bottom = with(density) { dockHeight.toDp() }), contentAlignment = Alignment.Center) {
                             Spinner(color = c.fg3)
                         }
@@ -697,6 +702,7 @@ fun ChatScreen(
                             padBottom = with(density) { dockHeight.toDp() },
                             snack = snack,
                             onRewind = { rewindingSeq = it.seq },
+                            reveal = loadReveal,
                         )
                     }
                     Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() })) {
@@ -718,10 +724,10 @@ fun ChatScreen(
             Column(Modifier.fillMaxSize().imePadding()) {
                 bar()
                 Column(Modifier.weight(1f).fillMaxWidth()) {
-                    if (state.loading && state.items.isEmpty()) {
+                    if (initialLoading) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
                     } else {
-                        MessageList(state, actions, openImage, Modifier.weight(1f), snack = snack, onRewind = { rewindingSeq = it.seq })
+                        MessageList(state, actions, openImage, Modifier.weight(1f), snack = snack, onRewind = { rewindingSeq = it.seq }, reveal = loadReveal)
                     }
                     dock()
                 }
@@ -730,6 +736,7 @@ fun ChatScreen(
         viewing?.let { v -> ChatImageViewer(v, state, actions, onClosed = { viewing = null }) }
         // Drawn after the viewer, so a snackbar shows over it.
         SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = if (viewing != null) 24.dp else 84.dp, onCamera = viewing != null)
+    }
     }
 
     rewinding?.let { item ->
@@ -740,9 +747,18 @@ fun ChatScreen(
     }
     when (sheet) {
         ChatSheet.Attach -> ClaudercSheet(onDismiss = { sheet = null }, anchor = attachAnchor) {
+            val close = inkMorphClose()
             SheetHead("添加图片", "单张不超过 10 MB，压缩后合计不超过 ${ChatLimits.MAX_IMAGES_TOTAL_BYTES shr 20} MB")
-            MenuItem("拍照", onClick = { sheet = null; actions.onTakePhoto() }, icon = Symbols.PhotoCamera)
-            MenuItem("从相册选择", onClick = { sheet = null; actions.onPickImages() }, icon = Symbols.Image)
+            MenuItem(
+                "拍照",
+                onClick = { if (close != null) close(actions.onTakePhoto) else { sheet = null; actions.onTakePhoto() } },
+                icon = Symbols.PhotoCamera,
+            )
+            MenuItem(
+                "从相册选择",
+                onClick = { if (close != null) close(actions.onPickImages) else { sheet = null; actions.onPickImages() } },
+                icon = Symbols.Image,
+            )
         }
         ChatSheet.Control -> when (ui) {
             UiStyle.Plate -> PlateChatControlSlip(
@@ -781,6 +797,7 @@ fun ChatScreen(
             )
         }
         ChatSheet.Model -> ClaudercSheet(onDismiss = { sheet = null }, anchor = ctlAnchor, fromTop = ui == UiStyle.Ink) {
+            val close = inkMorphClose()
             SheetHead("模型")
             val models = state.models
             when {
@@ -789,7 +806,10 @@ fun ChatScreen(
                 else -> models.forEach { m ->
                     MenuItem(
                         m.label.ifEmpty { m.id },
-                        onClick = { sheet = null; if (!m.current) actions.onSetModel(m) },
+                        onClick = {
+                            val set = { if (!m.current) actions.onSetModel(m) }
+                            if (close != null) close(set) else { sheet = null; set() }
+                        },
                         supporting = m.description.ifEmpty { null },
                         checked = m.current,
                     )
@@ -1585,6 +1605,7 @@ internal fun MessageList(
     snack: SnackState? = null,
     /** Opens the rewind sheet for a user message slid open; null where nothing rewinds. */
     onRewind: ((ChatItem) -> Unit)? = null,
+    reveal: SwapIn? = null,
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
@@ -1689,15 +1710,34 @@ internal fun MessageList(
         chunkLayouts.keys.retainAll(prepared.liveReplyKeys)
     }
     val tools = ToolOutputs(state.fullResults, state.fetchingResults, actions.onToolOutput, openImage, actions.onOpenAgent, live = state.state != SessionState.Stopped)
+    val thumbSpots = LocalThumbSpots.current
+    val listPlaced = remember { Placed() }
+    val padTopPx = with(density) { padTop.toPx() }
+    val padBottomPx = with(density) { padBottom.toPx() }
+    SideEffect {
+        val b = listPlaced.coords?.takeIf { it.isAttached }?.boundsInRoot() ?: return@SideEffect
+        scroll.top = b.top + padTopPx
+        scroll.bottom = b.bottom - padBottomPx
+        thumbSpots?.viewportTop = scroll.top
+        thumbSpots?.viewportBottom = scroll.bottom
+    }
     // The snackbar is where a copied link says so.
     CompositionLocalProvider(LocalChatScroll provides scroll, LocalSnack provides snack, LocalRewind provides rewind) {
     LazyColumn(
         // Bars floating over the list (清玻) take [padTop] and [padBottom] off what counts as in view.
-        modifier.fillMaxWidth().stillLayer(list).testTag("chatList").onPlaced {
-            val b = it.boundsInRoot()
-            scroll.top = b.top + padTop.value * density.density
-            scroll.bottom = b.bottom - padBottom.value * density.density
-        },
+        modifier
+            .fillMaxWidth()
+            .stillLayer(list)
+            .testTag("chatList")
+            .onPlaced {
+                listPlaced.coords = it
+                val b = it.boundsInRoot()
+                scroll.top = b.top + padTopPx
+                scroll.bottom = b.bottom - padBottomPx
+                thumbSpots?.viewportTop = scroll.top
+                thumbSpots?.viewportBottom = scroll.bottom
+            }
+            .then(if (reveal != null) Modifier.swapIn(reveal) else Modifier),
         state = list,
         reverseLayout = true,
         contentPadding = PaddingValues(start = sp.sp4, end = sp.sp4, top = sp.sp4 + padTop, bottom = sp.sp5 + padBottom),
@@ -1736,7 +1776,7 @@ internal fun MessageList(
                             .animateItem(fadeInSpec = Motion.enter(), placementSpec = null, fadeOutSpec = Motion.exit())
                             .padding(top = if (entry.topGap) sp.sp2 else 0.dp),
                     ) {
-                        if (entry.items.size > 1) ToolGroupRow(entry.items.mapNotNull { it.tool }, working, tools)
+                        if (entry.items.size > 1) ToolGroupRow(entry.items, working, tools)
                         else ChatItemView(entry.items.first(), working, tools)
                     }
                 }
@@ -2185,8 +2225,8 @@ private fun ChatItemView(item: ChatItem, working: Boolean, tools: ToolOutputs) {
                 }
                 it.agent != null -> AgentRow(it.agent, tools.live, tools.openAgent)
                 isCommand(it) -> CommandView(it)
-                isShow(it) -> ShownImages(it.result!!.images!!, tools.open)
-                else -> ToolRow(it, working, tools.full[it.toolUseId], it.toolUseId in tools.fetching, tools.fetch, tools.open)
+                isShow(it) -> ShownImages(it.result!!.images!!, item.uuid ?: item.seq, tools.open)
+                else -> ToolRow(it, item.uuid ?: item.seq, working, tools.full[it.toolUseId], it.toolUseId in tools.fetching, tools.fetch, tools.open)
             }
         }
         ItemKind.NOTICE -> item.title.let { if (it.isNullOrEmpty()) Note(item.text.orEmpty()) else PeerNote(it, item.text.orEmpty()) }
@@ -2287,27 +2327,14 @@ private fun AssistantChunk(entry: ChatEntry.ReplyChunk) {
 @Composable
 private fun UserBubble(item: ChatItem, onOpen: OpenImage) {
     val images = item.images.orEmpty()
+    val radiusPx = with(LocalDensity.current) { (if (Clauderc.style == UiStyle.Plate) 0.dp else 16.dp).toPx() }
     // The whole row slides left to lay bare the rewind button (ChatRewind.kt).
     RewindRow(item) { slid ->
         UserBubbleLayout(item.text.orEmpty(), images.size, faded = false, queued = item.queued == true, modifier = slid) { i ->
             val image = images[i]
             val bitmap = rememberChatImage(image.data) { Base64.getDecoder().decode(image.data) }
-            ChatPicture(bitmap) { from ->
-                if (image.id != null) {
-                    val shown = ToolImage(
-                        id = image.id,
-                        mediaType = image.mediaType,
-                        width = image.width ?: bitmap?.width,
-                        height = image.height ?: bitmap?.height,
-                        size = image.size ?: 0L,
-                        thumb = image.data.ifEmpty { null },
-                    )
-                    onOpen(Viewing(shown, from, local = null))
-                } else {
-                    val bytes = Base64.getDecoder().decode(image.data)
-                    val shown = ToolImage("msg:${item.uuid ?: item.seq}.$i", image.mediaType, width = bitmap?.width, height = bitmap?.height, size = bytes.size.toLong())
-                    onOpen(Viewing(shown, from, local = bytes))
-                }
+            ChatPicture(bitmap, place = imagePlace(item.uuid ?: item.seq, i)) { from ->
+                onOpen(userViewing(item, i, image, from = from, bitmap = bitmap, radiusPx = radiusPx))
             }
         }
     }
@@ -2444,20 +2471,34 @@ private fun Modifier.inkChunkBorder(color: Color, first: Boolean, last: Boolean)
 
 /** A 96dp picture, a blank tile while it decodes; [onOpen], when set, opens it from where it sits on screen. */
 @Composable
-private fun ChatPicture(bitmap: ImageBitmap?, onOpen: ((Rect?) -> Unit)? = null) {
+private fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, onOpen: ((Rect?) -> Unit)? = null) {
     val ui = Clauderc.style
     val c = Clauderc.colors
     val placed = remember { Placed() }
+    val corner = if (ui == UiStyle.Plate) 0.dp else 16.dp
+    val cornerPx = with(LocalDensity.current) { corner.toPx() }
+    val thumbSpots = LocalThumbSpots.current
+    val spotSlot = remember { ThumbSpots.Slot() }
+    spotSlot.radiusPx = cornerPx
+    if (thumbSpots != null && place != null) {
+        DisposableEffect(thumbSpots, place) {
+            thumbSpots.put(place, spotSlot)
+            onDispose { thumbSpots.remove(place, spotSlot) }
+        }
+    }
     val press = remember { MutableInteractionSource() }
     val kind = PressKind.Attachment
     val hit = if (onOpen != null && ui != UiStyle.Tile) pressProgress(press, kind).value else 0f
     val fill = if (ui == UiStyle.Plate) lerp(c.bg, c.fg, 0.14f) else c.surface2
     val open = if (onOpen == null) Modifier else Modifier
-        .onPlaced { placed.coords = it }
+        .onPlaced {
+            placed.coords = it
+            spotSlot.coords = it
+        }
         .clickable(press, null, role = Role.Button, onClickLabel = "查看图片") { onOpen(placed.coords?.takeIf { it.isAttached }?.boundsInRoot()) }
         .testTag("userPicture")
     val pose = if (onOpen != null) Modifier.pressShrink(press, kind) else Modifier
-    Box(pose.size(96.dp).clip(RoundedCornerShape(if (ui == UiStyle.Plate) 0.dp else 16.dp)).background(lerp(c.surface, fill, hit)).then(open)) {
+    Box(pose.size(96.dp).clip(RoundedCornerShape(corner)).background(lerp(c.surface, fill, hit)).then(open)) {
         if (bitmap != null) Image(bitmap, contentDescription = "图片", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
@@ -2612,7 +2653,7 @@ private fun CommandView(tool: ToolCall) {
  * result cut to 8 KB fetches its whole text when opened. [full] is that text once chat.toolOutput brought it in.
  */
 @Composable
-private fun ToolRow(tool: ToolCall, working: Boolean, full: ToolResult?, fetching: Boolean, onFetch: (String) -> Unit, onOpen: OpenImage) {
+private fun ToolRow(tool: ToolCall, row: Any, working: Boolean, full: ToolResult?, fetching: Boolean, onFetch: (String) -> Unit, onOpen: OpenImage) {
     val c = Clauderc.colors
     val (verb, arg) = splitSummary(tool)
     val result = full ?: tool.result
@@ -2659,8 +2700,8 @@ private fun ToolRow(tool: ToolCall, working: Boolean, full: ToolResult?, fetchin
             )
         }
     }
-    images.forEach { img ->
-        val thumb = @Composable { ToolThumb(img, 200.dp, 0.62f, onOpen, Modifier.padding(start = Clauderc.spacing.sp2, end = Clauderc.spacing.sp2, top = 2.dp, bottom = Clauderc.spacing.sp2)) }
+    images.forEachIndexed { i, img ->
+        val thumb = @Composable { ToolThumb(img, 200.dp, 0.62f, onOpen, Modifier.padding(start = Clauderc.spacing.sp2, end = Clauderc.spacing.sp2, top = 2.dp, bottom = Clauderc.spacing.sp2), place = imagePlace(row, i)) }
         if (ran) GrowIn(thumb) else thumb()
     }
     }
@@ -2672,7 +2713,8 @@ private fun ToolRow(tool: ToolCall, working: Boolean, full: ToolResult?, fetchin
  * with its own result.
  */
 @Composable
-private fun ToolGroupRow(tools: List<ToolCall>, working: Boolean, outputs: ToolOutputs) {
+private fun ToolGroupRow(items: List<ChatItem>, working: Boolean, outputs: ToolOutputs) {
+    val tools = items.mapNotNull { it.tool }
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val fold = rememberFold("group-" + tools.first().toolUseId)
@@ -2712,13 +2754,14 @@ private fun ToolGroupRow(tools: List<ToolCall>, working: Boolean, outputs: ToolO
         }
         if (fold.open) {
             Column(fold.modifier().padding(start = sp.sp3)) {
-                tools.forEachIndexed { i, t ->
+                items.forEachIndexed { i, item ->
+                    val t = item.tool ?: return@forEachIndexed
                     Box(
                         Modifier.graphicsLayer {
                             alpha = fold.rowAlpha(i)
                             translationY = -4.dp.toPx() * fold.rowLift(i)
                         },
-                    ) { ToolRow(t, working, outputs.full[t.toolUseId], t.toolUseId in outputs.fetching, outputs.fetch, outputs.open) }
+                    ) { ToolRow(t, item.uuid ?: item.seq, working, outputs.full[t.toolUseId], t.toolUseId in outputs.fetching, outputs.fetch, outputs.open) }
                 }
             }
         }
