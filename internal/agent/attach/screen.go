@@ -12,11 +12,12 @@ import (
 // text on screen can be read even though the UI repaints only the cells
 // that change. Not safe for concurrent use.
 type Screen struct {
-	rows, cols int
-	cells      [][]rune // 0 marks the right half of a wide character
-	r, c       int
-	rowOutside bool
-	pending    []byte // an incomplete sequence or UTF-8 character
+	rows, cols    int
+	cells         [][]rune // 0 marks the right half of a wide character
+	r, c          int
+	rowOutside    bool
+	pending       []byte // an incomplete sequence or UTF-8 character
+	dim, savedDim rune
 	// Another client can resize the session without resizing this attach's PTY.
 	alternate                bool
 	width, height, parkedRow int
@@ -30,9 +31,10 @@ type Screen struct {
 }
 
 const (
-	frameTimeout = time.Second
-	maxRows      = 200
-	maxCols      = 512
+	frameTimeout      = time.Second
+	maxRows           = 200
+	maxCols           = 512
+	dimCell      rune = 1 << 21
 )
 
 // NewScreen returns a blank screen of the given size.
@@ -50,18 +52,45 @@ func blankRow(cols int) []rune {
 	return row
 }
 
-// Text returns the screen, one line per row, trailing spaces removed.
+// Text returns the screen for automatic operations, without the input suggestion.
 func (s *Screen) Text() string {
 	s.expireFrame(time.Now())
 	if s.frame != nil {
-		return strings.Join(s.frame.Lines, "\n")
+		return s.frame.Text()
 	}
 	return s.text()
 }
 
-func (s *Screen) text() string {
-	_, height := s.size()
-	return strings.Join(s.lines(height), "\n")
+func (s *Screen) text() string { return s.currentView().Text() }
+
+func (s *Screen) withoutSuggestion(lines []string) string {
+	const prompt = "❯ "
+	row := s.r
+	if s.c != 2 || row == 0 || row >= len(lines) || !strings.HasPrefix(lines[row-1], "─") ||
+		!strings.HasPrefix(lines[row], prompt) || !dimText(s.row(row)[2:]) {
+		return ""
+	}
+	lines = append([]string(nil), lines...)
+	lines[row] = prompt
+	for i := row + 1; i < len(lines) && !strings.HasPrefix(lines[i], "─") && dimText(s.row(i)); i++ {
+		lines[i] = ""
+	}
+	return strings.Join(lines, "\n")
+}
+
+func dimText(cells []rune) bool {
+	found := false
+	for _, cell := range cells {
+		switch cell &^ dimCell {
+		case 0, ' ', '\u00a0':
+			continue
+		}
+		if cell&dimCell == 0 {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 func (s *Screen) size() (int, int) {
@@ -73,7 +102,12 @@ func (s *Screen) size() (int, int) {
 	if s.width == 0 {
 		return s.lastWidth, s.lastHeight
 	}
-	return s.width, max(s.height, s.parkedRow)
+	height := max(s.height, s.parkedRow)
+	if s.parkedRow == 0 {
+		// A short dialog paints only its content, not the viewport bottom.
+		height = max(height, s.lastHeight)
+	}
+	return s.width, height
 }
 
 func (s *Screen) lines(height int) []string {
@@ -82,7 +116,7 @@ func (s *Screen) lines(height int) []string {
 		var b strings.Builder
 		for _, r := range row {
 			if r != 0 {
-				b.WriteRune(r)
+				b.WriteRune(r &^ dimCell)
 			}
 		}
 		lines[i] = strings.TrimRight(b.String(), " ")
@@ -103,6 +137,15 @@ type View struct {
 	Cursor bool
 	// Unreliable views can be displayed but must not drive automatic keys.
 	Unreliable bool
+	text       string
+}
+
+// Text returns the frame without the input suggestion shown in Lines.
+func (v View) Text() string {
+	if v.text != "" {
+		return v.text
+	}
+	return strings.Join(v.Lines, "\n")
 }
 
 // View returns the screen and its cursor.
@@ -126,7 +169,8 @@ func (s *Screen) currentView() View {
 			col--
 		}
 	}
-	return View{Width: width, Height: height, Lines: s.lines(height), Row: row, Col: col, Cursor: !s.hidden, Unreliable: s.unreliable()}
+	lines := s.lines(height)
+	return View{Width: width, Height: height, Lines: lines, Row: row, Col: col, Cursor: !s.hidden, Unreliable: s.unreliable(), text: s.withoutSuggestion(lines)}
 }
 
 func (s *Screen) unreliable() bool { return s.frame != nil || s.syncOutput || s.badFrame }
@@ -159,7 +203,10 @@ func (s *Screen) resetFrame() {
 
 func (s *Screen) finishFrame() {
 	if !s.syncOutput && !s.badFrame {
-		s.height = max(s.height, s.parkedRow)
+		if s.parkedRow > 0 {
+			s.height = max(s.height, s.parkedRow)
+			s.lastHeight = s.height
+		}
 		s.parkedRow = 0
 		s.frame, s.frameUntil = nil, time.Time{}
 	}
@@ -276,7 +323,7 @@ func (s *Screen) put(r rune) {
 			s.lineFeed()
 		}
 	}
-	s.cells[s.r][s.c] = r
+	s.cells[s.r][s.c] = r | s.dim
 	if w == 2 {
 		s.cells[s.r][s.c+1] = 0
 	}
@@ -318,6 +365,7 @@ func (s *Screen) escape(data []byte) (int, bool) {
 		s.resetFrame()
 		s.clearScreen()
 		s.r, s.c = 0, 0
+		s.dim, s.savedDim = 0, 0
 		return 2, true
 	default:
 		return 2, true
@@ -328,6 +376,13 @@ func (s *Screen) csi(params string, final byte) {
 	if strings.HasPrefix(params, "?") {
 		// Entering or leaving the alternate screen starts from blank.
 		if (final == 'h' || final == 'l') && (params == "?1049" || params == "?47" || params == "?1047") {
+			if params == "?1049" && s.alternate != (final == 'h') {
+				if final == 'h' {
+					s.savedDim = s.dim
+				} else {
+					s.dim = s.savedDim
+				}
+			}
 			s.alternate = final == 'h'
 			s.width, s.height, s.parkedRow = 0, 0, 0
 			s.lastWidth, s.lastHeight = s.cols, s.rows
@@ -354,6 +409,10 @@ func (s *Screen) csi(params string, final byte) {
 		return
 	}
 	if params != "" && strings.ContainsAny(params[:1], "<=>") {
+		return
+	}
+	if final == 'm' {
+		s.sgr(strings.Split(params, ";"))
 		return
 	}
 	var args []int
@@ -462,6 +521,31 @@ func (s *Screen) csi(params string, final byte) {
 	s.clampCursor(strings.ContainsRune("HfCaG`", rune(final)))
 	if s.alternate && (final == 'H' || final == 'f') && s.c == 0 && !s.badFrame {
 		s.parkedRow = s.r + 1
+	}
+}
+
+func (s *Screen) sgr(args []string) {
+	for i := 0; i < len(args); i++ {
+		n, err := strconv.Atoi(args[i])
+		if err != nil && args[i] != "" {
+			continue
+		}
+		switch n {
+		case 0, 22:
+			s.dim = 0
+		case 2:
+			s.dim = dimCell
+		case 38, 48, 58:
+			i++
+			if i < len(args) {
+				switch args[i] {
+				case "5":
+					i++
+				case "2":
+					i += 3
+				}
+			}
+		}
 	}
 }
 

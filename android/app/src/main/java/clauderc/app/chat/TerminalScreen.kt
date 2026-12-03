@@ -70,6 +70,8 @@ import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.SymbolButton
+import clauderc.app.ui.components.rememberLoadReveal
+import clauderc.app.ui.components.swapIn
 import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.Lift
@@ -137,8 +139,9 @@ fun TerminalScreen(state: TermUiState, onBack: () -> Unit, onKey: (String) -> Un
                         ),
                 ) {
                     val screen = state.screen
+                    val loadReveal = rememberLoadReveal(loading = screen == null && state.loading, ready = screen != null)
                     if (screen != null) {
-                        TermText(screen, Modifier.fillMaxSize())
+                        TermText(screen, Modifier.fillMaxSize().swapIn(loadReveal))
                     } else if (state.loading) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
                     }

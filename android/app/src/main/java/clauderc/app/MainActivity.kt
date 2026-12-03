@@ -15,10 +15,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
+    private val container get() = (application as ClaudercApp).container
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val container = (application as ClaudercApp).container
         // A few bytes on disk; reading them first keeps the first frame from showing the wrong theme.
         val initial = runBlocking { container.theme.appearance.first() }
         setContent {
@@ -29,6 +30,16 @@ class MainActivity : ComponentActivity() {
                 ClaudercNav(container)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        container.update.onResume()
+    }
+
+    override fun onPause() {
+        container.update.onPause()
+        super.onPause()
     }
 }
 

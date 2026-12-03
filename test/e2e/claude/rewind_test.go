@@ -189,12 +189,61 @@ func threeTurns(t *testing.T, name string) (*session, string) {
 	s.turn("只回复 ONE")
 	m := s.mark()
 	s.send(rewindTarget)
-	p := s.pending(protocol.PendingPermission, 120*time.Second)
-	s.x.must(t, protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: s.id, ToolUseID: p.ToolUseID, Decision: protocol.DecisionAllow}, nil)
-	s.reply(s.waitUser(rewindTarget, m, 15*time.Second), 120*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	seen := s.waitUser(rewindTarget, m, 15*time.Second) + 1
+	tools, allowed := map[string]string{}, map[string]bool{}
+	replied := false
+	for {
+		es := s.entries()
+		for ; seen < len(es); seen++ {
+			e := es[seen]
+			switch e["type"] {
+			case "assistant":
+				uses := blocks(e, "tool_use")
+				replied = len(uses) == 0 && text(e) != ""
+				for _, b := range uses {
+					id, _ := b["id"].(string)
+					tools[id], _ = b["name"].(string)
+				}
+			case "user":
+				replied = false
+				for _, b := range blocks(e, "tool_result") {
+					id, _ := b["tool_use_id"].(string)
+					t.Logf("回溯准备：工具 %q，toolUseID=%s，结果出错=%t", tools[id], id, b["is_error"] == true)
+				}
+			}
+		}
+		p := s.latestPending()
+		finished := ctx.Err() == nil && p == nil && replied && s.state() == protocol.StateIdle
+		if timedOut := ctx.Err() != nil; timedOut || finished {
+			if id := s.unanswered(); id != "" {
+				t.Fatalf("回溯准备失败：第二轮工具 %q（toolUseID=%s）没有结果", tools[id], id)
+			}
+			if timedOut {
+				t.Fatal("回溯准备失败：第二轮在 180 秒内没有结束")
+			}
+			if len(allowed) == 0 {
+				t.Fatal("回溯准备失败：第二轮没有收到工具权限请求")
+			}
+			break
+		}
+		// A push can still show the previous prompt after chat.answer returns.
+		if p != nil && p.Kind == protocol.PendingPermission && !allowed[p.ToolUseID] {
+			allowed[p.ToolUseID] = true
+			t.Logf("回溯准备：允许工具 %q，toolUseID=%s", p.ToolName, p.ToolUseID)
+			body, _ := json.Marshal(protocol.ChatAnswerRequest{SessionID: s.id, ToolUseID: p.ToolUseID, Decision: protocol.DecisionAllow})
+			res := s.x.chats.Handle(ctx, protocol.Envelope{V: protocol.Version, Kind: protocol.KindRequest, ID: "rewind-allow-" + p.ToolUseID, Client: client, Method: protocol.MethodChatAnswer, Body: body})
+			if res.Error != nil {
+				t.Fatalf("回溯准备失败：无法允许工具 %q（toolUseID=%s）：%v", p.ToolName, p.ToolUseID, res.Error)
+			}
+		}
+		time.Sleep(min(500*time.Millisecond, time.Until(deadline)))
+	}
 	s.turn("只回复 THREE")
 	if got, _ := os.ReadFile(note); string(got) != "v2\n" {
-		t.Fatalf("第二轮后 note.txt = %q，want v2", got)
+		t.Fatalf("回溯准备失败：第二轮后 note.txt = %q，预期为 v2", got)
 	}
 	return s, note
 }
@@ -258,9 +307,21 @@ func (s *session) userTexts() string {
 func rewind(t *testing.T, mode, label string) {
 	s, note := threeTurns(t, "rewind_"+mode)
 	before, _ := os.ReadFile(s.path)
+	frames := newFrameLog(t, s.x.root, mode)
+	pool := attach.NewPool(attach.Options{Command: func(id string) []string { return []string{s.x.src.ClaudePath, "attach", id} }})
+	t.Cleanup(pool.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	observer, err := pool.Acquire(ctx, s.id)
+	if err != nil {
+		t.Fatalf("无法启动聊天旁观终端：%v", err)
+	}
+	t.Cleanup(func() { pool.Release(s.id) })
 
 	screens := map[string]string{}
 	s.term(t, 2*time.Minute, func(term *attach.Term) {
+		stop := frames.watch(term, observer)
+		defer stop()
 		if err := term.Send([]attach.Step{{Keys: []byte("/rewind"), Wait: time.Second}, {Keys: []byte("\r"), Wait: 0}}); err != nil {
 			t.Fatal(err)
 		}
@@ -326,10 +387,10 @@ func rewind(t *testing.T, mode, label string) {
 				t.Errorf("只回代码后聊天里的用户消息 %q，want 一条不少", texts)
 			}
 		} else {
-			var texts string
+			texts := "未读到聊天"
 			ok := term.WaitFor(func(string) bool { texts = s.userTexts(); return texts == "只回复 OK|只回复 ONE" }, 10*time.Second)
 			if !ok {
-				t.Errorf("回溯后打开聊天，用户消息 %q，want 只剩第一轮", texts)
+				t.Errorf("回溯后打开聊天，剩余用户消息 %q，预期只剩第一轮。帧文件：%s", texts, frames.file.Name())
 			}
 		}
 		_ = term.Send([]attach.Step{{Keys: []byte("\x15"), Wait: 500 * time.Millisecond}})

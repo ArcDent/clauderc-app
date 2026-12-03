@@ -277,6 +277,10 @@ data class ChatRewindRequest(val sessionId: String, val uuid: String, val restor
 @Serializable
 data class ChatRewindResponse(val notice: String? = null)
 
+/** Answers chat.interrupt; [restored] is the message put back in the input box when interrupted before a reply. */
+@Serializable
+data class ChatInterruptResponse(val restored: String? = null)
+
 @Serializable
 data class ChatSendRequest(
     val sessionId: String,

@@ -155,6 +155,7 @@ class ListScreensTest {
         compose.onNodeWithContentDescription("停止").performClick()
         compose.onNode(hasText("打断当前任务", substring = true)).assertIsDisplayed()
         compose.onNode(hasText("停止") and !hasText("「", substring = true)).performClick()
+        compose.waitForIdle()
         assertEquals(listOf("s-work"), stopped.map { it.id })
     }
 
@@ -379,6 +380,40 @@ class ListScreensTest {
         } finally {
             appScope.cancel()
             storeScope.cancel()
+        }
+    }
+
+    @Test fun leavingAndClearingReportEachUnobservedCreatedSessionOnce() {
+        for (leaveBeforeReply in listOf(true, false)) {
+            val gate = CompletableDeferred<Unit>()
+            val relay = FakeRelay().apply {
+                respond(Method.DIRS_RECENT, DirsRecentResponse.serializer(), DirsRecentResponse(emptyList()))
+                respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
+                on(Method.SESSION_CREATE) {
+                    gate.await()
+                    ProtocolJson.encodeToJsonElement(SessionCreateResponse.serializer(), SessionCreateResponse("new"))
+                }
+            }
+            val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+            val store = androidx.lifecycle.ViewModelStore()
+            val notices = mutableListOf<String>()
+            try {
+                val vm = androidx.lifecycle.ViewModelProvider(store, object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                        CreateSessionViewModel("m-1", Fleet(relay, scope), relay, profileNames(tmp.root, scope), scope, onNotice = { notices += it }) as T
+                })[CreateSessionViewModel::class.java]
+                vm.setDir("/repo")
+                vm.submit()
+                if (leaveBeforeReply) vm.leave()
+                gate.complete(Unit)
+                assertEquals(if (leaveBeforeReply) listOf("已新建会话") else emptyList<String>(), notices)
+                store.clear()
+                assertEquals(listOf("已新建会话"), notices)
+            } finally {
+                store.clear()
+                scope.cancel()
+            }
         }
     }
 
@@ -656,6 +691,34 @@ class ListScreensTest {
         compose.onNode(hasText(firstDir.title) and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("inkDrawer"))).performClick()
         compose.waitForIdle()
         assertEquals(firstDir.cwd, pickedDir)
+    }
+
+    @Test fun changingStylesOnlyAppliesTheRememberedDirectoryInInk() {
+        val list = SessionList(
+            sessions = listOf(session("a", "会话 A", SessionState.Working, "default", cwd = "/repo/a"),
+                session("b", "会话 B", SessionState.Working, "default", cwd = "/repo/b")),
+            profiles = sampleProfiles.filter { it.id == "default" },
+        )
+        var style by mutableStateOf(UiStyle.Ink)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = style) {
+                SessionsScreen(
+                    state = SessionsUiState(machine("m-1", "Mac mini"), groupSessions(list, emptyMap())),
+                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                    dirFilter = "/repo/a", initialInkTab = InkListTab.All,
+                )
+            }
+        }
+        for (look in listOf(UiStyle.Ink, UiStyle.Tile, UiStyle.Clear, UiStyle.Plate, UiStyle.Ink)) {
+            compose.runOnUiThread { style = look }
+            compose.waitForIdle()
+            val b = hasText("会话 B")
+            if (look == UiStyle.Ink) compose.onNode(b).assertDoesNotExist()
+            else compose.onNodeWithTag("sessionList").performScrollToNode(b)
+            val a = hasText("会话 A")
+            compose.onNodeWithTag("sessionList").performScrollToNode(a)
+            compose.onNode(a).assertIsDisplayed()
+        }
     }
 
     @Test fun tileBentoCookieAndMachineStripWork() {

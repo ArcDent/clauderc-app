@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -57,6 +59,7 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.Motion
 import kotlinx.coroutines.delay
@@ -82,6 +85,20 @@ fun Modifier.captureAnchor(box: AnchorBox): Modifier = onGloballyPositioned { co
  */
 val LocalMorphClose = staticCompositionLocalOf<((after: (() -> Unit)?) -> Unit)?> { null }
 
+val LocalMorphConfirm = staticCompositionLocalOf<((action: () -> Unit) -> Unit)?> { null }
+
+/** True once the enclosing [MorphOverlay] has started closing. */
+internal val LocalMorphClosing = staticCompositionLocalOf<() -> Boolean> { { false } }
+
+/** Returns [LocalMorphClose] only in 浮墨 so the other three styles keep their existing behavior. */
+@Composable
+internal fun inkMorphClose(): (((() -> Unit)?) -> Unit)? =
+    if (Clauderc.style == UiStyle.Ink) LocalMorphClose.current else null
+
+@Composable
+internal fun inkMorphConfirm(): ((() -> Unit) -> Unit)? =
+    if (Clauderc.style == UiStyle.Ink) LocalMorphConfirm.current else null
+
 /**
  * 浮墨's signature floating panel (demo.html `morph()`):
  * Opens in a full-window transparent [Dialog] so it floats cleanly above all chrome and supports
@@ -101,6 +118,7 @@ fun MorphOverlay(
     smoothResize: Boolean = true,
     tag: String = "morphPanel",
     dismissEnabled: Boolean = true,
+    onClosing: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Clauderc.colors
@@ -129,21 +147,33 @@ fun MorphOverlay(
         }
     }
 
-    val requestClose: ((() -> Unit)?) -> Unit = remember(onDismiss) {
-        { after ->
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    val latestClosing by rememberUpdatedState(onClosing)
+    var pendingConfirm by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun finishConfirm() {
+        val action = pendingConfirm
+        pendingConfirm = null
+        action?.invoke()
+    }
+    DisposableEffect(Unit) { onDispose { finishConfirm() } }
+    val beginClose: ((() -> Unit)?, Boolean) -> Unit = remember {
+        { after, confirmed ->
             if (!closing) {
                 closing = true
+                if (confirmed) pendingConfirm = after
+                latestClosing()
                 scope.launch {
                     launch { bodyAlpha.animateTo(0f, tween(110)) }
                     launch { scrimAlpha.animateTo(0f, tween(220)) }
                     delay(50)
                     progress.animateTo(0f, tween(Motion.INK_MORPH_CLOSE_MS, easing = Motion.inkEaseIn))
-                    onDismiss()
-                    after?.invoke()
+                    latestDismiss()
+                    if (confirmed) finishConfirm() else after?.invoke()
                 }
             }
         }
     }
+    val requestClose: ((() -> Unit)?) -> Unit = { beginClose(it, false) }
 
     Dialog(
         onDismissRequest = { if (dismissEnabled) requestClose(null) },
@@ -218,6 +248,7 @@ fun MorphOverlay(
                                 Modifier
                             },
                         )
+                        .blockTouches(Unit) { closing }
                         .pointerInput(Unit) { detectTapGestures {} },
                 ) {
                     val bodyMod = Modifier
@@ -231,6 +262,8 @@ fun MorphOverlay(
                         CompositionLocalProvider(
                             LocalOverlayActions provides true,
                             LocalMorphClose provides requestClose,
+                            LocalMorphConfirm provides { beginClose(it, true) },
+                            LocalMorphClosing provides { closing },
                         ) {
                             content()
                         }

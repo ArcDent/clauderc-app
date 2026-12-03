@@ -1273,19 +1273,19 @@ class ChatScreenTest {
         live.close()
     }
 
-    @Test fun theViewerTakesEveryTouchAndATapOnItsBlackClosesIt() {
+    @Test fun theViewerTakesEveryTouchAndATapDoesNotCloseIt() {
         var allowed = 0
         var denied = 0
         val permission = Pending("toolu_01B", PendingKind.PERMISSION, "Bash", buildJsonObject { put("command", "touch marker.txt") })
         var state by mutableStateOf(baseState().copy(items = listOf(readImage()), hasMore = false, state = SessionState.Pending, pending = permission))
         val actions = ChatActions(onAllow = { allowed++ }, onDeny = { denied++ }, onImage = { state = state.copy(fetchingImages = state.fetchingImages + it) })
         compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, actions) } }
-        for (button in listOf("允许", "拒绝")) {
-            val under = compose.onNodeWithText(button).fetchSemanticsNode().boundsInRoot.center
-            openShot()
+        val buttons = listOf("允许", "拒绝").map { compose.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.center }
+        openShot()
+        for (under in buttons) {
             compose.onNodeWithTag("imageViewer").performTouchInput { click(under) }
             compose.waitForIdle()
-            compose.onNodeWithTag("imageViewer").assertDoesNotExist()
+            compose.onNodeWithTag("imageViewer").assertIsDisplayed()
         }
         assertEquals("the buttons under the viewer got no tap", 0 to 0, allowed to denied)
     }

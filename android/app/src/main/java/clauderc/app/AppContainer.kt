@@ -19,6 +19,11 @@ import clauderc.app.pair.OkHttpPairingApi
 import clauderc.app.pair.PairingApi
 import clauderc.app.protocol.Machine
 import clauderc.app.sessions.InkListTab
+import clauderc.app.settings.AndroidApkVerifier
+import clauderc.app.settings.AndroidUpdateHost
+import clauderc.app.settings.PrefsPendingUpdateStore
+import clauderc.app.settings.UpdateController
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +61,13 @@ class Selection {
 
     fun openSessions(machineId: String) {
         selectMachine(machineId)
+        tab.value = MainTab.Sessions
+    }
+
+    /** Picks a directory from 浮墨's drawer and switches to 会话 in one step; a specific directory lands on 「全部」. */
+    fun openSessionDir(dir: String?) {
+        sessionDir.value = dir
+        if (dir != null) sessionTab.value = InkListTab.All
         tab.value = MainTab.Sessions
     }
 
@@ -99,6 +111,10 @@ class AppContainer(context: Context) {
         .pingInterval(20, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS)
         .build()
+    private val updateHttp = http.newBuilder()
+        .pingInterval(0, TimeUnit.MILLISECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
     val credentials = CredentialStore(context.credentialData, KeystoreCipher())
 
     /** One connection per paired relay; view models talk to it as a single relay. */
@@ -127,7 +143,18 @@ class AppContainer(context: Context) {
         _notices.trySend(text)
     }
 
+    val update = UpdateController(
+        http = updateHttp,
+        scope = scope,
+        updatesDir = File(context.filesDir, "updates"),
+        verifier = AndroidApkVerifier(context),
+        host = AndroidUpdateHost(context),
+        pendingUpdateStore = PrefsPendingUpdateStore(context),
+        onToast = ::notice,
+    )
+
     init {
+        scope.launch { update.cleanUpOnStart() }
         scope.launch { credentials.credentials.collect(connection::setCredentials) }
         // A relay that refuses the token forgets this phone; drop only that credential (machine-access spec).
         scope.launch {

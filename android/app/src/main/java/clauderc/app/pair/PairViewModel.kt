@@ -48,9 +48,10 @@ class PairViewModel(
     val state: StateFlow<PairUiState> = _state.asStateFlow()
 
     @Volatile private var cleared = false
+    private var pendingSuccessNotice: String? = null
 
     fun onScanned(text: String) {
-        if (_state.value != PairUiState.Scanning) return
+        if (cleared || _state.value != PairUiState.Scanning) return
         val link = PairLink.parse(text)
         if (link == null) {
             _state.value = PairUiState.Failed("这不是 clauderc 的配对二维码")
@@ -68,15 +69,14 @@ class PairViewModel(
         _state.value = PairUiState.Pairing
         (appScope ?: viewModelScope).launch {
             if (address.wsBase in paired()) {
-                _state.value = PairUiState.Known(address.host)
-                if (cleared) onNotice("${address.host} 上的目标机已经都在列表里")
+                finishSuccess(PairUiState.Known(address.host), "${address.host} 上的目标机已经都在列表里")
                 return@launch
             }
             val next = when (val result = api.pair(address, PairRequest(link.code, deviceName))) {
                 is PairResult.Paired -> {
                     onPaired(Credential(address.wsBase, result.response.deviceId, result.response.token))
-                    if (cleared) onNotice("已配对 ${address.host}")
-                    PairUiState.Paired
+                    finishSuccess(PairUiState.Paired, "已配对 ${address.host}")
+                    return@launch
                 }
                 is PairResult.Refused -> when (result.error.code) {
                     ErrorCode.PAIR_CODE_EXPIRED -> PairUiState.Expired
@@ -95,7 +95,25 @@ class PairViewModel(
         _state.value = PairUiState.Scanning
     }
 
-    override fun onCleared() {
+    @Synchronized
+    private fun finishSuccess(state: PairUiState, notice: String) {
+        if (cleared) onNotice(notice) else {
+            pendingSuccessNotice = notice
+            _state.value = state
+        }
+    }
+
+    @Synchronized
+    fun reportSuccessWhileClosing() {
+        val notice = pendingSuccessNotice ?: return
+        pendingSuccessNotice = null
+        onNotice(notice)
+    }
+
+    @Synchronized
+    fun leave() {
         cleared = true
     }
+
+    override fun onCleared() = leave()
 }

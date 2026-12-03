@@ -2,4 +2,6 @@
 <paths>
     <!-- Photos taken from the chat page before they are compressed and sent. -->
     <cache-path name="camera" path="camera/" />
+    <!-- Verified APKs downloaded by the in-app updater before handing off to PackageInstaller. -->
+    <files-path name="updates" path="updates/" />
 </paths>

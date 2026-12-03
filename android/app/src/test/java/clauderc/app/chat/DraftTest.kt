@@ -29,6 +29,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
+import clauderc.app.protocol.ChatInterruptResponse
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.ChatOpenResponse
 import clauderc.app.protocol.ChatRewindResponse
@@ -250,6 +251,28 @@ class DraftTest {
         settle()
         assertEquals("把退避上限改成 30 秒", composerText())
         assertEquals("the draft is the changed text", "把退避上限改成 30 秒", drafts.last())
+        vm.viewModelScope.cancel()
+    }
+
+    /** An interrupted message put back appends to what is already typed in the composer. */
+    @Test fun anInterruptedMessageAppendsToTypedComposerText() {
+        relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse("帮我看看这个报错"))
+        val store = draftStore()
+        val vm = ChatViewModel("m-1", "s-idle", relay, Fleet(relay, appScope), appScope, compress = { it }, drafts = store)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                val state by vm.state.collectAsState()
+                ChatScreen(state, ChatActions(onDraft = vm::typed, onRestored = vm::restored))
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("发消息")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("composer").performTextInput("先补充一句")
+        compose.waitUntil(5_000) { runCatching { composerText() == "先补充一句" }.getOrDefault(false) }
+
+        compose.runOnUiThread { vm.interrupt() }
+        compose.waitUntil(5_000) { runCatching { composerText() == "先补充一句\n帮我看看这个报错" }.getOrDefault(false) }
+        settle()
+        assertEquals("先补充一句\n帮我看看这个报错", runBlocking { store.draft("m-1", "s-idle").first() })
         vm.viewModelScope.cancel()
     }
 }

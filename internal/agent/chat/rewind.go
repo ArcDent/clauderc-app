@@ -184,7 +184,7 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 		}
 		return "", false, err
 	}
-	if err := t.Send(attach.OpenRewindKeys()); err != nil {
+	if err := sendInputKeys(t, attach.OpenRewindKeys(), errPoppedOp); err != nil {
 		return leave(err)
 	}
 	if !t.WaitFor(func(s string) bool { _, ok := attach.ParseRewindList(s); return ok }, rewindPanelTimeout) {
@@ -266,21 +266,34 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 	if !t.WaitFor(inputFilled, until(rewindRestoredGrace)) {
 		return "已经回溯，但 Claude Code 没把这条消息放回电脑上的输入框，聊天里的消息等下一条消息后再更新", false, nil
 	}
-	// Each press clears a line; one that changes nothing will not clear it.
-	for range rewindClearPresses {
-		screen := t.Screen()
-		if inputEmpty(screen) {
-			return "", true, nil
-		}
-		if time.Now().After(replyBy) || t.Send(attach.ClearLineKeys()) != nil || !t.WaitFor(func(s string) bool { return s != screen }, until(rewindMoveWait)) {
-			break
-		}
-		t.WaitQuiet(redrawQuiet, until(redrawMax))
-	}
-	if inputEmpty(t.Screen()) {
+	if clearInput(t, replyBy) {
 		return "", true, nil
 	}
 	return "已经回溯，但没能清空电脑上的输入框，原消息还留在那里", true, nil
+}
+
+// clearInput clears one line at a time, stopping if a press changes nothing.
+func clearInput(t *attach.Term, deadline time.Time) bool {
+	for range rewindClearPresses {
+		screen := t.Screen()
+		if inputEmpty(screen) {
+			return true
+		}
+		input, ok := inputText(screen)
+		changed := func(screen string) bool {
+			text, ok := inputText(screen)
+			return ok && text != input
+		}
+		if !ok || !time.Now().Before(deadline) || sendInputKeys(t, attach.ClearLineKeys(), errPoppedOp) != nil ||
+			!t.WaitFor(changed, untilDeadline(deadline, rewindMoveWait)) {
+			break
+		}
+		t.WaitQuiet(redrawQuiet, untilDeadline(deadline, redrawMax))
+		if !changed(t.Screen()) {
+			break
+		}
+	}
+	return inputEmpty(t.Screen())
 }
 
 // move presses an arrow once and waits, until deadline at most, for the
@@ -371,7 +384,7 @@ func optionCursor(screen string) string {
 }
 
 // inputEmpty reports whether Claude Code's input box shows and holds
-// nothing: its prompt line is bare and the box's lower rule follows it.
+// nothing: its prompt line is bare and only blank lines precede the lower rule.
 func inputEmpty(screen string) bool {
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 2; i > 0; i-- {
@@ -382,7 +395,11 @@ func inputEmpty(screen string) bool {
 		if !ok {
 			continue
 		}
-		return strings.TrimSpace(strings.ReplaceAll(rest, " ", " ")) == "" && strings.HasPrefix(strings.TrimSpace(lines[i+1]), "─")
+		lower := i + 1
+		for lower < len(lines) && lines[lower] == "" {
+			lower++
+		}
+		return strings.TrimSpace(rest) == "" && lower < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[lower]), "─")
 	}
 	return false
 }
@@ -397,6 +414,8 @@ func (h *Handler) rewound(target discovery.Target, m rewindMark) {
 	if s == nil {
 		return
 	}
+	// The open chat may not have read the returned message yet.
+	s.pollTranscript()
 	s.pushMu.Lock()
 	defer s.pushMu.Unlock()
 	s.mu.Lock()

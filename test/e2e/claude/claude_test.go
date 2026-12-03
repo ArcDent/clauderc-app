@@ -1002,31 +1002,103 @@ func TestPermissionMode(t *testing.T) {
 }
 
 func TestInterrupt(t *testing.T) {
-	s := launch(t, "interrupt")
-	m := s.mark()
 	task := fmt.Sprintf(longTask, "山")
-	s.send(task)
-	u := s.waitUser(task, m, 15*time.Second)
-	waitFor(t, 30*time.Second, "工作中", func() bool { return s.state() == protocol.StateWorking })
-	time.Sleep(9 * time.Second)
-	start := time.Now()
-	s.x.must(t, protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: s.id}, nil)
-	waitFor(t, 15*time.Second, "中断后空闲", func() bool { return s.state() == protocol.StateIdle })
-	took := time.Since(start)
-	// claude agents may report idle before the marker reaches the file.
-	marked := false
-	waitFor(t, 15*time.Second, "中断标记", func() bool {
-		for _, e := range s.entries()[u:] {
-			marked = marked || e["type"] == "user" && text(e) == "[Request interrupted by user]"
-		}
-		return marked
-	})
-	m2 := s.mark()
-	s.send("只回复 AFTER")
-	r := s.reply(s.waitUser("只回复 AFTER", m2, 15*time.Second), 120*time.Second)
-	if !marked || took > 10*time.Second || !strings.Contains(r, "AFTER") {
-		t.Errorf("中断标记=%v，用时 %v，后续回复 %q", marked, took, r)
+	const marker = "[Request interrupted by user]"
+	const followUp = "只回复 AFTER"
+	open := func(t *testing.T, s *session) (res protocol.ChatOpenResponse) {
+		t.Helper()
+		s.x.must(t, protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: s.id}, &res)
+		return res
 	}
+	replyAfter := func(t *testing.T, s *session) {
+		t.Helper()
+		m := s.mark()
+		s.send(followUp)
+		r := s.reply(s.waitUser(followUp, m, 15*time.Second), 120*time.Second)
+		if !strings.Contains(r, "AFTER") {
+			t.Errorf("后续回复 %q，不含 AFTER", r)
+		}
+	}
+	t.Run("beforeOutput", func(t *testing.T) {
+		for range 2 {
+			s := launch(t, "interrupt_before_output")
+			m := s.mark()
+			s.send(task)
+			u := s.waitUser(task, m, 15*time.Second)
+			waitFor(t, 30*time.Second, "工作中", func() bool { return s.state() == protocol.StateWorking })
+			var res protocol.ChatInterruptResponse
+			s.x.must(t, protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: s.id}, &res)
+			waitFor(t, 10*time.Second, "中断后空闲", func() bool { return s.state() == protocol.StateIdle })
+			late := func() bool {
+				return slices.ContainsFunc(s.entries()[u:], func(e map[string]any) bool {
+					return e["type"] == "assistant" || e["type"] == "user" && text(e) == marker
+				})
+			}
+			// The output or marker can reach the file just after the session goes idle.
+			for until := time.Now().Add(time.Second); res.Restored == "" && !late() && time.Now().Before(until); {
+				time.Sleep(100 * time.Millisecond)
+			}
+			if late() {
+				t.Log("Esc 到达前模型已经输出，换一个新会话")
+				continue
+			}
+			if res.Restored != task {
+				t.Fatalf("中断恢复了 %q，想要 %q", res.Restored, task)
+			}
+			if slices.ContainsFunc(open(t, s).Items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemUser && it.Text == task }) {
+				t.Error("中断恢复的原话还留在聊天里")
+			}
+			s.term(t, 15*time.Second, func(term *attach.Term) {
+				if !term.WaitFor(emptyPrompt, 5*time.Second) {
+					t.Errorf("中断后终端输入框未清空：\n%s", term.Screen())
+				}
+			})
+			replyAfter(t, s)
+			waitFor(t, 10*time.Second, "后续消息出现在聊天里", func() bool {
+				return slices.ContainsFunc(open(t, s).Items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemUser && it.Text == followUp })
+			})
+			return
+		}
+		t.Skip("两个新会话都在 Esc 到达前已有模型输出，未能复现早中断")
+	})
+	t.Run("afterOutput", func(t *testing.T) {
+		s := launch(t, "interrupt_after_output")
+		s.x.mu.Lock()
+		firstEvent := len(s.x.events)
+		s.x.mu.Unlock()
+		m := s.mark()
+		s.send(task)
+		u := s.waitUser(task, m, 15*time.Second)
+		waitFor(t, 90*time.Second, "模型开始输出", func() bool {
+			if slices.ContainsFunc(s.entries()[u:], func(e map[string]any) bool { return e["type"] == "assistant" }) {
+				return true
+			}
+			s.x.mu.Lock()
+			defer s.x.mu.Unlock()
+			return slices.ContainsFunc(s.x.events[firstEvent:], func(e protocol.Envelope) bool {
+				var ev protocol.ChatStateEvent
+				return e.Method == protocol.EventChatState && json.Unmarshal(e.Body, &ev) == nil && ev.SessionID == s.id && ev.Partial != ""
+			})
+		})
+		start := time.Now()
+		var res protocol.ChatInterruptResponse
+		s.x.must(t, protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: s.id}, &res)
+		if res.Restored != "" {
+			t.Errorf("模型输出后中断不应恢复原话：%q", res.Restored)
+		}
+		waitFor(t, time.Until(start.Add(10*time.Second)), "中断后空闲", func() bool { return s.state() == protocol.StateIdle })
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("中断后用时 %v 才恢复空闲，超过 10 秒", took)
+		}
+		// claude agents may report idle before the marker reaches the file.
+		waitFor(t, 15*time.Second, "中断标记写进记录", func() bool {
+			return slices.ContainsFunc(s.entries()[u:], func(e map[string]any) bool { return e["type"] == "user" && text(e) == marker })
+		})
+		waitFor(t, 10*time.Second, "聊天出现中断条目", func() bool {
+			return slices.ContainsFunc(open(t, s).Items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemInterrupted })
+		})
+		replyAfter(t, s)
+	})
 }
 
 func modelIDs(es []map[string]any) []string {

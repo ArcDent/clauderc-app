@@ -104,6 +104,33 @@ func TestRewind(t *testing.T) {
 	}
 }
 
+func TestRewindWithSuggestion(t *testing.T) {
+	t.Parallel()
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "attach", "testdata", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	list := read("rewind-list")
+	at := func(text string) string {
+		return strings.Replace(strings.Replace(list, "  ❯ (current)", "    (current)", 1), "\n    "+text, "\n  ❯ "+text, 1)
+	}
+	wrapped := strings.Replace(suggestionScreen, " FOUR", "\r\x1b[1B FOUR", 1)
+	filled := strings.Replace(inputScreen, "❯ ", "❯ "+rewindTwo, 1)
+	opts := keyScreens(t, wrapped, `"$(printf '\r')"|A|"$(printf '\177')") n=$((${n:-0}+1)); cat "$d/$n" ;;`,
+		list, at("只回复 THREE"), at(rewindTwo), read("rewind-options"), filled, suggestionScreen)
+	f := rewindFixture(t, setup{opts: opts})
+	if body := f.ok(t, "c1", protocol.MethodChatRewind, protocol.ChatRewindRequest{SessionID: shortID, UUID: rewindTwoUUID, Restore: protocol.RewindBoth}); string(body) != "{}" {
+		t.Errorf("rewind response = %s, want no notice", body)
+	}
+	if got := strings.ReplaceAll(f.keyLog(), "\f", ""); got != openRewind+up+up+"\r\r"+clearLine {
+		t.Errorf("keys %q, want the full rewind and clear", got)
+	}
+}
+
 // A working session is refused before a single key goes out.
 func TestRewindWhileWorking(t *testing.T) {
 	t.Parallel()

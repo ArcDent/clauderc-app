@@ -109,18 +109,7 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 		if err := checkInput(t); err != nil {
 			return err
 		}
-		if err := t.Send(steps[:len(steps)-1]); err != nil {
-			return inputWriteError(err)
-		}
-		// Typing takes a second or more; a permission prompt that came up
-		// meanwhile would take the Enter and allow what it has selected.
-		if awayFromInput(t.View()) {
-			return errPopped
-		}
-		if err := t.Send(steps[len(steps)-1:]); err != nil {
-			return inputWriteError(err)
-		}
-		return nil
+		return inputWriteError(sendInputKeys(t, steps, errPopped))
 	})
 	if err != nil {
 		return protocol.ChatSendResponse{}, err
@@ -195,13 +184,13 @@ func (h *Handler) sendPanel(ctx context.Context, req protocol.Envelope, conn *at
 		if err := checkInput(t); err != nil {
 			return err
 		}
-		if err := t.Send(steps[:len(steps)-1]); err != nil {
+		if err := sendInputKeys(t, steps[:len(steps)-1], errPopped); err != nil {
 			return inputWriteError(err)
 		}
 		if !t.WaitFor(func(sc string) bool { return inInput(sc, cmd) }, panelTyped) {
 			return &opError{protocol.CodeNotDelivered, "命令没有出现在会话的输入框里，没有发出"}
 		}
-		if err := t.Send(steps[len(steps)-1:]); err != nil {
+		if err := sendInputKeys(t, steps[len(steps)-1:], errPopped); err != nil {
 			return inputWriteError(err)
 		}
 		if !t.WaitFor(func(sc string) bool { return !inInput(sc, cmd) }, h.opts.DeliveryTimeout) {
@@ -266,7 +255,7 @@ func inputBox(screen string) ([]string, bool) {
 		}
 		for _, prompt := range []string{"❯", "!"} {
 			rest, ok := strings.CutPrefix(lines[i], prompt)
-			if !ok {
+			if !ok || rest != "" && !strings.HasPrefix(rest, "\u00a0") {
 				continue
 			}
 			box := []string{strings.TrimSpace(strings.ReplaceAll(rest, "\u00a0", " "))}
@@ -290,22 +279,34 @@ var (
 	errPopped = &opError{protocol.CodeInvalidParams, "会话弹出了待确认，消息没有发出"}
 )
 
-// checkInput refuses to type into a session that is off its input (see
-// awayFromInput): a panel or dialog there would take the keys, and its
-// Enter would act on whatever it has selected. The /model picker keeps its
-// own message.
+// checkInput requires the input box before typing. The /model picker
+// keeps its own error message.
 func checkInput(t *attach.Term) error {
 	if err := checkNoPicker(t); err != nil {
 		return err
 	}
-	if awayFromInput(t.View()) {
+	if !inputShown(t.View()) {
 		return errOffInput
 	}
 	return nil
 }
 
+// sendInputKeys checks again between writes: a prompt that came up while
+// typing would take the next key, including the Enter that accepts it.
+func sendInputKeys(t *attach.Term, steps []attach.Step, popped error) error {
+	for i := range steps {
+		if !inputShown(t.View()) {
+			return popped
+		}
+		if err := t.Send(steps[i : i+1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func inputWriteError(err error) error {
-	if errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall) {
+	if err == nil || err == errPopped || errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall) {
 		return err
 	}
 	return &opError{protocol.CodeInternal, "向会话输入消息失败，请重试"}

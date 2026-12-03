@@ -128,7 +128,7 @@ class CreateSessionViewModel(
     private val _state = MutableStateFlow(CreateUiState())
     val state: StateFlow<CreateUiState> = _state.asStateFlow()
 
-    private val _created = Channel<String>(Channel.BUFFERED)
+    private val _created = Channel<String>(Channel.BUFFERED, onUndeliveredElement = { onNotice("已新建会话") })
     /** Emits the new session id once the agent has started it. */
     val created: Flow<String> = _created.receiveAsFlow()
 
@@ -254,7 +254,7 @@ class CreateSessionViewModel(
                 )
                 fleet.refresh(machineId)
                 _state.update { it.copy(submitting = false, untrusted = null, trusting = false) }
-                if (cleared) onNotice("已新建会话") else _created.send(res.sessionId)
+                reportCreated(res.sessionId)
             } catch (e: RemoteException) {
                 if (e.code == ErrorCode.MACHINE_OFFLINE) {
                     reconcileCreate(request, existingIds)
@@ -307,7 +307,7 @@ class CreateSessionViewModel(
         }
         if (match != null) {
             _state.update { it.copy(submitting = false, untrusted = null, trusting = false) }
-            if (cleared) onNotice("已新建会话") else _created.send(match.id)
+            reportCreated(match.id)
         } else {
             val msg = "连接已断开，没有找到新建的会话，请重试"
             _state.update { it.copy(submitting = false, untrusted = null, trusting = false, note = note(msg)) }
@@ -315,8 +315,19 @@ class CreateSessionViewModel(
         }
     }
 
-    override fun onCleared() {
+    @Synchronized
+    private fun reportCreated(id: String) {
+        if (cleared || !_created.trySend(id).isSuccess) onNotice("已新建会话")
+    }
+
+    @Synchronized
+    fun leave() {
         cleared = true
+    }
+
+    override fun onCleared() {
+        leave()
+        while (_created.tryReceive().isSuccess) onNotice("已新建会话")
     }
 
     private companion object {

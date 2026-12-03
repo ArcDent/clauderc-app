@@ -19,6 +19,7 @@ import clauderc.app.protocol.ChatCloseRequest
 import clauderc.app.protocol.ChatCommandsResponse
 import clauderc.app.protocol.ChatImageRequest
 import clauderc.app.protocol.ChatImageResponse
+import clauderc.app.protocol.ChatInterruptResponse
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.ChatRewindRequest
 import clauderc.app.protocol.ChatRewindResponse
@@ -128,7 +129,7 @@ data class SendFailure(val message: String, val out: Outgoing?, val kept: Job? =
 
 /**
  * Text put back into the composer; [id] tells two restores of the same text apart.
- * [replace] replaces whatever was typed (a rewind); [append] adds to what is already there (a failed send).
+ * [replace] replaces whatever was typed (a rewind); [append] adds to what is already there (a failed send or an interrupted message).
  */
 data class Restore(val id: Long, val text: String, val replace: Boolean = false, val append: Boolean = false)
 
@@ -439,7 +440,10 @@ class ChatViewModel(
     private var pendingNews = 0L
 
     /** True while chat.interrupt is on its way; another tap sends nothing. */
-    private var interrupting = false
+    @Volatile private var interrupting = false
+
+    /** True while chat.setPermissionMode is on its way; another tap sends nothing. */
+    private var switchingMode = false
 
     /** True while chat.open is outstanding. */
     private var opening = false
@@ -460,8 +464,8 @@ class ChatViewModel(
     @Volatile private var subId: String? = null
 
     /** Typed text not saved as the draft yet, and the wait before it is. */
-    private var unsaved: String? = null
-    private var saving: Job? = null
+    @Volatile private var unsaved: String? = null
+    @Volatile private var saving: Job? = null
 
     /** The picture the viewer shows, or null; read where a save ends, off the main thread. */
     @Volatile private var viewing: String? = null
@@ -1062,8 +1066,8 @@ class ChatViewModel(
      * Saves [image] into the gallery as it came, from [local] bytes when the phone has them, else the ones chat.image
      * brought, in the format chat.image named. It runs on the app's scope, the saver writing on the IO threads, so
      * leaving the page does not stop it. A tap while it saves, or after it saved with the viewer still open, writes
-     * nothing. Saved with the viewer on it, its button turns into a tick and that is all; saved after the viewer closed,
-     * the snackbar says so. A failure always does.
+     * nothing. Saved with the viewer open, on it or on another picture, its button has the tick and that is all; saved
+     * after the viewer closed, the snackbar says so. A failure always does.
      */
     fun saveImage(image: ToolImage, local: ByteArray? = null) {
         val id = image.id
@@ -1074,7 +1078,7 @@ class ChatViewModel(
         if (id in before.savingImages || id in before.savedImages) return
         appScope.launch {
             val ok = runCatching { saver.save(bytes, image.name, whole?.mediaType ?: image.mediaType) }.isSuccess
-            val shown = viewing == id
+            val shown = viewing != null
             _state.update { it.copy(savingImages = it.savingImages - id, savedImages = if (ok && shown) it.savedImages + id else it.savedImages) }
             when {
                 !ok -> _messages.trySend("保存失败")
@@ -1087,12 +1091,42 @@ class ChatViewModel(
         if (interrupting) return
         interrupting = true
         _state.update { it.copy(notice = INTERRUPTED) }
-        viewModelScope.launch {
+        appScope.launch {
             try {
-                relay.call(Method.CHAT_INTERRUPT, machineId, SessionIdRequest(sessionId), SessionIdRequest.serializer(), Empty.serializer())
+                val res = relay.call(Method.CHAT_INTERRUPT, machineId, SessionIdRequest(sessionId), SessionIdRequest.serializer(), ChatInterruptResponse.serializer())
+                val restored = res.restored?.takeIf { it.isNotBlank() }
+                if (restored != null) {
+                    if (drafts != null && agentId == null) {
+                        outbox.draftLock.withLock {
+                            saving?.cancel()
+                            val typed = unsaved
+                            unsaved = null
+                            val existing = typed ?: drafts.draft(machineId, sessionId).first()
+                            val prev = _state.value.restore
+                            val base = when {
+                                existing.isNotBlank() -> existing
+                                prev != null && !prev.replace && prev.text.isNotBlank() -> prev.text
+                                else -> null
+                            }
+                            drafts.set(machineId, sessionId, if (base != null) "$base\n$restored" else restored)
+                        }
+                    }
+                    _state.update { s ->
+                        val prev = s.restore
+                        val joined = prev != null && !prev.replace && prev.text.isNotBlank()
+                        val text = if (joined) "${prev.text}\n$restored" else restored
+                        s.copy(
+                            notice = if (s.notice == INTERRUPTED) null else s.notice,
+                            restore = Restore(cache.nextId(), text, append = true),
+                        )
+                    }
+                    if (cleared) onNotice("已中断，原消息已放进草稿")
+                }
             } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                val reason = "中断失败：${e.message}"
                 _state.update { if (it.notice == INTERRUPTED) it.copy(notice = null) else it }
-                _messages.send("中断失败：${e.message}")
+                if (cleared) onNotice(reason) else _messages.send(reason)
             } finally {
                 interrupting = false
             }
@@ -1179,14 +1213,17 @@ class ChatViewModel(
     }
 
     fun setPermissionMode(mode: String) {
-        val before = _state.value.permissionMode
-        _state.update { it.copy(permissionMode = mode) }
+        if (switchingMode) return
+        switchingMode = true
         viewModelScope.launch {
             try {
                 relay.call(Method.CHAT_SET_PERMISSION_MODE, machineId, ChatSetPermissionModeRequest(sessionId, mode), ChatSetPermissionModeRequest.serializer(), Empty.serializer())
+                _state.update { it.copy(permissionMode = mode) }
             } catch (e: Exception) {
-                _state.update { if (it.permissionMode == mode) it.copy(permissionMode = before) else it }
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
                 _messages.send("切换权限模式失败：${e.message}")
+            } finally {
+                switchingMode = false
             }
         }
     }
@@ -1292,8 +1329,12 @@ class ChatViewModel(
         saving?.cancel()
         saving = viewModelScope.launch {
             delay(DRAFT_SAVE_MILLIS)
-            unsaved = null
-            drafts.set(machineId, sessionId, text)
+            outbox.draftLock.withLock {
+                if (unsaved == text) {
+                    unsaved = null
+                    drafts.set(machineId, sessionId, text)
+                }
+            }
         }
     }
 
@@ -1303,7 +1344,15 @@ class ChatViewModel(
     override fun onCleared() {
         cleared = true
         // Leaving the page keeps what was typed in the last half second too.
-        unsaved?.let { text -> drafts?.let { d -> appScope.launch { d.set(machineId, sessionId, text) } } }
+        if (unsaved != null) drafts?.let { d ->
+            appScope.launch {
+                outbox.draftLock.withLock {
+                    val text = unsaved ?: return@withLock
+                    unsaved = null
+                    d.set(machineId, sessionId, text)
+                }
+            }
+        }
         val s = _state.value
         if (s.items.isNotEmpty()) {
             val kept = s.items.takeLast(ChatCache.KEEP)

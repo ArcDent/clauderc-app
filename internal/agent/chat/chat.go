@@ -757,7 +757,7 @@ func (s *session) pollScreen(ctx context.Context) {
 	if driven || s.h.driven(s.id) {
 		s.rw = rewindWatch{}
 	} else {
-		s.watchRewind(strings.Join(lines, "\n"))
+		s.watchRewind(v.Text())
 	}
 	// A mode changed on the session itself, such as by /plan, shows in
 	// its status line.
@@ -1020,6 +1020,12 @@ func (s *session) pollDialog() {
 func hasInputBox(screen string) bool {
 	_, ok := inputLine(screen)
 	return ok
+}
+
+// inputShown requires the input box on the current frame, even if the
+// terminal cursor is visible elsewhere.
+func inputShown(v attach.View) bool {
+	return !v.Unreliable && hasInputBox(strings.Join(v.Lines, "\n"))
 }
 
 // awayFromInput reports whether the session is off its input: no input

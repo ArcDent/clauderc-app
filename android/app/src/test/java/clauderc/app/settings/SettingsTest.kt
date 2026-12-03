@@ -260,6 +260,7 @@ class ConnectionSettingsTest {
         compose.onNodeWithText("清除全部配对？").assertIsDisplayed()
         assertEquals(0, cleared)
         compose.onNodeWithText("清除").performClick()
+        compose.waitForIdle()
         assertEquals(1, cleared)
     }
 }

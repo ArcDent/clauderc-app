@@ -207,9 +207,10 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             set -- --generate-notes --title "$TAG"
             if [ "$PRERELEASE" = true ]; then set -- "$@" --prerelease; fi
-            gh release create "$TAG" --verify-tag "$@"
+            gh release create "$TAG" --verify-tag "$@" agent-* relay-* *.apk compose.yaml SHA256SUMS
+          else
+            gh release upload "$TAG" agent-* relay-* *.apk compose.yaml SHA256SUMS --clobber
           fi
-          gh release upload "$TAG" agent-* relay-* *.apk compose.yaml SHA256SUMS --clobber
 
   npm:
     name: npm 包

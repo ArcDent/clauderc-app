@@ -534,6 +534,14 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   --ease-in: cubic-bezier(0.45, 0, 0.8, 0.4);
   --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --goo: cubic-bezier(0.3, 1.32, 0.45, 1);
+  --grow-time: calc(440ms * var(--slow));
+  --grow-ease: cubic-bezier(0.35, 0, 0.15, 1);
+  --grow-from: 0.94;
+  --grow-edge: 28px;
+  --grow-page-time: calc(760ms * var(--slow));
+  --grow-page-ease: cubic-bezier(0.4, 0, 0.4, 1);
+  --grow-page-from: 0.9;
+  --grow-rim: 110px;
   --desk: #050506;
   --desk-fg: #EDEDF0;
   --desk-fg2: #85848B;
@@ -686,9 +694,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 :root[data-look="ink"] .agent span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :root[data-look="ink"] .agent > i:last-child { font-style: normal; color: var(--c-fg3); margin-left: auto; white-space: nowrap; flex: none; }
 :root[data-look="ink"] .swap-in { animation: ink-swapIn var(--d-l) var(--ease) both; }
-:root[data-look="ink"] .panes { display: grid; }
-:root[data-look="ink"] .panes > * { grid-area: 1 / 1; transition: opacity var(--d-m) var(--ease), transform var(--d-m) var(--ease); }
-:root[data-look="ink"] .panes > .off { opacity: 0; pointer-events: none; visibility: hidden; height: 0; overflow: hidden; transform: translateY(10px); }
+/* 切换时新内容从手指落点扩散：外层管圆形遮罩和不透明底，里层管缩放，旧内容原样垫在下面 */
+@property --grow-r { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --grow-s { syntax: "<number>"; inherits: true; initial-value: 1; }
+:root[data-look="ink"] .grow-stage { position: relative; overflow-x: clip; isolation: isolate; }
+:root[data-look="ink"] .grow-in { padding-bottom: var(--grow-pad); margin-bottom: calc(-1 * var(--grow-pad)); background: var(--c-bg); animation: ink-grow var(--grow-time) var(--grow-ease) both;
+  mask-image: radial-gradient(circle at var(--grow-x) var(--grow-y), #000 calc(var(--grow-r) - var(--grow-edge)), transparent var(--grow-r)); }
+:root[data-look="ink"] .page.grow-in { --grow-from: var(--grow-page-from); --grow-time: var(--grow-page-time); --grow-ease: var(--grow-page-ease); }
+:root[data-look="ink"] .grow-stage > .grow-in { position: relative; }
+/* 圆沿里侧一圈淡墨影，空白处也看得出圆在长，快到头时淡掉 */
+:root[data-look="ink"] .grow-in::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; animation: ink-growRim var(--grow-time) linear both;
+  background: radial-gradient(circle at var(--grow-x) var(--grow-y), transparent calc(var(--grow-r) - var(--grow-edge) - var(--grow-rim)), color-mix(in srgb, var(--c-fg) 11%, transparent) calc(var(--grow-r) - var(--grow-edge))); }
+:root[data-look="ink"] .grow-in > * { scale: var(--grow-s); transform-origin: var(--grow-x) var(--grow-y); }
+:root[data-look="ink"] .grow-out { position: absolute; inset: 0 0 auto; z-index: -1; overflow: hidden; pointer-events: none; user-select: none; }
+:root[data-look="ink"] .panes > .off { display: none; }
+:root[data-look="ink"] .active-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 28px 24px; color: var(--c-fg2); font-size: 15px; }
+:root[data-look="ink"] .empty-all { padding: 4px 0; border-radius: 10px; font-size: 14px; font-weight: 500; color: var(--c-acc); transition: transform var(--d-s) var(--spring), opacity var(--d-s) var(--ease); }
+:root[data-look="ink"] .empty-all:active { transform: scale(0.95); opacity: 0.78; transition-duration: calc(80ms * var(--slow)); transition-timing-function: var(--ease); }
 
 /* 底栏：悬浮药丸三格，右边单独一颗圆钮管目标机和待确认 */
 :root[data-look="ink"] .nav { position: absolute; left: 16px; right: 16px; bottom: 22px; height: 64px; display: flex; gap: 10px; z-index: 20; transition: transform var(--d-l) var(--ease), opacity var(--d-m); }
@@ -989,9 +1011,14 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* 7. 点外面关闭的遮罩和抽屉边缘（.scrim、.phone.drawer-open .app）：不做可见按下反馈 */
 @keyframes ink-spin { to { transform: rotate(360deg); } }
 @keyframes ink-swapIn { from { opacity: 0; transform: translateY(12px); } }
+@keyframes ink-growRim { 55% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ink-grow { from { --grow-r: var(--grow-near); --grow-s: var(--grow-from); } to { --grow-r: calc(var(--grow-far) + var(--grow-edge)); --grow-s: 1; } }
 @keyframes ink-pulse { 0% { opacity: .7; box-shadow: 0 0 0 0 var(--c-acc); } 100% { opacity: 0; box-shadow: 0 0 0 16px var(--c-acc); } }
 @keyframes ink-bump { 40% { transform: scale(1.35); } }
 @keyframes ink-nextIn { from { opacity: 0; transform: translateY(14px) scale(0.6); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="ink"] .brush { transition: none !important; }
+}
 </style>
 <style>
 /* ==================== 清玻（data-look="clear"） ==================== */
@@ -2113,22 +2140,55 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* 聊天图片卡片与全屏看图弹层 */
 .chat-img { align-self: flex-start; width: 224px; border-radius: var(--u-ri); overflow: hidden; border: 1px solid var(--u-div); background: var(--u-card); cursor: pointer; }
+.chat-img.ci-port, .chat-img.ci-tall { width: 152px; }
+.chat-img.ci-sq { width: 184px; }
+.chat-img.ci-sm { width: 136px; }
 :root[data-look="plate"] .chat-img { border: 1.5px solid var(--c-fg); }
-.chat-img svg { display: block; width: 100%; height: auto; }
-.chat-img-cap { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; font-family: var(--mono); font-size: 11px; color: var(--c-fg2); }
-.lightbox { position: absolute; inset: 0; z-index: 80; background: rgba(8, 9, 12, 0.92); color: #fff; display: flex; flex-direction: column; opacity: 0; transition: opacity 220ms ease; }
-.lightbox.on { opacity: 1; }
-.lb-top { display: flex; align-items: center; gap: 8px; padding: 50px 14px 10px; }
-.lb-top .lb-t { flex: 1; min-width: 0; }
-.lb-top b { display: block; font-size: 14px; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lb-top span { display: block; font-size: 11.5px; opacity: 0.65; }
-.lb-btn { width: 40px; height: 40px; border-radius: 50%; background: rgba(255,255,255,0.12); color: #fff; display: grid; place-items: center; flex: none; transition: background-color var(--d-s, 150ms), transform var(--d-s, 150ms); }
-.lb-btn:active { background: rgba(255,255,255,0.24); transform: scale(0.92); transition-duration: calc(70ms * var(--slow, 1)); }
-.lb-stage { flex: 1; display: grid; place-items: center; padding: 16px; }
-.lb-stage svg { width: 100%; max-width: 348px; height: auto; border-radius: 14px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
-.lb-foot { padding: 12px 20px 30px; display: flex; gap: 10px; justify-content: center; }
-.lb-act { height: 42px; padding: 0 20px; border-radius: 999px; background: rgba(255,255,255,0.16); color: #fff; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; transition: background-color var(--d-s, 150ms), transform var(--d-s, 150ms); }
-.lb-act:active { background: rgba(255,255,255,0.28); transform: scale(0.96); transition-duration: calc(70ms * var(--slow, 1)); }
+.chat-img-pic { overflow: hidden; display: block; border-radius: inherit; }
+.chat-img .chat-img-pic { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.chat-img.ci-tall .chat-img-pic { max-height: 220px; }
+.chat-img svg, .msg-thumb svg { display: block; width: 100%; height: auto; }
+.chat-img-cap { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; font-family: var(--mono); font-size: 11px; color: var(--c-fg2); }
+.chat-img-cap span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chat-img-cap span:last-child { flex: none; }
+.msg-thumb { width: 152px; max-width: 100%; border-radius: 12px; overflow: hidden; margin-bottom: 6px; cursor: pointer; display: block; }
+.msg-thumb.ci-sm { width: 128px; }
+.msg-thumb.ci-wide { width: 210px; }
+:root[data-look="plate"] .msg-thumb { border-radius: 0; border: 1.5px solid var(--c-fg); }
+.phone:has(.lightbox) .status { color: #fff; z-index: 85; }
+:root[data-look] .toast { z-index: 90; }
+.lightbox { position: absolute; inset: 0; z-index: 80; color: #fff; display: flex; flex-direction: column; touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
+.lb-bg { position: absolute; inset: 0; background: #000; z-index: 0; opacity: 0; }
+.lb-top { position: relative; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 48px 12px 4px 4px; height: 104px; flex: none; opacity: 0; }
+.lb-top .lb-t { flex: 1; min-width: 0; position: relative; height: 38px; overflow: hidden; }
+.lb-t-cur, .lb-t-old { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; transition: opacity calc(150ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1); }
+.lb-t-cur.fade-in { opacity: 0; }
+.lb-t-old { pointer-events: none; }
+.lb-t-old.fade-out { opacity: 0; }
+.lb-top b { display: block; font-size: 13px; font-weight: 500; font-family: var(--mono); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.lb-top span { display: block; font-size: 12px; color: rgba(255, 255, 255, 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.lb-btn { position: relative; width: 44px; height: 44px; border-radius: 50%; background: transparent; color: #fff; display: grid; place-items: center; flex: none; transition: background-color calc(150ms * var(--slow, 1)) cubic-bezier(0.2, 0.9, 0.25, 1), transform calc(150ms * var(--slow, 1)) cubic-bezier(0.2, 0.9, 0.25, 1), color calc(150ms * var(--slow, 1)); }
+.lb-btn:active { background: rgba(255, 255, 255, 0.24); transform: scale(0.92); transition-duration: calc(70ms * var(--slow, 1)); }
+:root[data-look="plate"] .lb-btn { border-radius: 0; }
+:root[data-look="plate"] .lb-btn:active { background: #fff; color: #000; transform: translate(1px, 1px); }
+.lb-btn:disabled { pointer-events: none; }
+.lb-save > * { position: absolute; }
+.lb-save .lb-ic-dl { font-size: 24px; transition: opacity calc(150ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1), transform calc(150ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1); }
+.lb-save .lb-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.28); border-top-color: #fff; opacity: 0; transform: scale(0.7); transition: opacity calc(150ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1), transform calc(150ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1); pointer-events: none; }
+.lb-save .lb-tick { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform: scale(0.6); transition: opacity calc(150ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1), transform calc(260ms * var(--slow, 1)) cubic-bezier(0.34, 1.3, 0.64, 1); pointer-events: none; }
+.lb-save .lb-tick path { stroke-dasharray: 24; stroke-dashoffset: 24; transition: stroke-dashoffset calc(240ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1); }
+.lb-save[data-state="saving"] .lb-ic-dl, .lb-save[data-state="saved"] .lb-ic-dl { opacity: 0; transform: scale(0.5); }
+.lb-save[data-state="saving"] .lb-spin { opacity: 1; transform: none; transition-delay: calc(75ms * var(--slow, 1)); animation: rc-spin calc(820ms * var(--slow, 1)) linear infinite; }
+.lb-save[data-state="saved"] .lb-tick { opacity: 1; transform: none; transition-delay: calc(75ms * var(--slow, 1)); }
+.lb-save[data-state="saved"] .lb-tick path { stroke-dashoffset: 0; transition-delay: calc(75ms * var(--slow, 1)); }
+.lb-save.instant, .lb-save.instant * { transition: none !important; transition-delay: 0ms !important; }
+.lb-stage { position: relative; z-index: 1; flex: 1; overflow: hidden; touch-action: none; }
+.lb-stage.morphing { overflow: visible; }
+.lb-track { position: absolute; inset: 0; display: flex; gap: 16px; will-change: transform; }
+.lb-slide { flex: none; width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; }
+.lb-stage.morphing .lb-slide { overflow: visible; }
+.lb-frame { overflow: hidden; will-change: transform, opacity; }
+.lb-frame svg { display: block; width: 100%; height: 100%; }
 .load-more-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 14px 16px; font-size: 12.5px; color: var(--c-fg2); font-weight: 500; border-radius: var(--u-ri); }
 .diff-foot { position: absolute; inset: auto 0 0; padding: 10px var(--u-pad) 24px; background: var(--c-bg); border-top: 1px solid var(--u-div); display: flex; gap: 10px; z-index: 4; }
 .toast-btn { margin-left: 10px; text-decoration: underline; font-weight: 700; pointer-events: auto; }
@@ -2513,41 +2573,159 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .sel-bar button { padding: 11px 13px; border-radius: 10px; white-space: nowrap; transition: background var(--d-s, 160ms) ease; }
 .sel-bar button:active { background: rgba(128,128,128,0.18); }
 
-/* 第十七轮：按下效果对照页（只放七个类名和真实控件，不加装饰卡片和说明文字） */
-.press-board { padding-bottom: 48px; }
-.pr-sec { margin-top: 18px; }
-.pr-sec:first-child { margin-top: 6px; }
-.pr-h { margin: 0 var(--u-pad) 8px; font-size: 12.5px; font-weight: 600; color: var(--c-fg2); }
-:root[data-look="plate"] .pr-h { font-weight: 800; letter-spacing: 0.04em; padding-bottom: 5px; border-bottom: 2px solid var(--c-fg); }
-.pr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 var(--u-pad); }
-.pr-bar + .pr-bar { margin-top: 10px; }
-.pr-opts { padding: 0 var(--u-pad); }
-:root[data-look="tile"] .pr-list { margin: 0 16px; background: var(--c-card); border-radius: var(--r-card); padding: 4px 0; overflow: hidden; }
-:root[data-look="tile"] .pr-opts { padding: 4px 14px; }
-:root[data-look="ink"] .pr-opts { padding: 0 14px; }
-:root[data-look="clear"] .pr-opts { padding: 0 18px; }
-:root[data-look="plate"] .pr-opts { padding: 0 22px; }
-.pr-tabs { display: flex; align-items: center; gap: 4px; margin: 10px var(--u-pad) 0; padding: 5px; border-radius: 28px; background: var(--u-card); border: 1px solid var(--u-div); }
-:root[data-look="tile"] .pr-list .row::after { display: none; }
-:root[data-look="ink"] .pr-tabs { background: var(--c-float); border: 0; box-shadow: var(--c-shadow); }
-:root[data-look="ink"] .pr-tabs .tab { height: 48px; border-radius: 24px; }
-:root[data-look="ink"] .pr-tabs .tab.on { background: var(--c-s3); box-shadow: inset 0 0 0 1px var(--c-edge); }
-:root[data-look="clear"] .pr-tabs { background: var(--k-pane); border: 0; box-shadow: inset 0 1px 1px var(--k-rim), 0 0 0 0.5px var(--k-edge); }
-:root[data-look="clear"] .pr-tabs .tab { height: 48px; border-radius: 24px; }
-:root[data-look="clear"] .pr-tabs .tab.on { background: var(--k-lens); box-shadow: inset 0 1px 1px var(--k-rim), inset 0 0 0 0.5px var(--k-edge); }
-:root[data-look="plate"] .pr-tabs { border-radius: 0; border: 2px solid var(--c-fg); box-shadow: 3px 3px 0 0 var(--c-fg); padding: 4px; }
-:root[data-look="plate"] .pr-tabs .tab { height: 40px; }
-:root[data-look="plate"][data-plate-nav="float"] .pr-tabs .tab.on { background: var(--c-fg); color: var(--c-bg); }
-.pr-bar .nextbar { margin: 0; flex: 1; min-width: 160px; }
-.pr-bar .input { padding: 0; gap: 8px; }
-.pr-bar .chat-img { width: 154px; }
-.pr-bar .sty { width: 52px; }
-.pr-bar .seg { margin: 0; flex: 1; }
-.pr-bar .seglens { margin: 0; }
-.pr-bar .pbtn { flex: 1; height: 42px; font-size: 14px; }
-.pr-bar .mchip { min-height: 46px; }
-.pr-scrim { margin: 0 var(--u-pad); height: 38px; border-radius: var(--u-ri); background: var(--c-scrim); cursor: pointer; }
-:root[data-look="plate"] .pr-scrim { border: 1.5px dashed var(--c-fg); background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--ink) 18%, transparent) 0 1px, transparent 1px 7px), color-mix(in srgb, var(--paper) 86%, transparent); }
+/* 第十八轮：设置页检查更新（行内展开、进度条、顶栏下沿浮动错误卡、系统界面模拟） */
+.upd-wrap { position: relative; }
+:root[data-look="tile"] .sitem + .upd-wrap::before { content: ""; position: absolute; left: 52px; right: 0; top: 0; border-top: 1px solid var(--c-line); pointer-events: none; }
+:root[data-look="ink"] .sitem + .upd-wrap > .upd-row { border-top: 1px solid var(--c-edge); }
+:root[data-look="plate"] .upd-wrap { margin: 0 18px; border-bottom: 1px solid var(--c-line); }
+:root[data-look="plate"] .upd-wrap .upd-row { margin: 0; border-bottom: 0; }
+.upd-row.busy { pointer-events: none; cursor: default; }
+.upd-tail { position: relative; width: 24px; height: 24px; display: grid; place-items: center; flex: none; }
+.upd-tail > * { position: absolute; transition: opacity var(--d-s, 150ms) var(--ease, ease), transform var(--d-m, 280ms) var(--ease, ease); opacity: 0; transform: scale(0.5); pointer-events: none; }
+.upd-tail .upd-rechk { font-size: 19px; color: var(--c-fg3); }
+.upd-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--u-div); border-top-color: var(--c-fg2); animation: rc-spin calc(820ms * var(--slow, 1)) linear infinite; flex: none; }
+:root[data-look="plate"] .upd-spin { border-color: var(--c-line); border-top-color: var(--c-fg); }
+.upd-wrap[data-phase="checking"] .upd-tail .upd-spin { opacity: 1; transform: none; }
+.upd-wrap:is([data-phase="available"], [data-phase="badhash"], [data-phase="badsig"], [data-phase="interrupted"]) .upd-tail .upd-rechk { opacity: 1; transform: none; }
+
+.upd-exp { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--d-m, 280ms) var(--ease, ease), opacity var(--d-s, 150ms) var(--ease, ease); }
+:root[data-look="plate"] .upd-exp { transition-timing-function: var(--ease-press); }
+.upd-exp > div { overflow: hidden; }
+.upd-exp.on { grid-template-rows: 1fr; opacity: 1; }
+.upd-body { display: flex; align-items: center; gap: 12px; padding: 2px 16px 14px 52px; }
+:root[data-look="ink"] .upd-body { padding: 2px 16px 14px 54px; }
+:root[data-look="clear"] .upd-body { padding: 2px 20px 12px 62px; }
+:root[data-look="plate"] .upd-body { padding: 2px 6px 14px 6px; }
+.upd-ver { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--c-fg); flex: none; }
+:root[data-look="plate"] .upd-ver { font-weight: 800; }
+.upd-ctrl { flex: 1; min-width: 0; display: grid; align-items: center; min-height: 36px; }
+.upd-slot { grid-area: 1 / 1; display: flex; align-items: center; justify-content: flex-end; gap: 8px; opacity: 0; transform: scale(0.94); pointer-events: none; transition: opacity var(--d-s, 150ms) var(--ease, ease), transform var(--d-m, 280ms) var(--ease, ease); }
+:root[data-look="plate"] .upd-slot { transition-timing-function: var(--ease-press); }
+.upd-wrap:is([data-phase="available"], [data-phase="badhash"], [data-phase="badsig"]) .upd-slot-act,
+.upd-wrap:is([data-phase="downloading"], [data-phase="interrupted"]) .upd-slot-prog,
+.upd-wrap[data-phase="verifying"] .upd-slot-ver { opacity: 1; transform: none; pointer-events: auto; }
+
+.upd-act, .upd-retry { height: 34px; padding: 0 14px; border-radius: var(--u-rbtn); background: var(--u-pri); color: var(--u-on-pri); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; flex: none; white-space: nowrap; }
+.upd-retry { height: 30px; padding: 0 11px; font-size: 12.5px; }
+.upd-cancel { width: 30px; height: 30px; border-radius: 50%; background: var(--u-well); color: var(--c-fg2); display: grid; place-items: center; flex: none; }
+.upd-cancel .ms { font-size: 17px; }
+.upd-wrap[data-phase="downloading"] .upd-retry { display: none; }
+.upd-wrap[data-phase="interrupted"] .upd-cancel { display: none; }
+.upd-prog { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.upd-track { flex: 1; height: 4px; border-radius: 2px; background: var(--u-well); overflow: hidden; }
+.upd-fill { display: block; height: 100%; width: 0%; background: var(--u-pri); border-radius: inherit; transition: background-color var(--d-s, 150ms); }
+.upd-pct { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--c-fg2); min-width: 34px; text-align: right; flex: none; }
+.upd-wrap[data-phase="interrupted"] .upd-fill { background: var(--u-del); }
+.upd-wrap[data-phase="interrupted"] .upd-pct { color: var(--u-del); }
+.upd-ver-txt { font-size: 13px; color: var(--c-fg2); }
+
+/* 检查更新控件在四套样式下的外观与按下反馈 */
+:root[data-look="tile"] :is(.upd-act, .upd-retry, .upd-cancel, .upd-bact, .upd-bclose) { transition: transform var(--d-s) var(--ease), background-color var(--d-s) var(--ease), color var(--d-s) var(--ease); }
+:root[data-look="tile"] :is(.upd-act, .upd-retry):active { transform: scale(0.96); background-color: color-mix(in srgb, var(--c-fg) 14%, var(--c-acc)); transition-duration: calc(70ms * var(--slow)); }
+:root[data-look="tile"] :is(.upd-cancel, .upd-bclose):active { transform: scale(0.92); background-color: var(--c-line); transition-duration: calc(70ms * var(--slow)); }
+:root[data-look="tile"] .upd-bact:active { transform: scale(0.96); background-color: var(--c-well); transition-duration: calc(70ms * var(--slow)); }
+:root[data-look="tile"] .msg-thumb { transition: transform var(--d-s) var(--ease); }
+:root[data-look="tile"] .msg-thumb:active { transform: scale(0.975); transition-duration: calc(70ms * var(--slow)); }
+
+:root[data-look="ink"] :is(.upd-act, .upd-retry, .upd-cancel, .upd-bact, .upd-bclose) { transition: transform var(--d-s) var(--spring), background-color var(--d-s) var(--ease), color var(--d-s) var(--ease); }
+:root[data-look="ink"] :is(.upd-act, .upd-retry):active { transform: scale(0.95); background-color: color-mix(in srgb, var(--c-bg) 14%, var(--c-inv)); transition-duration: calc(80ms * var(--slow)); transition-timing-function: var(--ease); }
+:root[data-look="ink"] :is(.upd-cancel, .upd-bclose):active { transform: scale(0.91); background-color: color-mix(in srgb, var(--c-fg) 14%, var(--c-s3)); transition-duration: calc(80ms * var(--slow)); transition-timing-function: var(--ease); }
+:root[data-look="ink"] .upd-bact:active { transform: scale(0.95); background-color: var(--c-s3); transition-duration: calc(80ms * var(--slow)); transition-timing-function: var(--ease); }
+:root[data-look="ink"] .msg-thumb { transition: transform var(--d-s) var(--spring); }
+:root[data-look="ink"] .msg-thumb:active { transform: scale(0.97); transition-duration: calc(80ms * var(--slow)); transition-timing-function: var(--ease); }
+
+:root[data-look="clear"] .upd-track { height: 3px; background: var(--c-surface2); }
+:root[data-look="clear"] :is(.upd-act, .upd-retry, .upd-cancel, .upd-bact, .upd-bclose) { transition: transform var(--d-m) var(--spring), background-color var(--d-s) var(--ease), color var(--d-s) var(--ease); }
+:root[data-look="clear"] :is(.upd-act, .upd-retry):active { transform: scale(1.04, 0.93); background-color: color-mix(in srgb, var(--c-fg) 12%, var(--c-acc)); transition-duration: calc(100ms * var(--slow)); transition-timing-function: var(--ease); }
+:root[data-look="clear"] :is(.upd-cancel, .upd-bclose):active { transform: scale(1.05, 0.92); background-color: var(--c-surface2); transition-duration: calc(100ms * var(--slow)); transition-timing-function: var(--ease); }
+:root[data-look="clear"] .upd-bact:active { transform: scale(1.04, 0.93); background-color: var(--c-surface); transition-duration: calc(100ms * var(--slow)); transition-timing-function: var(--ease); }
+:root[data-look="clear"] .msg-thumb { transition: transform var(--d-m) var(--spring); }
+:root[data-look="clear"] .msg-thumb:active { transform: scale(1.02, 0.96); transition-duration: calc(100ms * var(--slow)); transition-timing-function: var(--ease); }
+
+:root[data-look="plate"] .upd-act, :root[data-look="plate"] .upd-retry { border-radius: 0; border: 1.5px solid var(--c-fg); background: var(--c-fg); color: var(--c-bg); font-weight: 800; box-shadow: 2px 2px 0 0 var(--c-bg), 3.5px 3.5px 0 0 var(--c-fg); transition: transform var(--d-s) var(--ease-press), box-shadow var(--d-s) var(--ease-press), background-color var(--d-s) var(--ease-press); }
+:root[data-look="plate"] :is(.upd-act, .upd-retry):active { transform: translate(2px, 2px); box-shadow: none; transition-duration: var(--d-xs); }
+:root[data-look="plate"] .upd-cancel { border-radius: 0; border: 1.5px solid var(--c-fg); background: var(--c-bg); color: var(--c-fg); transition: background-color var(--d-s) var(--ease-press), color var(--d-s) var(--ease-press), transform var(--d-s) var(--ease-press); }
+:root[data-look="plate"] .upd-cancel:active { background: var(--c-fg); color: var(--c-bg); transform: translate(1px, 1px); transition-duration: var(--d-xs); }
+:root[data-look="plate"] .upd-track { height: 6px; border-radius: 0; border: 1.5px solid var(--c-fg); background: var(--c-bg); }
+:root[data-look="plate"] .upd-bact { border-radius: 0; border: 1.5px solid var(--c-fg); font-weight: 800; transition: background-color var(--d-s) var(--ease-press), color var(--d-s) var(--ease-press), transform var(--d-s) var(--ease-press); }
+:root[data-look="plate"] .upd-bact:active { background: var(--c-fg); color: var(--c-bg); transform: translate(1px, 1px); transition-duration: var(--d-xs); }
+:root[data-look="plate"] .upd-bclose { border-radius: 0; transition: background-color var(--d-s) var(--ease-press), color var(--d-s) var(--ease-press), transform var(--d-s) var(--ease-press); }
+:root[data-look="plate"] .upd-bclose:active { background: var(--c-fg); color: var(--c-bg); transform: translate(1px, 1px); transition-duration: var(--d-xs); }
+:root[data-look="plate"] .msg-thumb { transition: transform var(--d-s) var(--ease-press); }
+:root[data-look="plate"] .msg-thumb:active { transform: translate(1.5px, 1.5px); transition-duration: var(--d-xs); }
+
+/* 顶栏下沿滑出的浮动错误卡片（四套跟随各自变量） */
+.upd-banner-clip { position: absolute; left: 0; right: 0; top: 96px; padding: 4px 14px 16px; overflow: hidden; pointer-events: none; z-index: 4; }
+#layer > .upd-banner-clip { z-index: 45; }
+:root[data-look="clear"] .upd-banner-clip { top: 92px; }
+:root[data-look="plate"] .upd-banner-clip { padding: 4px 18px 16px; }
+.upd-banner { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 11px 10px 11px 14px; border-radius: 18px; background: var(--u-card); color: var(--c-fg);
+  transform: translateY(calc(-100% - 18px)); opacity: 0; transition: transform var(--d-m, 280ms) var(--ease, ease), opacity var(--d-s, 150ms) var(--ease, ease); }
+.upd-banner.on { transform: none; opacity: 1; }
+.upd-banner.out { transition-duration: var(--d-s, 150ms); transition-timing-function: var(--ease-in, ease); }
+.upd-banner.nudge { animation: rc-cbar-shake calc(240ms * var(--slow, 1)) ease; }
+:root[data-look="tile"] .upd-banner { background: var(--c-card); box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.22), 0 0 0 1px var(--c-line); }
+:root[data-look="tile"][data-theme="dark"] .upd-banner { box-shadow: 0 12px 28px -8px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--c-line); }
+:root[data-look="ink"] .upd-banner { background: var(--c-float); border-radius: 20px; box-shadow: var(--c-shadow), 0 14px 32px -12px rgba(0, 0, 0, 0.5); }
+:root[data-look="clear"] .upd-banner { background: var(--k-pane); -webkit-backdrop-filter: blur(22px) saturate(1.8); backdrop-filter: blur(22px) saturate(1.8); box-shadow: inset 0 1px 1px var(--k-rim), 0 0 0 0.5px var(--k-edge), 0 10px 26px -12px var(--k-shadow); }
+:root[data-look="plate"] .upd-banner { background: var(--c-bg); border-radius: 0; border: 2px solid var(--c-fg); box-shadow: 4px 4px 0 0 var(--c-fg); transition-timing-function: var(--ease-press); }
+.upd-bic { color: var(--u-del); font-size: 20px; flex: none; }
+.upd-bmsg { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--c-fg); }
+.upd-bact { padding: 6px 10px; border-radius: var(--u-rbtn); font-size: 12.5px; font-weight: 600; color: var(--u-pri); flex: none; white-space: nowrap; }
+:root[data-look="ink"] .upd-bact { color: var(--c-acc); }
+.upd-bclose { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: var(--c-fg3); flex: none; }
+.upd-bclose .ms { font-size: 17px; }
+
+/* 模拟系统界面（安装确认面板 & 安装未知应用设置页）：沿用系统 Material 3 中性外观 */
+.upd-sys-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.42); z-index: 70; opacity: 0; transition: opacity calc(200ms * var(--slow, 1)) ease; }
+.upd-sys-scrim.on { opacity: 1; }
+.upd-sys-sheet { position: absolute; left: 16px; right: 16px; bottom: 26px; z-index: 71; border-radius: 28px; background: #F7F2FA; color: #1D1B20; padding: 20px 22px 18px;
+  font-family: Roboto, "Noto Sans SC", system-ui, sans-serif; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
+  transform: translateY(36px) scale(0.96); opacity: 0; transition: transform calc(280ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1), opacity calc(200ms * var(--slow, 1)) ease; }
+:root[data-theme="dark"] .upd-sys-sheet { background: #2B2930; color: #E6E0E9; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62); }
+.upd-sys-sheet.on { transform: none; opacity: 1; }
+.upd-sys-tag { font-size: 11px; color: #67636E; margin-bottom: 10px; }
+:root[data-theme="dark"] .upd-sys-tag { color: #9E9AA4; }
+.upd-sys-app { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.upd-sys-ico { width: 40px; height: 40px; border-radius: 12px; background: #1D1B20; color: #fff; display: grid; place-items: center; font-weight: 700; font-family: var(--mono); font-size: 16px; flex: none; }
+:root[data-theme="dark"] .upd-sys-ico { background: #E6E0E9; color: #1D1B20; }
+.upd-sys-app b { display: block; font-size: 18px; font-weight: 500; line-height: 1.3; }
+.upd-sys-app span { display: block; font-size: 12.5px; color: #49454F; font-family: var(--mono); }
+:root[data-theme="dark"] .upd-sys-app span { color: #CAC4D0; }
+.upd-sys-q { margin: 0 0 18px; font-size: 14px; color: #49454F; }
+:root[data-theme="dark"] .upd-sys-q { color: #CAC4D0; }
+.upd-sys-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.upd-sys-btn { height: 40px; padding: 0 18px; border-radius: 999px; font-size: 14px; font-weight: 500; color: #0B57D0; transition: background-color calc(150ms * var(--slow, 1)) ease; }
+.upd-sys-btn:active { background: rgba(11, 87, 208, 0.12); }
+.upd-sys-btn.pri { background: #0B57D0; color: #fff; }
+.upd-sys-btn.pri:active { background: #0842A0; }
+:root[data-theme="dark"] .upd-sys-btn { color: #A8C7FA; }
+:root[data-theme="dark"] .upd-sys-btn:active { background: rgba(168, 199, 250, 0.14); }
+:root[data-theme="dark"] .upd-sys-btn.pri { background: #A8C7FA; color: #062E6F; }
+:root[data-theme="dark"] .upd-sys-btn.pri:active { background: #8AB4F8; }
+
+.phone:has(.upd-sys-perm) .status { color: #1D1B20; z-index: 85; }
+:root[data-theme="dark"] .phone:has(.upd-sys-perm) .status { color: #E6E0E9; z-index: 85; }
+.upd-sys-perm { position: absolute; inset: 0; z-index: 75; background: #FEF7FF; color: #1D1B20; font-family: Roboto, "Noto Sans SC", system-ui, sans-serif;
+  transform: translateX(100%); transition: transform calc(280ms * var(--slow, 1)) cubic-bezier(0.25, 1, 0.5, 1); }
+:root[data-theme="dark"] .upd-sys-perm { background: #141218; color: #E6E0E9; }
+.upd-sys-perm.on { transform: none; }
+.upd-sys-bar { display: flex; align-items: center; gap: 8px; padding: 48px 16px 12px 8px; }
+.upd-sys-back { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: inherit; transition: background-color calc(150ms * var(--slow, 1)) ease; }
+.upd-sys-back:active { background: rgba(128, 128, 128, 0.18); }
+.upd-sys-bar b { font-size: 20px; font-weight: 400; flex: 1; }
+.upd-sys-bar span:last-child { font-size: 11px; color: #67636E; }
+:root[data-theme="dark"] .upd-sys-bar span:last-child { color: #9E9AA4; }
+.upd-sys-prow { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; cursor: pointer; }
+.upd-sys-prow b { font-size: 16px; font-weight: 400; }
+.upd-sys-sw { width: 52px; height: 32px; border-radius: 16px; border: 2px solid #79747E; background: #E6E0E9; position: relative; flex: none; transition: background-color calc(220ms * var(--slow, 1)) ease, border-color calc(220ms * var(--slow, 1)) ease; }
+.upd-sys-sw::after { content: ""; position: absolute; top: 50%; left: 5px; width: 16px; height: 16px; border-radius: 50%; background: #79747E; transform: translateY(-50%); transition: transform calc(240ms * var(--slow, 1)) cubic-bezier(0.34, 1.3, 0.64, 1), width calc(180ms * var(--slow, 1)), height calc(180ms * var(--slow, 1)), background-color calc(200ms * var(--slow, 1)); }
+.upd-sys-sw.on { background: #0B57D0; border-color: #0B57D0; }
+.upd-sys-sw.on::after { width: 22px; height: 22px; background: #fff; transform: translate(19px, -50%); }
+:root[data-theme="dark"] .upd-sys-sw { border-color: #938F99; background: #36343B; }
+:root[data-theme="dark"] .upd-sys-sw::after { background: #938F99; }
+:root[data-theme="dark"] .upd-sys-sw.on { background: #A8C7FA; border-color: #A8C7FA; }
+:root[data-theme="dark"] .upd-sys-sw.on::after { background: #062E6F; }
 </style>
 </head>
 <body>
@@ -2581,10 +2759,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
       </div>
     </div>
     <div>
-      <h2>第十七轮</h2>
-      <div class="rrow">
-        <button class="rbtn" id="rv-press">按下效果对照</button>
-      </div>
+      <h2>第十八轮</h2>
+      <h2 style="margin-top:10px">检查结果</h2>
+      <div class="rrow" id="rv-upd-res"></div>
+      <h2 style="margin-top:12px">安装</h2>
+      <div class="rrow" id="rv-upd-inst"></div>
     </div>
     <div>
       <h2>这一版看这些</h2>
@@ -2720,11 +2899,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
         { k: "ai", text: "已在 `worktree-tools-view` 拆分 `KeepTopFold`，等待合回 `dev`。" }
       ],
       s9: [
+        { k: "day", text: "今天 14:42" },
+        { k: "me", text: "先看一下旧版手机端首页的竖屏截屏，顶部留白有点大。", imgs: [
+          { id: "s9-1", name: "home-portrait.png", w: 720, h: 1280, kb: "184 KB", tone: "dark" }
+        ] },
+        { k: "ai", text: "收到了。顶部状态栏和标题之间多垫了一层 `16dp`，我把设置页整页长图也一起截出来对照一下。" },
+        { k: "tools", sum: "运行 1 条命令", items: [["运行", "./gradlew testDebugUnitTest -Pscreens --tests '*Settings*'"]] },
+        { k: "img", id: "s9-2", name: "settings-full.png", path: "design/screenshots/settings-full.png", w: 720, h: 2400, kb: "312 KB", tone: "warm" },
+        { k: "ai", text: "长图里分组间距是对的，问题只在首页标题上方。顺手把图标网格也截了一张方图核对对齐。" },
+        { k: "tools", sum: "运行 1 条命令", items: [["运行", "./gradlew testDebugUnitTest -Pscreens --tests '*Icons*'"]] },
+        { k: "img", id: "s9-3", name: "icon-grid.png", path: "design/screenshots/icon-grid.png", w: 1024, h: 1024, kb: "142 KB", tone: "indigo" },
         { k: "day", text: "今天 14:59" },
-        { k: "me", text: "跑一下 -Pscreens 更新 README 封面图。" },
+        { k: "me", text: "右下角徽标裁了一小块发你，边缘看着还算干净，帮我跑一下 README 封面图。", imgs: [
+          { id: "s9-4", name: "badge-crop.png", w: 180, h: 120, kb: "14 KB", tone: "mint" }
+        ] },
         { k: "tools", sum: "运行 1 条命令", items: [["运行", "./gradlew testDebugUnitTest -Pscreens"]] },
-        { k: "ai", text: "封面图已生成到 `design/screenshots/cover.png` 和 `cover-dark.png`，点下面缩略图可以全屏查看或保存。" },
-        { k: "img", name: "cover.png", path: "design/screenshots/cover.png", size: "1280×720" }
+        { k: "ai", text: "封面图已生成到 `design/screenshots/cover.png`，点下面缩略图可以全屏查看、左右切换或保存。" },
+        { k: "img", id: "s9-5", name: "cover.png", path: "design/screenshots/cover.png", w: 1280, h: 720, kb: "96 KB", tone: "light" }
       ],
       s8: [
         { k: "day", text: "今天 15:00" },
@@ -3589,7 +3780,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
 
   // 浮层栈：Esc 和返回先关最上面的浮层
   var overlays = [];
-  K.pushOverlay = function (close) { overlays.push(close); };
+  K.pushOverlay = function (close) { overlays.push(close); try { history.pushState({ rc: "ov" }, ""); } catch (e) {} };
   K.dropOverlay = function (close) { var i = overlays.indexOf(close); if (i >= 0) overlays.splice(i, 1); };
   K.back = function (stack) {
     if (overlays.length) { overlays[overlays.length - 1](); return; }
@@ -3739,10 +3930,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function deliver(text, atts) {
       var msgs = page.querySelector(".msgs"), sc = page.querySelector(".scroll");
       var list = ensureChat();
-      var imgs = (atts || []).map(function (n) {
-        return '<div class="msg-img" data-view-img="' + K.esc(n) + '">' + K.icon("image") + "<span>" + K.esc(n) + "</span></div>";
-      }).join("");
       var mi = list ? list.length : 0;
+      var imgs = (atts || []).map(function (n, j) {
+        var iid = (s ? s.id : "c") + ":m" + mi + ":" + j;
+        return '<div class="msg-img" data-view-img="' + K.esc(n) + '" data-img-id="' + K.esc(iid) + '">' + K.icon("image") + "<span>" + K.esc(n) + "</span></div>";
+      }).join("");
       msgs.insertAdjacentHTML("beforeend", '<div class="me" data-mi="' + mi + '">' + imgs + (text ? K.esc(text) : "") + "</div>");
       if (list) list.push({ k: "me", text: text, imgs: atts && atts.length ? atts.slice() : null });
       sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
@@ -4006,7 +4198,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   var S = { look: "tile", machine: "m1", tab: "sessions", themePref: "light", theme: "light",
     accs: { tile: "#007AFF", ink: "#D97757", clear: "#2A45E0" }, acc: "#007AFF", ink: "black",
     one: false, folded: {}, gitPane: "log", gitDir: "clauderc-app", commitDrafts: {}, list: "active", dir: null,
-    keptStops: new Set(),
+    keptStops: new Set(), savedImgs: {},
     alwaysAnim: false, relayUrl: "wss://relay.example.com", relayConnected: true, paired: true, plateNav: "float" };
   var api = null, LOOKS = {};
   var A = {
@@ -4038,48 +4230,706 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       return '<div class="' + barCls + '"><button class="ibtn" data-act="back">' + ic("arrow_back") + '</button><div class="t"><b>' + esc(title) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>" + (rightHtml || "") + "</div>";
     };
 
-    A.previewImgSvg = function (name) {
-      var dark = /dark|error/i.test(name || "");
-      var bg = dark ? "#14161D" : "#EFEFF4", card = dark ? "#1F222C" : "#FFFFFF", fg = dark ? "#EEF0F6" : "#16171D", acc = dark ? "#D97757" : "#2340A8";
+    function normImg(raw, idFallback) {
+      if (typeof raw === "string") {
+        return { id: idFallback || raw, name: raw, w: 1280, h: 720, kb: "96 KB", tone: /dark|error/i.test(raw) ? "dark" : "light", sizeText: "1280 × 720 · 96 KB" };
+      }
+      var w = raw.w || 1280, h = raw.h || 720;
+      var kb = raw.kb || "96 KB";
+      var sizeText = raw.sizeText || (w + " × " + h + " · " + kb);
+      return {
+        id: raw.id || idFallback || raw.name,
+        name: raw.name || "image.png",
+        w: w, h: h, kb: kb,
+        tone: raw.tone || (/dark|error/i.test(raw.name || "") ? "dark" : "light"),
+        sizeText: sizeText
+      };
+    }
+
+    A.chatImages = function (session) {
+      var s = typeof session === "string" ? K.session(RC, session) : session;
+      if (!s) return [];
+      var list = ensureChat(s), out = [];
+      list.forEach(function (x, idx) {
+        if (x.k === "me") {
+          var arr = x.imgs || (x.img ? [x.img] : []);
+          arr.forEach(function (im, j) { out.push(normImg(im, s.id + ":m" + idx + ":" + j)); });
+        } else if (x.k === "img") {
+          out.push(normImg(x, s.id + ":i" + idx));
+        } else if (x.k === "tools" && x.imgs) {
+          x.imgs.forEach(function (im, j) { out.push(normImg(im, s.id + ":t" + idx + ":" + j)); });
+        }
+      });
+      return out;
+    };
+
+    A.previewImgSvg = function (imgOrName) {
+      var im = normImg(imgOrName || "cover.png");
+      var palettes = {
+        light: { bg: "#EFEFF4", card: "#FFFFFF", fg: "#16171D", acc: "#2340A8" },
+        dark: { bg: "#14161D", card: "#1F222C", fg: "#EEF0F6", acc: "#D97757" },
+        warm: { bg: "#F4F1EA", card: "#FFFFFF", fg: "#1E1D1A", acc: "#1F8A4C" },
+        indigo: { bg: "#171624", card: "#232136", fg: "#F0EFF9", acc: "#8395FF" },
+        mint: { bg: "#ECF3F0", card: "#FFFFFF", fg: "#16201C", acc: "#C9653F" }
+      };
+      var p = palettes[im.tone] || palettes.light;
+      var ratio = im.w / im.h;
+      var vbW = ratio >= 1 ? 320 : Math.round(320 * ratio);
+      var vbH = ratio >= 1 ? Math.round(320 / ratio) : 320;
+      if (ratio < 0.4) { vbW = 180; vbH = Math.round(180 / ratio); }
+      if (im.w <= 240 && im.h <= 240) {
+        return '<svg viewBox="0 0 ' + vbW + " " + vbH + '" xmlns="http://www.w3.org/2000/svg">' +
+          '<rect width="' + vbW + '" height="' + vbH + '" fill="' + p.bg + '"/>' +
+          '<rect x="18" y="18" width="' + (vbW - 36) + '" height="' + (vbH - 36) + '" rx="18" fill="' + p.card + '"/>' +
+          '<circle cx="72" cy="' + Math.round(vbH / 2) + '" r="28" fill="' + p.acc + '" opacity="0.18"/>' +
+          '<circle cx="72" cy="' + Math.round(vbH / 2) + '" r="16" fill="' + p.acc + '"/>' +
+          '<rect x="116" y="' + Math.round(vbH / 2 - 20) + '" width="136" height="14" rx="5" fill="' + p.fg + '" opacity="0.82"/>' +
+          '<rect x="116" y="' + Math.round(vbH / 2 + 6) + '" width="92" height="12" rx="4" fill="' + p.fg + '" opacity="0.24"/>' +
+          "</svg>";
+      }
+      if (ratio < 0.45) {
+        var rows = "";
+        for (var y = 64; y < vbH - 36; y += 64) {
+          rows += '<rect x="14" y="' + y + '" width="' + (vbW - 28) + '" height="52" rx="10" fill="' + p.card + '"/>' +
+            '<circle cx="32" cy="' + (y + 26) + '" r="6" fill="' + (y % 128 === 0 ? p.acc : p.fg) + '" opacity="' + (y % 128 === 0 ? "0.9" : "0.24") + '"/>' +
+            '<rect x="48" y="' + (y + 15) + '" width="' + (72 + (y % 3) * 16) + '" height="8" rx="3" fill="' + p.fg + '" opacity="0.72"/>' +
+            '<rect x="48" y="' + (y + 30) + '" width="' + (52 + (y % 4) * 10) + '" height="7" rx="3" fill="' + p.fg + '" opacity="0.22"/>';
+        }
+        return '<svg viewBox="0 0 ' + vbW + " " + vbH + '" xmlns="http://www.w3.org/2000/svg">' +
+          '<rect width="' + vbW + '" height="' + vbH + '" fill="' + p.bg + '"/>' +
+          '<rect x="14" y="16" width="84" height="14" rx="5" fill="' + p.fg + '" opacity="0.86"/>' +
+          '<rect x="14" y="38" width="' + (vbW - 28) + '" height="14" rx="7" fill="' + p.acc + '" opacity="0.22"/>' +
+          rows + "</svg>";
+      }
+      if (ratio < 0.85) {
+        return '<svg viewBox="0 0 ' + vbW + " " + vbH + '" xmlns="http://www.w3.org/2000/svg">' +
+          '<rect width="' + vbW + '" height="' + vbH + '" fill="' + p.bg + '"/>' +
+          '<rect x="16" y="20" width="90" height="12" rx="4" fill="' + p.fg + '" opacity="0.85"/>' +
+          '<rect x="16" y="46" width="' + (vbW - 32) + '" height="74" rx="14" fill="' + p.card + '"/>' +
+          '<rect x="28" y="60" width="64" height="10" rx="4" fill="' + p.acc + '" opacity="0.88"/>' +
+          '<rect x="28" y="80" width="' + (vbW - 64) + '" height="24" rx="8" fill="' + p.acc + '" opacity="0.16"/>' +
+          '<rect x="16" y="134" width="' + (vbW - 32) + '" height="164" rx="14" fill="' + p.card + '"/>' +
+          '<rect x="28" y="152" width="' + (vbW - 76) + '" height="10" rx="4" fill="' + p.fg + '" opacity="0.72"/>' +
+          '<rect x="28" y="176" width="' + (vbW - 92) + '" height="10" rx="4" fill="' + p.fg + '" opacity="0.26"/>' +
+          '<rect x="28" y="204" width="' + (vbW - 64) + '" height="10" rx="4" fill="' + p.fg + '" opacity="0.54"/>' +
+          '<rect x="28" y="228" width="' + (vbW - 102) + '" height="10" rx="4" fill="' + p.fg + '" opacity="0.22"/>' +
+          '<rect x="28" y="258" width="84" height="22" rx="11" fill="' + p.acc + '"/>' +
+          "</svg>";
+      }
+      if (ratio <= 1.15) {
+        return '<svg viewBox="0 0 320 320" xmlns="http://www.w3.org/2000/svg">' +
+          '<rect width="320" height="320" fill="' + p.bg + '"/>' +
+          '<rect x="20" y="20" width="132" height="132" rx="18" fill="' + p.card + '"/>' +
+          '<circle cx="86" cy="86" r="30" fill="' + p.acc + '" opacity="0.22"/><circle cx="86" cy="86" r="15" fill="' + p.acc + '"/>' +
+          '<rect x="168" y="20" width="132" height="132" rx="18" fill="' + p.card + '"/>' +
+          '<rect x="196" y="54" width="76" height="14" rx="5" fill="' + p.fg + '" opacity="0.8"/>' +
+          '<rect x="196" y="82" width="54" height="12" rx="4" fill="' + p.fg + '" opacity="0.32"/>' +
+          '<rect x="196" y="106" width="66" height="12" rx="4" fill="' + p.acc + '" opacity="0.68"/>' +
+          '<rect x="20" y="168" width="132" height="132" rx="18" fill="' + p.card + '"/>' +
+          '<path d="M56 196 V272 M56 220 C56 238 88 232 88 250 V272" fill="none" stroke="' + p.acc + '" stroke-width="4" stroke-linecap="round"/>' +
+          '<circle cx="56" cy="204" r="6" fill="' + p.fg + '"/><circle cx="88" cy="252" r="6" fill="' + p.acc + '"/>' +
+          '<rect x="168" y="168" width="132" height="132" rx="18" fill="' + p.card + '"/>' +
+          '<rect x="196" y="200" width="76" height="68" rx="12" fill="' + p.acc + '" opacity="0.16"/>' +
+          '<rect x="212" y="226" width="44" height="14" rx="5" fill="' + p.acc + '"/>' +
+          "</svg>";
+      }
       return '<svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg">' +
-        '<rect width="320" height="180" fill="' + bg + '"/>' +
-        '<rect x="18" y="18" width="128" height="144" rx="14" fill="' + card + '"/>' +
-        '<rect x="30" y="34" width="66" height="10" rx="4" fill="' + fg + '" opacity="0.85"/>' +
-        '<rect x="30" y="54" width="104" height="28" rx="8" fill="' + acc + '" opacity="0.16"/>' +
-        '<rect x="38" y="64" width="54" height="8" rx="3" fill="' + acc + '"/>' +
-        '<rect x="30" y="92" width="104" height="10" rx="4" fill="' + fg + '" opacity="0.18"/>' +
-        '<rect x="30" y="110" width="84" height="10" rx="4" fill="' + fg + '" opacity="0.14"/>' +
-        '<rect x="30" y="128" width="96" height="10" rx="4" fill="' + fg + '" opacity="0.12"/>' +
-        '<rect x="160" y="18" width="142" height="144" rx="14" fill="' + card + '"/>' +
-        '<path d="M180 34 V146 M180 68 C180 86 202 82 202 100 V120 C202 134 180 130 180 146" fill="none" stroke="' + acc + '" stroke-width="3" stroke-linecap="round"/>' +
-        '<circle cx="180" cy="44" r="5" fill="' + card + '" stroke="' + fg + '" stroke-width="2.5"/>' +
-        '<circle cx="180" cy="68" r="5" fill="' + card + '" stroke="' + acc + '" stroke-width="2.5"/>' +
-        '<circle cx="202" cy="100" r="4.5" fill="' + acc + '"/>' +
-        '<circle cx="180" cy="142" r="4.5" fill="' + fg + '"/>' +
-        '<rect x="218" y="40" width="68" height="8" rx="3" fill="' + fg + '" opacity="0.7"/>' +
-        '<rect x="218" y="64" width="58" height="8" rx="3" fill="' + fg + '" opacity="0.5"/>' +
-        '<rect x="218" y="96" width="64" height="8" rx="3" fill="' + acc + '" opacity="0.75"/>' +
-        '<rect x="218" y="138" width="52" height="8" rx="3" fill="' + fg + '" opacity="0.4"/>' +
+        '<rect width="320" height="180" fill="' + p.bg + '"/>' +
+        '<rect x="18" y="18" width="128" height="144" rx="14" fill="' + p.card + '"/>' +
+        '<rect x="30" y="34" width="66" height="10" rx="4" fill="' + p.fg + '" opacity="0.85"/>' +
+        '<rect x="30" y="54" width="104" height="28" rx="8" fill="' + p.acc + '" opacity="0.16"/>' +
+        '<rect x="38" y="64" width="54" height="8" rx="3" fill="' + p.acc + '"/>' +
+        '<rect x="30" y="92" width="104" height="10" rx="4" fill="' + p.fg + '" opacity="0.18"/>' +
+        '<rect x="30" y="110" width="84" height="10" rx="4" fill="' + p.fg + '" opacity="0.14"/>' +
+        '<rect x="30" y="128" width="96" height="10" rx="4" fill="' + p.fg + '" opacity="0.12"/>' +
+        '<rect x="160" y="18" width="142" height="144" rx="14" fill="' + p.card + '"/>' +
+        '<path d="M180 34 V146 M180 68 C180 86 202 82 202 100 V120 C202 134 180 130 180 146" fill="none" stroke="' + p.acc + '" stroke-width="3" stroke-linecap="round"/>' +
+        '<circle cx="180" cy="44" r="5" fill="' + p.card + '" stroke="' + p.fg + '" stroke-width="2.5"/>' +
+        '<circle cx="180" cy="68" r="5" fill="' + p.card + '" stroke="' + p.acc + '" stroke-width="2.5"/>' +
+        '<circle cx="202" cy="100" r="4.5" fill="' + p.acc + '"/>' +
+        '<circle cx="180" cy="142" r="4.5" fill="' + p.fg + '"/>' +
+        '<rect x="218" y="40" width="68" height="8" rx="3" fill="' + p.fg + '" opacity="0.7"/>' +
+        '<rect x="218" y="64" width="58" height="8" rx="3" fill="' + p.fg + '" opacity="0.5"/>' +
+        '<rect x="218" y="96" width="64" height="8" rx="3" fill="' + p.acc + '" opacity="0.75"/>' +
+        '<rect x="218" y="138" width="52" height="8" rx="3" fill="' + p.fg + '" opacity="0.4"/>' +
         "</svg>";
     };
 
-    A.openLightbox = function (name, sub, toast) {
-      var layer = document.getElementById("layer"); if (!layer) return;
-      var lb = h('<div class="lightbox"><div class="lb-top"><button class="lb-btn" data-lb="close">' + ic("close") + '</button><div class="lb-t"><b>' + esc(name) + "</b><span>" + esc(sub || "1280×720 · PNG") + '</span></div></div>' +
-        '<div class="lb-stage">' + A.previewImgSvg(name) + '</div>' +
-        '<div class="lb-foot"><button class="lb-act" data-lb="save">' + ic("download") + "保存到相册</button></div></div>");
-      layer.appendChild(lb);
-      requestAnimationFrame(function () { lb.classList.add("on"); });
-      function close() {
-        K.dropOverlay(close);
-        lb.classList.remove("on");
-        setTimeout(function () { lb.remove(); }, K.dur(220));
+    // Motion.enter: durM=280ms, easeEmph=cubic-bezier(0.25, 1, 0.5, 1)
+    function makeCubicBezier(x1, y1, x2, y2) {
+      function calc(t, a, b) { return ((1 - 3 * b + 3 * a) * t + (3 * b - 6 * a)) * t * t + 3 * a * t; }
+      return function (x) {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        var lo = 0, hi = 1, t = x;
+        for (var i = 0; i < 12; i++) {
+          t = (lo + hi) * 0.5;
+          if (calc(t, x1, x2) < x) lo = t; else hi = t;
+        }
+        return calc(t, y1, y2);
+      };
+    }
+    var easeEmph = makeCubicBezier(0.25, 1, 0.5, 1);
+
+    // 看图手势常量（写 APP 时照抄）
+    var LB_CFG = {
+      durM: 280,
+      durS: 150,
+      slopPx: 6,
+      edgeZonePx: 24,
+      edgeCommitRatio: 0.35,
+      edgeCommitVel: 0.55,
+      slideGapPx: 16,
+      swipeCommitRatio: 0.30,
+      swipeCommitVel: 0.45,
+      boundaryDamp: 0.32,
+      minScale: 1,
+      maxScale: 4,
+      pinchOverDamp: 0.35,
+      panVertDamp: 0.25,
+      offscreenCloseScale: 0.92,
+      wheelSensitivity: 0.006
+    };
+    A.LB_CFG = LB_CFG;
+
+    function rubberBand(d, dim, c) {
+      return (d * c * dim) / (dim + c * d);
+    }
+
+    A.openLightbox = function (name, sub, toast, opts) {
+      var layer = document.getElementById("layer");
+      if (!layer || layer.querySelector(".lightbox")) return;
+      opts = opts || {};
+      var images = opts.session ? A.chatImages(opts.session) : [];
+      var idx = 0;
+      if (images.length) {
+        idx = images.findIndex(function (im) { return (opts.imgId && im.id === opts.imgId) || im.name === name; });
+        if (idx < 0) idx = 0;
+      } else {
+        var single = normImg({ id: opts.imgId || ("single:" + name), name: name || "image.png", sizeText: sub || "1280 × 720 · 96 KB" });
+        images = [single];
+        idx = 0;
       }
-      lb.addEventListener("click", function (e) {
-        if (e.target === lb || e.target.closest('[data-lb="close"]')) { close(); return; }
-        if (e.target.closest('[data-lb="save"]')) { if (toast) toast("已保存到相册 · " + name); }
+      var chatPage = opts.fromEl ? opts.fromEl.closest(".page.chat") : phone.querySelector(".page.chat");
+
+      var slidesHtml = images.map(function (im, i) {
+        return '<div class="lb-slide" data-slide-i="' + i + '"><div class="lb-frame">' + A.previewImgSvg(im) + "</div></div>";
+      }).join("");
+      var cur0 = images[idx];
+      var lb = h('<div class="lightbox" data-lb-root="1" data-index="' + idx + '" data-count="' + images.length + '">' +
+        '<div class="lb-bg"></div>' +
+        '<div class="lb-top">' +
+          '<button type="button" class="lb-btn lb-close" data-lb="close" aria-label="关闭">' + ic("close") + "</button>" +
+          '<div class="lb-t"><div class="lb-t-cur"><b class="lb-name">' + esc(cur0.name) + '</b><span class="lb-sub">' + esc(cur0.sizeText) + "</span></div></div>" +
+          '<button type="button" class="lb-btn lb-save" data-lb="save" aria-label="保存到相册">' +
+            ic("download", "lb-ic-dl") +
+            '<span class="lb-spin" aria-hidden="true"></span>' +
+            '<svg class="lb-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>' +
+          "</button>" +
+        "</div>" +
+        '<div class="lb-stage morphing"><div class="lb-track">' + slidesHtml + "</div></div></div>");
+      layer.appendChild(lb);
+
+      var bgEl = lb.querySelector(".lb-bg");
+      var topEl = lb.querySelector(".lb-top");
+      var titleBox = lb.querySelector(".lb-t");
+      var saveBtn = lb.querySelector(".lb-save");
+      var stage = lb.querySelector(".lb-stage");
+      var track = lb.querySelector(".lb-track");
+      var frames = Array.prototype.slice.call(lb.querySelectorAll(".lb-frame"));
+
+      var stageW = stage.clientWidth || 390;
+      var stageH = stage.clientHeight || 740;
+      var stride = stageW + LB_CFG.slideGapPx;
+      var baseSizes = images.map(function (im) {
+        var r = im.w / im.h;
+        var w = Math.min(stageW, stageH * r);
+        return { w: w, h: w / r };
       });
-      K.pushOverlay(close);
+      frames.forEach(function (fr, i) {
+        fr.style.width = baseSizes[i].w.toFixed(2) + "px";
+        fr.style.height = baseSizes[i].h.toFixed(2) + "px";
+      });
+
+      var scale = 1, panX = 0, panY = 0;
+      var morphP = 0, trackOff = 0;
+      var closing = false, animRaf = 0;
+      var pointers = new Map();
+      var mode = "idle"; // idle | pending | edge | swipe | pan | pinch | pinch_cooldown
+      var edgeSide = null, inLeftEdge = false, inRightEdge = false;
+      var startX = 0, startY = 0, dragAnchorX = 0, dragAnchorY = 0, panStartX = 0, panStartY = 0;
+      var swipeOverflow = 0, velSamples = [];
+      var pinchDist0 = 1, pinchScale0 = 1, pinchAnchorX = 0, pinchAnchorY = 0;
+      var activeThumb = null;
+
+      function cancelAnim() {
+        if (animRaf) { cancelAnimationFrame(animRaf); animRaf = 0; }
+      }
+      function runAnim(ms, onStep, onDone) {
+        cancelAnim();
+        var d = Math.max(16, K.dur(ms)), t0 = performance.now();
+        function tick(now) {
+          if (!lb.isConnected) { animRaf = 0; return; }
+          var p = Math.min(1, (now - t0) / d);
+          onStep(easeEmph(p));
+          if (p < 1) animRaf = requestAnimationFrame(tick);
+          else { animRaf = 0; if (onDone) onDone(); }
+        }
+        animRaf = requestAnimationFrame(tick);
+      }
+
+      function findThumbRect(imgId) {
+        if (!chatPage || !chatPage.isConnected) return null;
+        var el = chatPage.querySelector('[data-img-id="' + imgId.replace(/"/g, '\\"') + '"]');
+        if (!el) return null;
+        var pic = el.querySelector(".chat-img-pic") || el;
+        var r = pic.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return null;
+        var sc = chatPage.querySelector(".scroll");
+        if (sc) {
+          var sr = sc.getBoundingClientRect();
+          var dock = chatPage.querySelector(".dock");
+          var topLim = sr.top + 96;
+          var botLim = dock ? dock.getBoundingClientRect().top : sr.bottom;
+          if (r.bottom <= topLim + 8 || r.top >= botLim - 8) return null;
+        }
+        var cs = getComputedStyle(pic);
+        var rad = parseFloat(cs.borderTopLeftRadius) || parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+        return { left: r.left, top: r.top, width: r.width, height: r.height, radius: rad };
+      }
+
+      function syncDataset() {
+        lb.dataset.index = String(idx);
+        lb.dataset.scale = scale.toFixed(3);
+        lb.dataset.panX = panX.toFixed(1);
+        lb.dataset.panY = panY.toFixed(1);
+        lb.dataset.mode = mode;
+        lb.dataset.morph = morphP.toFixed(3);
+      }
+
+      function applyTrack(off) {
+        trackOff = off;
+        track.style.transform = "translate3d(" + (-idx * stride + off).toFixed(2) + "px,0,0)";
+      }
+
+      function applyFrameTransform(i, s, px, py) {
+        var fr = frames[i]; if (!fr) return;
+        fr.style.transformOrigin = "50% 50%";
+        fr.style.borderRadius = "0px";
+        fr.style.opacity = "1";
+        fr.style.transform = "translate3d(" + px.toFixed(2) + "px," + py.toFixed(2) + "px,0) scale(" + s.toFixed(4) + ")";
+      }
+
+      function applyMorph(p, thumb, dragSide) {
+        morphP = Math.max(0, Math.min(1, p));
+        stage.classList.toggle("morphing", morphP < 0.999);
+        bgEl.style.opacity = String(morphP);
+        topEl.style.opacity = String(morphP);
+        var fr = frames[idx];
+        var bs = baseSizes[idx];
+        if (!fr || !bs) return;
+        if (morphP >= 0.999) {
+          applyFrameTransform(idx, scale, panX, panY);
+          syncDataset();
+          return;
+        }
+        var sr = stage.getBoundingClientRect();
+        var atLeft = sr.left + (stageW - bs.w) / 2;
+        var atTop = sr.top + (stageH - bs.h) / 2;
+        if (thumb) {
+          var sx = thumb.width / bs.w, sy = thumb.height / bs.h;
+          var curSx = sx + (1 - sx) * morphP;
+          var curSy = sy + (1 - sy) * morphP;
+          var tx = (thumb.left - atLeft) * (1 - morphP);
+          var ty = (thumb.top - atTop) * (1 - morphP);
+          fr.style.transformOrigin = "0 0";
+          fr.style.transform = "translate3d(" + tx.toFixed(2) + "px," + ty.toFixed(2) + "px,0) scale(" + curSx.toFixed(4) + "," + curSy.toFixed(4) + ")";
+          var rx = (thumb.radius / Math.max(curSx, 0.01)) * (1 - morphP);
+          var ry = (thumb.radius / Math.max(curSy, 0.01)) * (1 - morphP);
+          fr.style.borderRadius = rx.toFixed(1) + "px / " + ry.toFixed(1) + "px";
+          fr.style.opacity = "1";
+        } else {
+          var sc = LB_CFG.offscreenCloseScale + (1 - LB_CFG.offscreenCloseScale) * morphP;
+          var shift = dragSide ? (dragSide === "right" ? -1 : 1) * (1 - morphP) * 44 : 0;
+          fr.style.transformOrigin = "50% 50%";
+          fr.style.transform = "translate3d(" + shift.toFixed(2) + "px,0,0) scale(" + sc.toFixed(4) + ")";
+          fr.style.borderRadius = "0px";
+          fr.style.opacity = String(morphP);
+        }
+        syncDataset();
+      }
+
+      function syncSaveBtn(instant) {
+        var cur = images[idx];
+        var st = S.savedImgs[cur.id] || "idle";
+        if (instant) saveBtn.classList.add("instant");
+        saveBtn.dataset.state = st;
+        saveBtn.disabled = st !== "idle";
+        if (instant) { saveBtn.getBoundingClientRect(); saveBtn.classList.remove("instant"); }
+      }
+
+      function crossFadeTitle(nextImg) {
+        var old = titleBox.querySelector(".lb-t-cur");
+        if (old) {
+          old.classList.remove("lb-t-cur");
+          old.classList.add("lb-t-old");
+          old.getBoundingClientRect();
+          old.classList.add("fade-out");
+          setTimeout(function () { old.remove(); }, K.dur(LB_CFG.durS + 30));
+        }
+        var fresh = h('<div class="lb-t-cur fade-in"><b class="lb-name">' + esc(nextImg.name) + '</b><span class="lb-sub">' + esc(nextImg.sizeText) + "</span></div>");
+        titleBox.appendChild(fresh);
+        fresh.getBoundingClientRect();
+        fresh.classList.remove("fade-in");
+      }
+
+      function panBounds(s) {
+        var bs = baseSizes[idx];
+        return {
+          x: Math.max(0, (bs.w * s - stageW) / 2),
+          y: Math.max(0, (bs.h * s - stageH) / 2)
+        };
+      }
+
+      function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+      function recordVel(x) {
+        var now = performance.now();
+        velSamples.push({ x: x, t: now });
+        while (velSamples.length > 2 && now - velSamples[0].t > 100) velSamples.shift();
+      }
+      function readVelX() {
+        if (velSamples.length < 2) return 0;
+        var last = velSamples[velSamples.length - 1];
+        if (performance.now() - last.t > 80) return 0;
+        var first = velSamples[0];
+        return (last.x - first.x) / Math.max(16, last.t - first.t);
+      }
+
+      function close(fromDragSide) {
+        if (closing) return;
+        closing = true;
+        K.dropOverlay(onBack);
+        pointers.clear();
+        mode = "idle";
+        var startP = morphP;
+        if (scale > 1.001 || panX !== 0 || panY !== 0) {
+          scale = 1; panX = 0; panY = 0;
+          applyFrameTransform(idx, 1, 0, 0);
+        }
+        applyTrack(0);
+        var thumb = findThumbRect(images[idx].id);
+        lb.dataset.closeKind = thumb ? "thumb" : "fade";
+        var ms = Math.max(110, LB_CFG.durM * Math.max(0.35, startP));
+        runAnim(ms, function (e) {
+          applyMorph(startP * (1 - e), thumb, fromDragSide);
+        }, function () {
+          lb.remove();
+        });
+      }
+      function onBack() { close(null); }
+
+      function settleTrackTo(nextIdx, clampY) {
+        var oldIdx = idx;
+        var startXOff = -oldIdx * stride + trackOff;
+        var endXOff = -nextIdx * stride;
+        var py0 = panY, py1 = py0;
+        if (clampY) {
+          var b = panBounds(scale);
+          py1 = clamp(py0, -b.y, b.y);
+        }
+        if (nextIdx !== oldIdx) {
+          idx = nextIdx;
+          crossFadeTitle(images[idx]);
+          syncSaveBtn(true);
+        }
+        runAnim(LB_CFG.durM, function (e) {
+          var curX = startXOff + (endXOff - startXOff) * e;
+          trackOff = curX - (-idx * stride);
+          track.style.transform = "translate3d(" + curX.toFixed(2) + "px,0,0)";
+          if (clampY && nextIdx === oldIdx && Math.abs(py1 - py0) > 0.5) {
+            panY = py0 + (py1 - py0) * e;
+            applyFrameTransform(idx, scale, panX, panY);
+          }
+        }, function () {
+          trackOff = 0;
+          track.style.transform = "translate3d(" + endXOff.toFixed(2) + "px,0,0)";
+          if (nextIdx !== oldIdx) {
+            scale = 1; panX = 0; panY = 0;
+            applyFrameTransform(oldIdx, 1, 0, 0);
+            applyFrameTransform(idx, 1, 0, 0);
+          } else if (clampY) {
+            panY = py1;
+            applyFrameTransform(idx, scale, panX, panY);
+          }
+          syncDataset();
+        });
+      }
+
+      function bounceZoomAndPan() {
+        var s0 = scale, px0 = panX, py0 = panY;
+        var s1 = clamp(s0, LB_CFG.minScale, LB_CFG.maxScale);
+        var b = panBounds(s1);
+        var px1 = s1 <= 1.001 ? 0 : clamp(px0, -b.x, b.x);
+        var py1 = s1 <= 1.001 ? 0 : clamp(py0, -b.y, b.y);
+        if (Math.abs(s1 - s0) < 0.001 && Math.abs(px1 - px0) < 0.5 && Math.abs(py1 - py0) < 0.5) {
+          scale = s1; panX = px1; panY = py1;
+          applyFrameTransform(idx, scale, panX, panY);
+          syncDataset();
+          return;
+        }
+        runAnim(LB_CFG.durM, function (e) {
+          scale = s0 + (s1 - s0) * e;
+          panX = px0 + (px1 - px0) * e;
+          panY = py0 + (py1 - py0) * e;
+          applyFrameTransform(idx, scale, panX, panY);
+          syncDataset();
+        });
+      }
+
+      function startPinch() {
+        cancelAnim();
+        if (morphP < 1) applyMorph(1, null, null);
+        if (trackOff !== 0) applyTrack(0);
+        mode = "pinch";
+        var pts = Array.from(pointers.values());
+        var p1 = pts[0], p2 = pts[1];
+        var sr = stage.getBoundingClientRect();
+        var cx = sr.left + stageW / 2, cy = sr.top + stageH / 2;
+        pinchDist0 = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+        pinchScale0 = scale;
+        pinchAnchorX = (mx - cx - panX) / scale;
+        pinchAnchorY = (my - cy - panY) / scale;
+        syncDataset();
+      }
+
+      // 顶栏按钮：关闭与保存
+      topEl.addEventListener("click", function (e) {
+        if (e.target.closest('[data-lb="close"]')) { close(null); return; }
+        var sb = e.target.closest('[data-lb="save"]');
+        if (sb) {
+          var cur = images[idx];
+          if (S.savedImgs[cur.id]) return;
+          var targetId = cur.id;
+          S.savedImgs[targetId] = "saving";
+          syncSaveBtn(false);
+          setTimeout(function () {
+            S.savedImgs[targetId] = "saved";
+            if (lb.isConnected && images[idx].id === targetId) syncSaveBtn(false);
+          }, K.dur(460));
+        }
+      });
+
+      // 手势：单指切图/边缘退出/放大后平移，双指以中点缩放，先抬一指进入冷却
+      stage.addEventListener("pointerdown", function (e) {
+        if (closing || (e.pointerType === "mouse" && e.button !== 0)) return;
+        try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointers.size === 1) {
+          if (mode === "pinch_cooldown") return;
+          cancelAnim();
+          var sr = stage.getBoundingClientRect();
+          startX = e.clientX; startY = e.clientY;
+          inLeftEdge = (e.clientX - sr.left) <= LB_CFG.edgeZonePx;
+          inRightEdge = (sr.right - e.clientX) <= LB_CFG.edgeZonePx;
+          edgeSide = null;
+          swipeOverflow = 0;
+          velSamples = [{ x: e.clientX, t: performance.now() }];
+          mode = "pending";
+          syncDataset();
+        } else if (pointers.size === 2) {
+          startPinch();
+        }
+      });
+
+      stage.addEventListener("pointermove", function (e) {
+        if (closing || !pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (mode === "pinch_cooldown") return;
+        if (mode === "pinch" && pointers.size >= 2) {
+          var pts = Array.from(pointers.values());
+          var p1 = pts[0], p2 = pts[1];
+          var sr = stage.getBoundingClientRect();
+          var cx = sr.left + stageW / 2, cy = sr.top + stageH / 2;
+          var dist = Math.max(6, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+          var raw = pinchScale0 * (dist / pinchDist0);
+          if (raw < LB_CFG.minScale) {
+            scale = LB_CFG.minScale - rubberBand(LB_CFG.minScale - raw, 1, LB_CFG.pinchOverDamp);
+          } else if (raw > LB_CFG.maxScale) {
+            scale = LB_CFG.maxScale + rubberBand(raw - LB_CFG.maxScale, LB_CFG.maxScale, LB_CFG.pinchOverDamp);
+          } else {
+            scale = raw;
+          }
+          var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+          panX = (mx - cx) - pinchAnchorX * scale;
+          panY = (my - cy) - pinchAnchorY * scale;
+          applyFrameTransform(idx, scale, panX, panY);
+          syncDataset();
+          return;
+        }
+        if (pointers.size !== 1) return;
+        recordVel(e.clientX);
+        var dx = e.clientX - startX, dy = e.clientY - startY;
+        if (mode === "pending") {
+          if (Math.hypot(dx, dy) < LB_CFG.slopPx) return;
+          if (scale > 1.01) {
+            mode = "pan";
+            panStartX = panX; panStartY = panY;
+            dragAnchorX = e.clientX; dragAnchorY = e.clientY;
+            swipeOverflow = 0;
+          } else if (inRightEdge && dx < 0 && Math.abs(dx) >= Math.abs(dy) * 0.7) {
+            mode = "edge"; edgeSide = "right";
+            activeThumb = findThumbRect(images[idx].id);
+          } else if (inLeftEdge && dx > 0 && Math.abs(dx) >= Math.abs(dy) * 0.7) {
+            mode = "edge"; edgeSide = "left";
+            activeThumb = findThumbRect(images[idx].id);
+          } else if (Math.abs(dx) >= Math.abs(dy)) {
+            mode = "swipe";
+          } else {
+            mode = "idle";
+            syncDataset();
+            return;
+          }
+          syncDataset();
+        }
+        if (mode === "edge") {
+          var distEdge = edgeSide === "right" ? Math.max(0, -dx) : Math.max(0, dx);
+          var frac = Math.min(1, distEdge / stageW);
+          applyMorph(1 - frac, activeThumb, edgeSide);
+        } else if (mode === "swipe") {
+          var eff = dx;
+          if ((idx === 0 && dx > 0) || (idx === images.length - 1 && dx < 0)) {
+            eff = Math.sign(dx) * rubberBand(Math.abs(dx), stageW, LB_CFG.boundaryDamp);
+          }
+          applyTrack(eff);
+          syncDataset();
+        } else if (mode === "pan") {
+          var b = panBounds(scale);
+          var wx = panStartX + (e.clientX - dragAnchorX);
+          var wy = panStartY + (e.clientY - dragAnchorY);
+          if (wy > b.y) panY = b.y + rubberBand(wy - b.y, stageH, LB_CFG.panVertDamp);
+          else if (wy < -b.y) panY = -b.y - rubberBand(-b.y - wy, stageH, LB_CFG.panVertDamp);
+          else panY = wy;
+          if (wx > b.x) {
+            panX = b.x;
+            swipeOverflow = wx - b.x;
+          } else if (wx < -b.x) {
+            panX = -b.x;
+            swipeOverflow = wx + b.x;
+          } else {
+            panX = wx;
+            swipeOverflow = 0;
+          }
+          applyFrameTransform(idx, scale, panX, panY);
+          if (swipeOverflow !== 0) {
+            var ov = swipeOverflow;
+            if ((idx === 0 && ov > 0) || (idx === images.length - 1 && ov < 0)) {
+              ov = Math.sign(ov) * rubberBand(Math.abs(ov), stageW, LB_CFG.boundaryDamp);
+            }
+            applyTrack(ov);
+          } else if (trackOff !== 0) {
+            applyTrack(0);
+          }
+          syncDataset();
+        }
+      });
+
+      function onPointerDone(e) {
+        if (!pointers.has(e.pointerId)) return;
+        pointers.delete(e.pointerId);
+        if (closing) return;
+        if (mode === "pinch") {
+          // 先抬起一根手指：剩下那根手指本次触控不再触发切图或退出
+          mode = pointers.size > 0 ? "pinch_cooldown" : "idle";
+          bounceZoomAndPan();
+          syncDataset();
+          return;
+        }
+        if (mode === "pinch_cooldown") {
+          if (pointers.size === 0) { mode = "idle"; bounceZoomAndPan(); syncDataset(); }
+          return;
+        }
+        if (pointers.size > 0) return;
+        var prevMode = mode;
+        mode = "idle";
+        var vx = readVelX();
+        if (prevMode === "edge") {
+          var dx = e.clientX - startX;
+          var distEdge = edgeSide === "right" ? Math.max(0, -dx) : Math.max(0, dx);
+          var frac = distEdge / stageW;
+          var vExit = edgeSide === "right" ? -vx : vx;
+          if (frac >= LB_CFG.edgeCommitRatio || (vExit >= LB_CFG.edgeCommitVel && distEdge > 16)) {
+            close(edgeSide);
+          } else {
+            var sp = morphP, th = activeThumb, sd = edgeSide;
+            runAnim(LB_CFG.durM, function (ev) { applyMorph(sp + (1 - sp) * ev, th, sd); });
+          }
+          return;
+        }
+        if (prevMode === "swipe") {
+          var sdx = e.clientX - startX, next = idx;
+          if (sdx < 0 && idx < images.length - 1 && (-sdx >= stageW * LB_CFG.swipeCommitRatio || (-vx >= LB_CFG.swipeCommitVel && -sdx > 12))) next = idx + 1;
+          else if (sdx > 0 && idx > 0 && (sdx >= stageW * LB_CFG.swipeCommitRatio || (vx >= LB_CFG.swipeCommitVel && sdx > 12))) next = idx - 1;
+          settleTrackTo(next);
+          return;
+        }
+        if (prevMode === "pan") {
+          var b = panBounds(scale);
+          if (swipeOverflow !== 0) {
+            var nextP = idx, ov = swipeOverflow;
+            if (ov < 0 && idx < images.length - 1 && (-ov >= stageW * LB_CFG.swipeCommitRatio || (-vx >= LB_CFG.swipeCommitVel && -ov > 12))) nextP = idx + 1;
+            else if (ov > 0 && idx > 0 && (ov >= stageW * LB_CFG.swipeCommitRatio || (vx >= LB_CFG.swipeCommitVel && ov > 12))) nextP = idx - 1;
+            swipeOverflow = 0;
+            settleTrackTo(nextP, Math.abs(panY) > b.y);
+            return;
+          }
+          if (Math.abs(panY) > b.y) {
+            var py0 = panY, py1 = clamp(panY, -b.y, b.y);
+            runAnim(LB_CFG.durM, function (ev) { panY = py0 + (py1 - py0) * ev; applyFrameTransform(idx, scale, panX, panY); syncDataset(); });
+          }
+          syncDataset();
+        }
+      }
+      stage.addEventListener("pointerup", onPointerDone);
+      stage.addEventListener("pointercancel", onPointerDone);
+
+      // 触控板捏合与 Ctrl+滚轮缩放，同时挡掉浏览器原生缩放和底层滚动
+      lb.addEventListener("wheel", function (e) {
+        e.preventDefault();
+        if (closing) return;
+        if (!e.ctrlKey && !e.metaKey) return;
+        cancelAnim();
+        if (morphP < 1) applyMorph(1, null, null);
+        if (trackOff !== 0) applyTrack(0);
+        var sr = stage.getBoundingClientRect();
+        var cx = sr.left + stageW / 2, cy = sr.top + stageH / 2;
+        var ax = (e.clientX - cx - panX) / scale;
+        var ay = (e.clientY - cy - panY) / scale;
+        var nextScale = clamp(scale * Math.exp(-e.deltaY * LB_CFG.wheelSensitivity), LB_CFG.minScale, LB_CFG.maxScale);
+        var b = panBounds(nextScale);
+        scale = nextScale;
+        if (scale <= 1.001) { scale = 1; panX = 0; panY = 0; }
+        else {
+          panX = clamp((e.clientX - cx) - ax * scale, -b.x, b.x);
+          panY = clamp((e.clientY - cy) - ay * scale, -b.y, b.y);
+        }
+        applyFrameTransform(idx, scale, panX, panY);
+        syncDataset();
+      }, { passive: false });
+      lb.addEventListener("gesturestart", function (e) { e.preventDefault(); }, { passive: false });
+      lb.addEventListener("gesturechange", function (e) { e.preventDefault(); }, { passive: false });
+
+      // 初始对齐当前图并从缩略图位置长出
+      applyTrack(0);
+      syncSaveBtn(true);
+      var openThumb = findThumbRect(cur0.id);
+      applyMorph(0, openThumb, null);
+      K.pushOverlay(onBack);
+      requestAnimationFrame(function () {
+        if (!lb.isConnected || closing) return;
+        runAnim(LB_CFG.durM, function (e) { applyMorph(e, openThumb, null); });
+      });
     };
 
     A.renderMessages = function (s, look) {
@@ -4088,8 +4938,13 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         if (x.k === "day") return '<div class="day">' + esc(x.text) + "</div>";
         if (x.k === "me") {
           var arr = x.imgs || (x.img ? [x.img] : []);
-          var imgs = arr.map(function (n) {
-            return '<div class="msg-img" data-view-img="' + esc(n) + '">' + ic("image") + "<span>" + esc(n) + "</span></div>";
+          var imgs = arr.map(function (raw, j) {
+            var im = normImg(raw, s.id + ":m" + idx + ":" + j);
+            if (typeof raw === "string") {
+              return '<div class="msg-img" data-view-img="' + esc(im.name) + '" data-img-id="' + esc(im.id) + '">' + ic("image") + "<span>" + esc(im.name) + "</span></div>";
+            }
+            var cls = im.w <= 240 ? " ci-sm" : (im.w / im.h >= 1.4 ? " ci-wide" : "");
+            return '<div class="msg-thumb' + cls + '" data-view-img="' + esc(im.name) + '" data-img-id="' + esc(im.id) + '" data-view-sub="' + esc(im.sizeText) + '"><div class="chat-img-pic">' + A.previewImgSvg(im) + "</div></div>";
           }).join("");
           return '<div class="me" data-mi="' + idx + '" title="点此回溯或复制">' + imgs + (x.text ? esc(x.text) : "") + "</div>";
         }
@@ -4099,7 +4954,10 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         }
         if (x.k === "cap") return '<div class="cap">' + esc(x.text) + "</div>";
         if (x.k === "img") {
-          return '<div class="chat-img" data-view-img="' + esc(x.name) + '" data-view-sub="' + esc((x.path || x.name) + " · " + (x.size || "1280×720")) + '">' + A.previewImgSvg(x.name) + '<div class="chat-img-cap"><span>' + esc(x.name) + "</span><span>" + esc(x.size || "PNG") + "</span></div></div>";
+          var im2 = normImg(x, s.id + ":i" + idx);
+          var r = im2.w / im2.h;
+          var cls2 = im2.w <= 240 ? " ci-sm" : r < 0.45 ? " ci-tall" : r < 0.85 ? " ci-port" : r <= 1.15 ? " ci-sq" : "";
+          return '<div class="chat-img' + cls2 + '" data-view-img="' + esc(im2.name) + '" data-img-id="' + esc(im2.id) + '" data-view-sub="' + esc(im2.sizeText) + '"><div class="chat-img-pic">' + A.previewImgSvg(im2) + '</div><div class="chat-img-cap"><span>' + esc(im2.name) + "</span><span>" + esc(im2.w + "×" + im2.h) + "</span></div></div>";
         }
         if (x.k === "code") return '<div class="code"><div class="code-h">' + esc(x.lang) + '<button class="copy" data-act="copy">' + ic("content_copy", "cp") + ic("check", "ok") + "</button></div><pre>" + esc(x.lines.join("\n")) + "</pre></div>";
         if (x.k === "tools") {
@@ -4243,7 +5101,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var vi = e.target.closest("[data-view-img]");
       if (vi) {
         e.stopPropagation();
-        A.openLightbox(vi.dataset.viewImg, vi.dataset.viewSub, ctx.toast);
+        A.openLightbox(vi.dataset.viewImg, vi.dataset.viewSub, ctx.toast, { session: s, imgId: vi.dataset.imgId, fromEl: vi });
         return true;
       }
       var me = e.target.closest(".me[data-mi]");
@@ -4471,17 +5329,13 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<div class="meta-row"><span class="mk">版本</span><span class="mv mono">1.4.0 (build 1040099)</span></div>' +
         '<div class="meta-row"><span class="mk">协议</span><span class="mv mono">v1 · WebSocket Relay</span></div>' +
         '<div class="meta-row"><span class="mk">目标机</span><span class="mv">' + online + " 台在线 / " + A.machines().length + " 台已配对</span></div>" +
-        '<p class="f-note" id="ab-msg">手机远程查看和操作目标机后台 Claude 会话。</p>' +
-        '<div class="f-acts"><button type="button" class="f-btn" data-mact="check">检查更新</button><button type="button" class="f-btn pri" data-mact="reset">重置演示</button></div></div>';
+        '<p class="f-note">手机远程查看和操作目标机后台 Claude 会话。</p>' +
+        '<div class="f-acts"><button type="button" class="f-btn" data-mact="close">关闭</button><button type="button" class="f-btn pri" data-mact="reset">重置演示</button></div></div>';
       var modal = ctx.openModal("关于 clauderc", body, fromEl);
       modal.addEventListener("click", function (e) {
         var b = e.target.closest("[data-mact]"); if (!b) return;
-        if (b.dataset.mact === "check") {
-          modal.querySelector("#ab-msg").textContent = "当前 1.4.0 已是最新版本。";
-          ctx.toast("已是最新版本");
-        } else {
-          modal.close(function () { document.getElementById("rv-reset").click(); });
-        }
+        if (b.dataset.mact === "close") modal.close();
+        else modal.close(function () { document.getElementById("rv-reset").click(); });
       });
     };
 
@@ -5360,130 +6214,339 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       });
     };
 
-    A.openPressBoard = function (ctx) {
-      var lk = ctx.look;
-      var glyph = lk === "plate" ? '<i class="mark m-need"></i>' : '<i class="glyph g-need"></i>';
-      var iconBtn = lk === "ink"
-        ? '<button type="button" class="orb" style="width:42px;height:42px" data-pr-tap="小圆钮">' + ic("add") + "</button>"
-        : lk === "plate"
-        ? '<button type="button" class="sqbtn" style="margin-left:0" data-pr-tap="印章钮">' + ic("add") + "</button>"
-        : '<button type="button" class="ibtn" data-pr-tap="图标钮">' + ic("refresh") + "</button>";
-      var segHtml = lk === "tile"
-        ? '<div class="seg" data-pr-seg="tile"><i class="thumb"></i><button type="button" class="on" data-pr-s="0">时间线</button><button type="button" data-pr-s="1">改动</button></div>'
-        : lk === "clear"
-        ? '<div class="seglens glass" data-pr-seg="clear"><i class="lens"></i><button type="button" class="on" data-pr-s="0">时间线</button><button type="button" data-pr-s="1">改动</button></div>'
-        : lk === "plate"
-        ? '<div class="modes" data-pr-seg="plate"><button type="button" class="on" data-pr-s="0">浅色</button><button type="button" data-pr-s="1">深色</button></div>'
-        : '<div class="mode" data-pr-seg="ink"><button type="button" class="on" data-pr-s="0">浅色</button><button type="button" data-pr-s="1">深色</button></div>';
-      var otherLk = lk === "ink" ? "tile" : "ink";
-      var otherName = otherLk === "ink" ? "浮墨" : "素卡";
-      var curName = lk === "tile" ? "素卡" : lk === "ink" ? "浮墨" : lk === "clear" ? "清玻" : "印版";
-      var swHtml = lk === "plate"
-        ? '<button type="button" class="inkc on" data-pr-sw="0"><i style="background:var(--c-fg)"></i>墨黑</button><button type="button" class="inkc" data-pr-sw="1"><i style="background:#163096"></i>群青</button>'
-        : '<button type="button" class="sw on" data-pr-sw="0" style="background:var(--c-acc)">' + (lk === "tile" ? ic("check") : "") + '</button><button type="button" class="sw" data-pr-sw="1" style="background:#1F9D57">' + (lk === "tile" ? ic("check") : "") + "</button>";
-      var cardExtra = lk === "tile"
-        ? '<button type="button" class="mchip on" data-pr-tap="目标机卡"><div><b>工作室 Mac mini</b><span>2 个等你</span></div><i class="chk">' + ic("check") + "</i></button>"
-        : "";
-      var barLead = lk === "plate"
-        ? '<button type="button" class="wordmark" data-pr-tap="报头"><i class="box">工</i><span>工作室 Mac mini</span>' + ic("expand_more") + "</button>"
-        : lk === "clear"
-        ? '<button type="button" class="titlebtn" data-pr-tap="顶栏标题"><h1 style="font-size:20px">工作室 Mac mini</h1>' + ic("expand_more") + "</button>"
-        : lk === "ink"
-        ? '<button type="button" class="pill" style="margin:0" data-pr-tap="顶栏胶囊"><i class="dot"></i><span>工作室 Mac mini</span>' + ic("expand_more") + "</button>"
-        : '<button type="button" class="pchip" data-pr-tap="待确认"><svg viewBox="0 0 44 44"><path d="' + K.cookie(22, 22, 19, 0.08, 8, 0) + '"/></svg><b>3</b></button>';
-      var tabItems = lk === "plate"
-        ? '<button type="button" class="tab on" data-pr-tab="0"><span>会话</span></button><button type="button" class="tab" data-pr-tab="1"><span>git</span></button>'
-        : lk === "tile"
-        ? '<button type="button" class="tab on" data-pr-tab="0"><span class="ind">' + ic("forum", "fill") + '</span>会话</button><button type="button" class="tab" data-pr-tab="1"><span class="ind">' + ic("account_tree") + "</span>git</button>"
-        : '<button type="button" class="tab on" data-pr-tab="0">' + ic("forum", "fill") + '会话</button><button type="button" class="tab" data-pr-tab="1">' + ic("account_tree") + "git</button>";
-      var inkOrb = lk === "ink"
-        ? '<button type="button" class="orb-machine has" style="width:44px;height:44px" data-pr-tap="悬浮圆钮"><span class="ms orb-icon">laptop_mac</span><span class="orb-count" style="font-size:17px">3</span></button>'
-        : "";
-      var nextCls = lk === "clear" ? "nextbar glass" : "nextbar";
-      var nextArrow = lk === "clear" ? ic("chevron_right") : ic("arrow_forward");
-      var nextDot = lk === "plate" ? "" : '<i class="dot"></i>';
+    A.update = (function () {
+      var CHECK_OPTS = [
+        ["available", "有新版"], ["latest", "已是最新"], ["newer", "比正式版新"],
+        ["offline", "没网"], ["ratelimit", "限流"], ["debugonly", "只有调试包"]
+      ];
+      var INST_OPTS = [
+        ["ok", "正常"], ["badhash", "校验不过"], ["badsig", "签名不同"],
+        ["noperm", "没授权"], ["interrupted", "下载中断"]
+      ];
+      var st = {
+        phase: "idle", // idle | checking | available | downloading | verifying | interrupted | badhash | badsig
+        version: "1.5.0",
+        progress: 0,
+        checkResult: "available",
+        installResult: "ok",
+        permGranted: false,
+        runId: 0,
+        raf: 0,
+        bannerEl: null,
+        sysClose: null
+      };
 
-      var el = h('<div class="page sub" data-sub="press">' + A.subBar(lk, "按下效果对照") +
-        '<div class="sub-scroll press-board">' +
-        '<section class="pr-sec" data-press-cat="1"><h3 class="pr-h">整行列表行</h3>' +
-        '<div class="pr-list"><div class="pr-opts">' +
-        '<div class="opt on" data-pr-opt="0"><i class="radio"></i><div><b>route</b><span>跟目标机的全局设置</span></div></div>' +
-        '<div class="opt" data-pr-opt="1"><i class="radio"></i><div><b class="mono">api.anthropic.com</b><span>账户登录</span></div></div>' +
-        '</div><div class="row" data-pr-tap="会话行">' + glyph + '<div class="row-text"><div class="row-title">clauderc 协议</div><div class="row-sub">等你允许 · <span class="mono">go test ./internal/protocol/...</span></div></div></div></div></section>' +
-        '<section class="pr-sec" data-press-cat="2"><h3 class="pr-h">按钮类</h3>' +
-        '<div class="pr-bar"><button type="button" class="pbtn" data-act="deny" data-pr-tap="拒绝">拒绝</button><button type="button" class="pbtn pri" data-pr-tap="允许">允许</button></div>' +
-        '<div class="pr-bar"><button type="button" class="git-op" data-pr-tap="拉取">' + ic("download") + '拉取</button>' + iconBtn + '<button type="button" class="file-act" data-pr-stage="0">' + ic("add") + '</button><button type="button" class="copy" style="margin-left:0" data-pr-copy="1">' + ic("content_copy", "cp") + ic("check", "ok") + "</button></div></section>" +
-        '<section class="pr-sec" data-press-cat="3"><h3 class="pr-h">小块胶囊</h3>' +
-        '<div class="pr-bar"><button type="button" class="f-chip on" data-pr-chip="0">Opus 4.6</button><button type="button" class="f-chip" data-pr-chip="1">Sonnet 4.6</button><button type="button" class="f-chip" data-pr-chip="2">默认询问</button></div>' +
-        '<div class="pr-bar">' + segHtml + "</div></section>" +
-        '<section class="pr-sec" data-press-cat="4"><h3 class="pr-h">卡片和缩略</h3>' +
-        (cardExtra ? '<div class="pr-bar">' + cardExtra + "</div>" : "") +
-        '<div class="pr-bar"><button type="button" class="sty on" data-pr-sty="0">' + A.mini(lk) + "<span>" + curName + '</span></button><button type="button" class="sty" data-pr-sty="1">' + A.mini(otherLk) + "<span>" + otherName + "</span></button>" + swHtml + "</div>" +
-        '<div class="pr-bar"><div class="chat-img" data-pr-img="cover.png">' + A.previewImgSvg("cover.png") + '<div class="chat-img-cap"><span>cover.png</span><span>PNG</span></div></div></div></section>' +
-        '<section class="pr-sec" data-press-cat="5"><h3 class="pr-h">顶栏和页签</h3>' +
-        '<div class="pr-bar">' + barLead + '<button type="button" class="branch-pill" data-pr-tap="分支">' + ic("alt_route") + '<span>dev</span>' + ic("expand_more") + "</button></div>" +
-        '<div class="pr-tabs">' + tabItems + "</div></section>" +
-        '<section class="pr-sec" data-press-cat="6"><h3 class="pr-h">聊天区</h3>' +
-        '<div class="pr-bar"><div class="input"><button type="button" class="plus" data-pr-tap="添加">' + ic("add") + '</button><button type="button" class="send" data-pr-tap="发送">' + ic("arrow_upward") + "</button></div>" + inkOrb +
-        '<div class="' + nextCls + '" data-pr-tap="跳到待确认">' + nextDot + "<span><em>下一个</em> clauderc 协议</span>" + nextArrow + "</div></div></section>" +
-        '<section class="pr-sec" data-press-cat="7"><h3 class="pr-h">遮罩与抽屉边缘 · 不做反馈</h3>' +
-        '<div class="pr-scrim" data-pr-scrim="1"></div></section>' +
-        "</div></div>");
+      function curToast(msg) { if (api && api.toast) api.toast(msg); }
+      function openReleases() { hideBanner(); curToast("已在浏览器打开发布页"); }
 
-      function syncClearLens(instant) {
-        var box = el.querySelector('.seglens[data-pr-seg="clear"]');
-        if (!box) return;
-        var lens = box.querySelector(".lens"), on = box.querySelector("button.on");
-        if (!lens || !on) return;
-        if (instant) lens.style.transition = "none";
-        lens.style.left = on.offsetLeft + "px";
-        lens.style.right = (box.clientWidth - on.offsetLeft - on.offsetWidth) + "px";
-        if (instant) { lens.getBoundingClientRect(); lens.style.transition = ""; }
+      function stopTimers() {
+        st.runId++;
+        if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
       }
-      el.addEventListener("click", function (e) {
-        if (e.target.closest('[data-act="back"]')) { ctx.stack.pop(); return; }
-        var opt = e.target.closest("[data-pr-opt]");
-        if (opt) { el.querySelectorAll("[data-pr-opt]").forEach(function (x) { x.classList.toggle("on", x === opt); }); return; }
-        var ch = e.target.closest("[data-pr-chip]");
-        if (ch) { el.querySelectorAll("[data-pr-chip]").forEach(function (x) { x.classList.toggle("on", x === ch); }); return; }
-        var sb = e.target.closest("[data-pr-s]");
-        if (sb) {
-          var seg = sb.closest("[data-pr-seg]");
-          seg.querySelectorAll("[data-pr-s]").forEach(function (x) { x.classList.toggle("on", x === sb); });
-          if (seg.dataset.prSeg === "tile") seg.classList.toggle("r", sb.dataset.prS === "1");
-          if (seg.dataset.prSeg === "clear") syncClearLens(false);
-          return;
+
+      function hideBanner(immediate) {
+        var clip = st.bannerEl;
+        st.bannerEl = null;
+        if (!clip || !clip.isConnected) return;
+        if (immediate) { clip.remove(); return; }
+        var card = clip.querySelector(".upd-banner");
+        if (card) { card.classList.add("out"); card.classList.remove("on"); }
+        setTimeout(function () { clip.remove(); }, K.dur(200));
+      }
+
+      function showBanner(text, actLabel, onAct) {
+        var host = phone.querySelector('.page[data-tab="settings"]') || document.getElementById("layer");
+        if (!host) return;
+        if (st.bannerEl && st.bannerEl.isConnected) {
+          var prevCard = st.bannerEl.querySelector(".upd-banner");
+          var prevMsg = prevCard && prevCard.querySelector(".upd-bmsg");
+          if (prevMsg && prevMsg.textContent === text) {
+            prevCard.classList.remove("nudge");
+            void prevCard.offsetWidth;
+            prevCard.classList.add("nudge");
+            return;
+          }
+          hideBanner(true);
         }
-        var sty = e.target.closest("[data-pr-sty]");
-        if (sty) { el.querySelectorAll("[data-pr-sty]").forEach(function (x) { x.classList.toggle("on", x === sty); }); return; }
-        var sw = e.target.closest("[data-pr-sw]");
-        if (sw) { el.querySelectorAll("[data-pr-sw]").forEach(function (x) { x.classList.toggle("on", x === sw); }); return; }
-        var tb = e.target.closest("[data-pr-tab]");
-        if (tb) {
-          el.querySelectorAll("[data-pr-tab]").forEach(function (x) {
-            var on = x === tb;
-            x.classList.toggle("on", on);
-            var m = x.querySelector(".ms"); if (m) m.classList.toggle("fill", on);
-          });
-          return;
+        var clip = h('<div class="upd-banner-clip"><div class="upd-banner" role="alert" data-upd-banner="1">' +
+          ic("error", "upd-bic") +
+          '<div class="upd-bmsg">' + esc(text) + "</div>" +
+          (actLabel ? '<button type="button" class="upd-bact" data-upd-bact="1">' + esc(actLabel) + "</button>" : "") +
+          '<button type="button" class="upd-bclose" data-upd-bclose="1" aria-label="关闭">' + ic("close") + "</button>" +
+          "</div></div>");
+        host.appendChild(clip);
+        st.bannerEl = clip;
+        var card = clip.querySelector(".upd-banner");
+        requestAnimationFrame(function () {
+          if (clip.isConnected) card.classList.add("on");
+        });
+        clip.addEventListener("click", function (e) {
+          if (e.target.closest("[data-upd-bclose]")) { hideBanner(); return; }
+          if (e.target.closest("[data-upd-bact]") && onAct) onAct();
+        });
+      }
+
+      function isExpanded() {
+        return st.phase === "available" || st.phase === "downloading" || st.phase === "verifying" ||
+          st.phase === "interrupted" || st.phase === "badhash" || st.phase === "badsig";
+      }
+      function isRowBusy() {
+        return st.phase === "checking" || st.phase === "downloading" || st.phase === "verifying";
+      }
+
+      function syncDOM() {
+        var wraps = phone.querySelectorAll("[data-upd-wrap]");
+        wraps.forEach(function (w) {
+          w.dataset.phase = st.phase;
+          var row = w.querySelector(".upd-row");
+          if (row) row.classList.toggle("busy", isRowBusy());
+          var exp = w.querySelector(".upd-exp");
+          if (exp) exp.classList.toggle("on", isExpanded());
+          var act = w.querySelector(".upd-act");
+          if (act) act.textContent = st.phase === "badhash" ? "重新下载" : "下载安装";
+          var fill = w.querySelector(".upd-fill");
+          if (fill) fill.style.width = Math.round(st.progress) + "%";
+          var pct = w.querySelector(".upd-pct");
+          if (pct) pct.textContent = Math.round(st.progress) + "%";
+        });
+      }
+
+      function rowHTML(look) {
+        var lead = look === "plate" ? "" : ic("system_update");
+        var actText = st.phase === "badhash" ? "重新下载" : "下载安装";
+        var pct = Math.round(st.progress);
+        return '<div class="upd-wrap" data-upd-wrap="1" data-phase="' + st.phase + '">' +
+          '<div class="sitem upd-row' + (isRowBusy() ? " busy" : "") + '" data-act="update" data-upd-act="check">' +
+            lead + '<div class="l"><b>检查更新</b></div>' +
+            '<span class="upd-tail">' + ic("refresh", "upd-rechk") + '<span class="upd-spin" aria-hidden="true"></span></span>' +
+          "</div>" +
+          '<div class="upd-exp' + (isExpanded() ? " on" : "") + '"><div><div class="upd-body">' +
+            '<span class="upd-ver">' + esc(st.version) + "</span>" +
+            '<div class="upd-ctrl">' +
+              '<div class="upd-slot upd-slot-act"><button type="button" class="upd-act" data-upd-act="download">' + esc(actText) + "</button></div>" +
+              '<div class="upd-slot upd-slot-prog">' +
+                '<div class="upd-prog"><div class="upd-track"><i class="upd-fill" style="width:' + pct + '%"></i></div><span class="upd-pct">' + pct + "%</span></div>" +
+                '<button type="button" class="upd-cancel" data-upd-act="cancel" aria-label="取消下载">' + ic("close") + "</button>" +
+                '<button type="button" class="upd-retry" data-upd-act="retry">重试</button>' +
+              "</div>" +
+              '<div class="upd-slot upd-slot-ver"><span class="upd-spin" aria-hidden="true"></span><span class="upd-ver-txt">正在校验</span></div>' +
+            "</div>" +
+          "</div></div></div></div>";
+      }
+
+      function openSysInstall() {
+        var layer = document.getElementById("layer");
+        if (!layer || st.sysClose) return;
+        var scrim = h('<div class="upd-sys-scrim"></div>');
+        var sheet = h('<div class="upd-sys-sheet" data-sys-install="1">' +
+          '<div class="upd-sys-tag">系统界面模拟</div>' +
+          '<div class="upd-sys-app"><span class="upd-sys-ico">c</span><div><b>clauderc</b><span>1.4.0 → ' + esc(st.version) + "</span></div></div>" +
+          '<p class="upd-sys-q">要安装此应用的更新吗？</p>' +
+          '<div class="upd-sys-acts"><button type="button" class="upd-sys-btn" data-sys-inst="cancel">取消</button><button type="button" class="upd-sys-btn pri" data-sys-inst="install">安装</button></div></div>');
+        layer.appendChild(scrim); layer.appendChild(sheet);
+        requestAnimationFrame(function () { scrim.classList.add("on"); sheet.classList.add("on"); });
+        var done = false;
+        function close(installed) {
+          if (done) return;
+          done = true;
+          K.dropOverlay(onCancel);
+          if (st.sysClose === close) st.sysClose = null;
+          scrim.classList.remove("on"); sheet.classList.remove("on");
+          setTimeout(function () { scrim.remove(); sheet.remove(); }, K.dur(280));
+          if (installed) {
+            st.phase = "idle"; st.progress = 0; st.permGranted = false;
+            syncDOM();
+            curToast("已交给系统安装");
+          } else {
+            st.phase = "available"; st.progress = 0;
+            syncDOM();
+          }
         }
-        var st = e.target.closest("[data-pr-stage]");
-        if (st) {
-          var on = st.dataset.prStage !== "1";
-          st.dataset.prStage = on ? "1" : "0";
-          st.innerHTML = ic(on ? "remove" : "add");
-          return;
+        function onCancel() { close(false); }
+        st.sysClose = close;
+        scrim.addEventListener("click", onCancel);
+        sheet.addEventListener("click", function (e) {
+          var b = e.target.closest("[data-sys-inst]"); if (!b) return;
+          close(b.dataset.sysInst === "install");
+        });
+        K.pushOverlay(onCancel);
+      }
+
+      function openSysPerm() {
+        var layer = document.getElementById("layer");
+        if (!layer || st.sysClose) return;
+        var allowed = false;
+        var pg = h('<div class="upd-sys-perm" data-sys-perm-page="1">' +
+          '<div class="upd-sys-bar"><button type="button" class="upd-sys-back" data-sys-perm="back" aria-label="返回">' + ic("arrow_back") + "</button><b>安装未知应用</b><span>系统界面模拟</span></div>" +
+          '<div class="upd-sys-prow" data-sys-perm="toggle"><b>允许来自此来源的应用</b><button type="button" class="upd-sys-sw" role="switch" aria-checked="false"></button></div></div>');
+        layer.appendChild(pg);
+        requestAnimationFrame(function () { pg.classList.add("on"); });
+        var done = false;
+        function close(silent) {
+          if (done) return;
+          done = true;
+          K.dropOverlay(onBack);
+          if (st.sysClose === close) st.sysClose = null;
+          pg.classList.remove("on");
+          setTimeout(function () { pg.remove(); }, K.dur(300));
+          if (silent) return;
+          if (allowed) {
+            st.permGranted = true;
+            startDownload();
+          } else {
+            st.phase = "available";
+            syncDOM();
+          }
         }
-        var cp = e.target.closest("[data-pr-copy]");
-        if (cp) { cp.classList.add("done"); clearTimeout(cp._t); cp._t = setTimeout(function () { cp.classList.remove("done"); }, K.dur(1200)); return; }
-        var im = e.target.closest("[data-pr-img]");
-        if (im) { A.openLightbox(im.dataset.prImg, "design/screenshots/cover.png · 1280×720", ctx.toast); return; }
-        var tp = e.target.closest("[data-pr-tap]");
-        if (tp) { ctx.toast(tp.dataset.prTap); }
-      });
-      ctx.stack.push(el);
-      if (lk === "clear") requestAnimationFrame(function () { syncClearLens(true); });
-    };
+        function onBack() { close(false); }
+        st.sysClose = close;
+        pg.addEventListener("click", function (e) {
+          if (e.target.closest('[data-sys-perm="back"]')) { close(false); return; }
+          if (e.target.closest('[data-sys-perm="toggle"]')) {
+            allowed = !allowed;
+            var sw = pg.querySelector(".upd-sys-sw");
+            sw.classList.toggle("on", allowed);
+            sw.setAttribute("aria-checked", String(allowed));
+          }
+        });
+        K.pushOverlay(onBack);
+      }
+
+      function startDownload() {
+        stopTimers();
+        hideBanner();
+        var tok = st.runId;
+        st.phase = "downloading";
+        st.progress = 0;
+        syncDOM();
+        var stopAt = st.installResult === "interrupted" ? 54 : 100;
+        var lastT = performance.now();
+        function tick(now) {
+          if (tok !== st.runId) { st.raf = 0; return; }
+          var dt = Math.min(80, Math.max(0, now - lastT)) / K.slow;
+          lastT = now;
+          st.progress = Math.min(stopAt, st.progress + (dt / 1800) * 100);
+          syncDOM();
+          if (st.progress < stopAt) {
+            st.raf = requestAnimationFrame(tick);
+            return;
+          }
+          st.raf = 0;
+          if (stopAt < 100) {
+            st.phase = "interrupted";
+            syncDOM();
+            showBanner("下载中断", "重试", function () { startDownload(); });
+            return;
+          }
+          setTimeout(function () {
+            if (tok !== st.runId) return;
+            st.phase = "verifying";
+            syncDOM();
+            setTimeout(function () {
+              if (tok !== st.runId) return;
+              if (st.installResult === "badhash") {
+                st.phase = "badhash"; st.progress = 0;
+                syncDOM();
+                showBanner("安装包校验不过，已删除", "重新下载", function () { startDownload(); });
+              } else if (st.installResult === "badsig") {
+                st.phase = "badsig"; st.progress = 0;
+                syncDOM();
+                showBanner("安装包的签名和已装的不一样，装不上。卸载重装会清掉全部配对", "打开发布页", openReleases);
+              } else {
+                openSysInstall();
+              }
+            }, K.dur(680));
+          }, K.dur(180));
+        }
+        st.raf = requestAnimationFrame(tick);
+      }
+
+      function startCheck() {
+        if (isRowBusy()) return;
+        stopTimers();
+        hideBanner();
+        var tok = st.runId;
+        st.phase = "checking";
+        st.progress = 0;
+        syncDOM();
+        setTimeout(function () {
+          if (tok !== st.runId) return;
+          var r = st.checkResult;
+          if (r === "available") {
+            st.phase = "available";
+            syncDOM();
+          } else if (r === "latest") {
+            st.phase = "idle";
+            syncDOM();
+            curToast("已是最新版本");
+          } else if (r === "newer") {
+            st.phase = "idle";
+            syncDOM();
+            curToast("已装的版本比最新正式版还新");
+          } else if (r === "offline") {
+            st.phase = "idle";
+            syncDOM();
+            showBanner("连不上 GitHub", "打开发布页", openReleases);
+          } else if (r === "ratelimit") {
+            st.phase = "idle";
+            syncDOM();
+            showBanner("GitHub 暂时限流，约 23 分钟后再试", "打开发布页", openReleases);
+          } else if (r === "debugonly") {
+            st.phase = "idle";
+            syncDOM();
+            showBanner("这个版本没有可安装的正式包", "打开发布页", openReleases);
+          }
+        }, K.dur(680));
+      }
+
+      function handleClick(ctx, target) {
+        var act = target.dataset.updAct || (target.dataset.act === "update" ? "check" : "");
+        if (act === "check") startCheck();
+        else if (act === "download") {
+          hideBanner();
+          if (st.installResult === "noperm" && !st.permGranted) openSysPerm();
+          else startDownload();
+        } else if (act === "cancel") {
+          stopTimers();
+          hideBanner();
+          st.phase = "available";
+          st.progress = 0;
+          syncDOM();
+        } else if (act === "retry") {
+          startDownload();
+        }
+      }
+
+      return {
+        CHECK_OPTS: CHECK_OPTS,
+        INST_OPTS: INST_OPTS,
+        state: st,
+        rowHTML: rowHTML,
+        handleClick: handleClick,
+        syncDOM: syncDOM,
+        setCheckResult: function (v) { st.checkResult = v; },
+        setInstallResult: function (v) {
+          st.installResult = v;
+          if (v === "noperm") st.permGranted = false;
+        },
+        onMount: function () {
+          st.bannerEl = null;
+          if (st.sysClose) { st.sysClose = null; st.phase = "available"; st.progress = 0; }
+          syncDOM();
+        },
+        reset: function () {
+          stopTimers();
+          hideBanner(true);
+          if (st.sysClose) { var fn = st.sysClose; st.sysClose = null; fn(true); }
+          st.phase = "idle";
+          st.progress = 0;
+          st.checkResult = "available";
+          st.installResult = "ok";
+          st.permGranted = false;
+          syncDOM();
+        }
+      };
+    })();
 
     A.ensureChat = ensureChat;
   })();
@@ -5838,12 +6901,13 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<h3 class="sec">动画</h3><div class="grp"><div class="sitem">' + ic("animation") + '<div class="l"><b>一直显示加载动画</b><span>刷新再快也播完一轮</span></div><button class="toggle' + (S.alwaysAnim ? " on" : "") + '" data-act="tog"></button></div></div>' +
         '<h3 class="sec">连接</h3><div class="grp"><div class="sitem" data-act="relay">' + ic("dns") + '<div class="l"><b>中转服务器</b><span class="mono" data-relay-url>' + esc(S.relayUrl) + '</span></div><span class="v" data-relay-state>' + (S.relayConnected ? "已连接" : "已断开") + '</span></div>' +
         '<div class="sitem" data-act="pair">' + ic("qr_code_scanner") + '<div class="l"><b>配对新的目标机</b></div>' + ic("chevron_right", "chev") + '</div><div class="sitem danger" data-act="clearpair">' + ic("link_off") + '<div class="l"><b>清除全部配对</b></div></div></div>' +
-        '<h3 class="sec">关于</h3><div class="grp"><div class="sitem" data-act="about">' + ic("info") + '<div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div></div></div></div>');
+        '<h3 class="sec">关于</h3><div class="grp"><div class="sitem" data-act="about">' + ic("info") + '<div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div>' + A.update.rowHTML("tile") + "</div></div></div>");
       var sc = el.querySelector(".scroll");
       sc.addEventListener("scroll", function () { el.classList.toggle("scrolled", sc.scrollTop > 70); });
       el.addEventListener("click", function (e) {
-        var t = e.target.closest("[data-mode],[data-acc],[data-sty],[data-act]"); if (!t) return;
-        if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
+        var t = e.target.closest("[data-upd-act],[data-mode],[data-acc],[data-sty],[data-act]"); if (!t) return;
+        if (t.dataset.updAct) A.update.handleClick(ctx, t);
+        else if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
         else if (t.dataset.acc) { if (t.dataset.acc === S.acc) return; K.reveal(e.clientX, e.clientY, function () { setAcc(t.dataset.acc); }, phone); }
         else if (t.dataset.sty) A.switchLook(t.dataset.sty, e.clientX, e.clientY);
         else if (t.dataset.act === "tog") { S.alwaysAnim = !S.alwaysAnim; t.classList.toggle("on", S.alwaysAnim); toast(S.alwaysAnim ? "已开启完整加载动画" : "已关闭完整加载动画"); }
@@ -5908,7 +6972,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     drawTabs();
     stack.root(S.tab === "git" ? gitPage(false) : S.tab === "settings" ? settingsPage() : homePage());
     return {
-      stack: stack, toast: toast, openChat: openChat, openPress: function () { A.openPressBoard(ctx); },
+      stack: stack, toast: toast, openChat: openChat,
       refresh: function (bump) { refreshHome(bump); },
       onOne: function () { if (S.one && S.machine !== "m1") switchMachine("m1"); refreshHome(false); },
       swatches: function () { return RC.accents.filter(function (a) { return a.v !== "wall"; }).map(function (a) { return { v: a.v, name: a.name, color: a.v }; }); },
@@ -5980,6 +7044,73 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     });
 
     /* ---------- 会话页 ---------- */
+    function reducedMotion() {
+      return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+    function tapPoint(e, t) {
+      if (e.detail) return { x: e.clientX, y: e.clientY };
+      var r = t.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    function clearGrow(stage) {
+      // Drop the old layer together with the mask, backdrop and scale, so the new content ends up untouched.
+      stage.querySelectorAll(":scope > .grow-out").forEach(function (n) { n.remove(); });
+      stage.querySelectorAll(":scope > .grow-in").forEach(function (n) { n.classList.remove("grow-in"); n.removeAttribute("style"); });
+    }
+    function growSwap(cur, pt, update) {
+      var stage = cur.parentNode, sc = cur.closest(".scroll"), prevTop = sc ? sc.scrollTop : 0;
+      clearGrow(stage);
+      if (reducedMotion()) {
+        K.closeSwipes();
+        update();
+        if (sc) sc.scrollTop = 0;
+        return;
+      }
+      function endless(a) { return a.effect.getComputedTiming().endTime === Infinity; }
+      var out = h('<div class="grow-out" inert></div>'), ghost = out.appendChild(cur.cloneNode(true));
+      var offsets = Array.from(cur.querySelectorAll("*"), function (n) { return [n.scrollLeft, n.scrollTop]; });
+      var phases = cur.getAnimations({ subtree: true }).filter(endless).map(function (a) { return a.currentTime; });
+      ghost.querySelectorAll("[id]").forEach(function (n) { n.removeAttribute("id"); });
+      K.closeSwipes();
+      var layer = update() || cur;
+      if (sc) sc.scrollTop = 0;
+      // Map the tap into the layer; redone every frame because the page may still be scaling back from the drawer.
+      function local(x, y) {
+        var r = layer.getBoundingClientRect(), k = layer.offsetWidth / r.width;
+        return { x: (x - r.left) * k, y: (y - r.top) * k };
+      }
+      function set(name, px) { layer.style.setProperty("--grow-" + name, px + "px"); }
+      // Where the tap lies in the layer once the page is back to full size: the circle has to cover it only by then.
+      function settled() {
+        var r = layer.getBoundingClientRect(), a = app.getBoundingClientRect(), ph = phone.getBoundingClientRect(), s = a.width / app.offsetWidth, k = layer.offsetWidth / r.width * s;
+        return { x: (pt.x - ph.left) * k - (r.left - a.left) / s * k, y: (pt.y - ph.top) * k - (r.top - a.top) / s * k };
+      }
+      var c = local(pt.x, pt.y), e = settled(), w = layer.offsetWidth, vh = local(0, (sc || layer).getBoundingClientRect().bottom).y;
+      set("pad", Math.max(0, vh - layer.offsetHeight));
+      // The circle starts where it first touches the layer, so none of the time is spent out of sight.
+      set("near", Math.hypot(Math.max(0, -c.x, c.x - w), Math.max(0, -c.y, c.y - vh)));
+      set("far", Math.hypot(Math.max(e.x, w - e.x), Math.max(e.y, vh - e.y)));
+      out.style.height = vh + "px";
+      stage.appendChild(out);
+      ghost.style.translate = "0 " + -prevTop + "px";
+      ghost.querySelectorAll("*").forEach(function (n, i) { n.scrollLeft = offsets[i][0]; n.scrollTop = offsets[i][1]; });
+      out.getAnimations({ subtree: true }).forEach(function (a) { if (endless(a)) a.currentTime = phases.shift(); else a.finish(); });
+      (function aim() {
+        if (!out.isConnected) return;
+        if (!layer.isConnected) { clearGrow(stage); return; }
+        var p = local(pt.x, pt.y);
+        set("x", p.x); set("y", p.y);
+        requestAnimationFrame(aim);
+      })();
+      layer.onanimationend = function (e) { if (e.target === layer) clearGrow(stage); };
+      layer.classList.add("grow-in");
+    }
+    function switchList(el, next, pt) {
+      if (S.list === next) return;
+      S.keptStops.clear();
+      S.list = next;
+      fillList(el, "tab", pt);
+    }
     function homePage() {
       if (!S.paired) {
         var emp = h('<div class="page" data-tab="sessions"><div class="scroll">' + A.unpairedHTML() + "</div></div>");
@@ -5991,7 +7122,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         return emp;
       }
       var el = h('<div class="page" data-tab="sessions"><div class="scroll"><div class="brush-tabs"><span class="brush"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="M3 13 C 14 6, 38 9, 58 7 S 90 5, 97 10 C 100 15, 97 22, 88 24 C 70 26, 46 23, 27 26 S 5 25, 2 20 Z"/></svg></span>' +
-        '<button data-list="active">活跃</button><button data-list="all">全部</button></div><div class="filter-slot"></div><div class="list"></div></div></div>');
+        '<button data-list="active">活跃</button><button data-list="all">全部</button></div><div class="filter-slot"></div><div class="grow-stage"><div><div class="list"></div></div></div></div></div>');
       fillList(el, false);
       el.addEventListener("click", function (e) {
         var og = e.target.closest("[data-open-git]");
@@ -5999,29 +7130,31 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         var ag = e.target.closest("[data-agent-s]");
         if (ag) { var ss = K.session(RC, ag.dataset.agentS); if (ss) A.openAgent(ctx, ss, +ag.dataset.agentI); return; }
         var t = e.target.closest("[data-list],[data-open],[data-act]"); if (!t) return;
-        if (t.dataset.list) { if (S.list !== t.dataset.list) { S.keptStops.clear(); S.list = t.dataset.list; fillList(el, true); } return; }
+        if (t.dataset.list) { switchList(el, t.dataset.list, tapPoint(e, t)); return; }
         if (t.dataset.open) { if (K.wasSwipe(t)) { K.closeSwipes(); return; } return openChat(t.dataset.open); }
         var a = t.dataset.act;
-        if (a === "clearfilter") { S.dir = null; S.keptStops.clear(); fillList(el, true); drawDrawer(); drawTop(); }
+        if (a === "view-all") switchList(el, "all", tapPoint(e, t));
+        else if (a === "clearfilter") { S.dir = null; S.keptStops.clear(); fillList(el, "swap"); drawDrawer(); drawTop(); }
         else if (a === "new") A.openNewSession(ctx, t);
         else if (a === "rename") A.openRenameProfile(ctx, t.dataset.pid, t);
         else if (a === "fold-profile") toggleProfile(t);
         else if (a === "delete-profile") A.openDeleteProfile(ctx, t);
         else if (a === "stop" || a === "remove") A.handleSwipe(ctx, t.closest(".swipe"), a);
       });
-      requestAnimationFrame(function () { moveBrush(el, true); });
+      requestAnimationFrame(function () { moveBrush(el, S.list, true); });
       return el;
     }
-    function moveBrush(el, instant) {
+    function moveBrush(el, key, instant) {
       var tabs = el.querySelector(".brush-tabs"); if (!tabs) return;
-      var b = tabs.querySelector(".brush"), on = tabs.querySelector('[data-list="' + S.list + '"]');
+      var b = tabs.querySelector(".brush"), on = tabs.querySelector('[data-list="' + key + '"]');
       if (!b || !on) return;
       tabs.querySelectorAll("[data-list]").forEach(function (x) { x.classList.toggle("on", x === on); });
       if (!on.offsetWidth) return;
-      if (instant) b.style.transition = "none";
+      var snap = instant || reducedMotion();
+      if (snap) b.style.transition = "none";
       b.style.left = on.offsetLeft - 8 + "px";
       b.style.width = on.offsetWidth + 16 + "px";
-      if (instant) { b.getBoundingClientRect(); b.style.transition = ""; }
+      if (snap) { b.getBoundingClientRect(); b.style.transition = ""; }
     }
     function recent(s) { return s.time === "刚刚" || (/^(\d+) 分钟前$/.test(s.time) && +RegExp.$1 <= 15); }
     function activeRows(all, mine) {
@@ -6042,7 +7175,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         return sessionRow(root, true, false, forks.length > 0) + forks.map(function (s, i) {
           return sessionRow(s, true, true, i < forks.length - 1);
         }).join("");
-      }).join("") || '<div class="grp-h">当前没有活跃的会话</div>';
+      }).join("") || '<div class="active-empty"><span>当前没有活跃的会话</span>' +
+        (mine.length ? '<button type="button" class="empty-all" data-act="view-all">查看全部 ' + mine.length + ' 个会话</button>' : "") + "</div>";
     }
     function profileKey(pid) { return "profile:" + S.machine + ":" + pid; }
     function toggleProfile(btn) {
@@ -6070,17 +7204,36 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         return '<div class="prof' + (folded ? " folded" : "") + '" data-profile="' + pid + '">' + head + '<div class="prof-rows"' + (folded ? " inert" : "") + "><div>" + (rows || A.emptyProfileRow("ink")) + "</div></div></div>";
       }).join("") || '<div class="grp-h">这个目录下还没有会话</div>';
     }
-    function fillList(el, animate) {
-      if (!el || !el.querySelector(".list")) return;
-      moveBrush(el, !animate);
+    function fillList(el, mode, pt) {
+      var stage = el && el.querySelector(".grow-stage");
+      var list = stage && stage.querySelector(".list");
+      if (!list) return;
+      var anim = mode === "tab" || mode === "swap" || mode === true;
+      moveBrush(el, S.list, !anim);
       var all = RC.sessions.filter(function (s) { return s.machine === S.machine; });
       var mine = S.dir ? all.filter(function (s) { return s.dir === S.dir; }) : all;
       el.querySelector(".filter-slot").innerHTML = S.dir ? '<div class="filter-note">只看 <b>' + esc(S.dir) + '</b>（' + mine.length + ' 个会话）<button data-act="clearfilter" title="返回全部目录">' + ic("close") + "</button></div>" : "";
-      var list = el.querySelector(".list"), active = S.list === "active";
-      list.classList.toggle("active", active);
-      list.innerHTML = active ? activeRows(all, mine) : allRows(all, mine);
-      if (animate) { list.classList.remove("swap-in"); void list.offsetWidth; list.classList.add("swap-in"); }
-      list.querySelectorAll(".swipe").forEach(function (w) { K.swipe(w, 72); });
+      var active = S.list === "active";
+      function renderList() {
+        list.classList.toggle("active", active);
+        list.innerHTML = active ? activeRows(all, mine) : allRows(all, mine);
+        list.querySelectorAll(".swipe").forEach(function (w) { K.swipe(w, 72); });
+      }
+      if (mode === "tab") {
+        growSwap(stage.firstElementChild, pt, renderList);
+        list.classList.remove("swap-in");
+      } else {
+        clearGrow(stage);
+        renderList();
+        if (mode === "swap" || mode === true) {
+          var sc = el.querySelector(".scroll");
+          if (sc) sc.scrollTop = 0;
+          list.classList.remove("swap-in");
+          if (!reducedMotion()) { void list.offsetWidth; list.classList.add("swap-in"); }
+        } else {
+          list.classList.remove("swap-in");
+        }
+      }
     }
     function sub(s, withDir) {
       if (s.stopping) return "正在停止";
@@ -6135,12 +7288,15 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       if (animate && n > lastCount && lastCount >= 0) { orb.classList.remove("pulse"); void orb.offsetWidth; orb.classList.add("pulse"); cnt.classList.remove("bump"); void cnt.offsetWidth; cnt.classList.add("bump"); }
       lastCount = n;
     }
-    function switchTab(to) {
-      if (to === S.tab && stack.pages.length === 1) return;
-      S.keptStops.clear();
+    function markTab(to) {
       S.tab = to;
       nav.querySelectorAll(".tab").forEach(function (b) { var on = b.dataset.tab === to; b.classList.toggle("on", on); b.querySelector(".ms").classList.toggle("fill", on); });
       placeInd(false);
+    }
+    function switchTab(to) {
+      if (to === S.tab && stack.pages.length === 1) return;
+      S.keptStops.clear();
+      markTab(to);
       var page = to === "sessions" ? homePage() : to === "git" ? gitPage(false) : settingsPage();
       page.style.animation = "ink-swapIn " + K.dur(320) + "ms var(--ease) both";
       stack.root(page);
@@ -6279,7 +7435,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       S.machine = id; S.dir = null;
       drawTop(); drawDrawer();
       var page = stack.pages[0];
-      if (page && page.dataset.tab === "sessions") fillList(page, true);
+      if (page && page.dataset.tab === "sessions") fillList(page, "swap");
       else if (page && page.dataset.tab === "git" && page._renderGit) page._renderGit(gitDir());
     }
 
@@ -6307,21 +7463,20 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       drawer.onclick = function (e) {
         var t = e.target.closest("[data-dir],[data-act]"); if (!t) return;
         if (t.dataset.act === "scan") { A.openPair(ctx, t, { fromTop: false, onPaired: function () { if (closeDrawer) closeDrawer(); } }); return; }
-        var pickedDir = t.dataset.dir || null;
-        S.keptStops.clear();
-        S.dir = pickedDir;
         // 点具体文件夹时切到「全部」视图，避免 notes / site 等非活跃目录被过滤成空；点「全部目录」恢复最初始层级并展开全部会话列表
-        S.list = pickedDir ? "all" : "active";
-        // 先弹出所有聊天页或次级页面，保证回到最初始的根层级
-        stack.popToRoot();
-        if (S.tab !== "sessions") {
-          switchTab("sessions");
-        } else {
-          var page = stack.pages[0];
-          if (!page || !page.querySelector(".list")) stack.root(homePage());
-          else fillList(page, true);
+        var pickedDir = t.dataset.dir || null, list = pickedDir ? "all" : "active";
+        var same = S.tab === "sessions" && stack.pages.length === 1 && S.dir === pickedDir && S.list === list && !S.keptStops.size;
+        // 聊天页和次级页面一起换掉，回到最初始的根层级
+        if (!same) growSwap(stack.top(), tapPoint(e, t), function () {
+          S.keptStops.clear();
+          S.dir = pickedDir;
+          S.list = list;
+          markTab("sessions");
+          var page = homePage();
+          stack.root(page);
           drawTop();
-        }
+          return page;
+        });
         drawDrawer();
         setTimeout(function () { close(); }, K.dur(100));
       };
@@ -6433,31 +7588,40 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           (!r.isGit ? A.gitEmptyHTML(dir) :
             '<div class="brush-tabs"><span class="brush"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="M3 13 C 14 6, 38 9, 58 7 S 90 5, 97 10 C 100 15, 97 22, 88 24 C 70 26, 46 23, 27 26 S 5 25, 2 20 Z"/></svg></span><button data-list="log" data-pane="log" class="' + (S.gitPane === "log" ? "on" : "") + '">时间线</button><button data-list="files" data-pane="files" class="' + (S.gitPane === "files" ? "on" : "") + '">改动<i>' + r.files.length + "</i></button></div>" +
             A.branchBarHTML(dir) +
-            '<div class="panes"><div class="' + (S.gitPane !== "log" ? "off" : "") + '" data-p="log">' + A.gitLogHTML(dir, "ink") + '</div><div class="' + (S.gitPane !== "files" ? "off" : "") + '" data-p="files">' + A.gitFilesHTML(dir, "ink") + "</div></div>") +
+            '<div class="grow-stage"><div class="panes"><div class="' + (S.gitPane !== "log" ? "off" : "") + '" data-p="log">' + A.gitLogHTML(dir, "ink") + '</div><div class="' + (S.gitPane !== "files" ? "off" : "") + '" data-p="files">' + A.gitFilesHTML(dir, "ink") + "</div></div></div>") +
           "</div>" + A.commitBarHTML(dir, "ink", pushed, false) +
           (pushed ? '<div class="top"><button class="orb" data-act="back">' + ic("arrow_back") + '</button><button class="pill" data-act="where"><i class="dot"></i><span>' + esc(cur().name) + " · " + esc(dir) + "</span>" + ic("expand_more") + '</button><button class="orb" data-act="refresh">' + ic("refresh") + "</button></div>" : "");
         el.classList.toggle("pane-files", r.isGit && S.gitPane === "files");
         var sc = el.querySelector(".scroll");
         if (prevTop && sc) sc.scrollTop = prevTop;
-        if (r.isGit) requestAnimationFrame(function () { setPane(S.gitPane, true); });
+        if (r.isGit) {
+          if (el.isConnected) moveBrush(el, S.gitPane, true);
+          else requestAnimationFrame(function () { moveBrush(el, S.gitPane, true); });
+        }
       }
-      function setPane(p, instant) {
+      function setPane(p, pt) {
+        if (p === S.gitPane) return;
         S.gitPane = p;
-        var tabs = el.querySelector(".brush-tabs"); if (!tabs) return;
-        var b = tabs.querySelector(".brush"), on = tabs.querySelector('[data-list="' + p + '"]');
-        tabs.querySelectorAll("[data-list]").forEach(function (x) { x.classList.toggle("on", x === on); x.dataset.pane = x.dataset.list; });
-        if (on && on.offsetWidth) { if (instant) b.style.transition = "none"; b.style.left = on.offsetLeft - 8 + "px"; b.style.width = on.offsetWidth + 16 + "px"; if (instant) { b.getBoundingClientRect(); b.style.transition = ""; } }
+        moveBrush(el, p, false);
         el.classList.toggle("pane-files", p === "files");
         var cb = el.querySelector(".git-cbar");
         if (cb) cb.classList.toggle("off", p !== "files");
-        el.querySelectorAll(".panes > *").forEach(function (x) { x.classList.toggle("off", x.dataset.p !== p); });
+        var panes = el.querySelector(".panes"); if (!panes) return;
+        function applyPane() {
+          panes.querySelectorAll(":scope > [data-p]").forEach(function (x) {
+            x.classList.toggle("off", x.dataset.p !== p);
+            x.classList.toggle("swap-in", !pt && x.dataset.p === p && !reducedMotion());
+          });
+        }
+        if (pt) growSwap(panes, pt, applyPane);
+        else { clearGrow(panes.parentNode); applyPane(); el.querySelector(".scroll").scrollTop = 0; }
       }
       render(dir);
       el._renderGit = render;
       el.addEventListener("click", function (e) {
         if (A.handleGitClick(ctx, el, dir, e, function () { render(dir); }, function () { setPane("log"); })) return;
         var t = e.target.closest("[data-list],[data-act]"); if (!t) return;
-        if (t.dataset.list) return setPane(t.dataset.list);
+        if (t.dataset.list) { setPane(t.dataset.list, tapPoint(e, t)); return; }
         var a = t.dataset.act;
         if (a === "back") stack.pop();
         else if (a === "branch") A.openBranch(ctx, dir, t, function () { render(dir); });
@@ -6476,10 +7640,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<div class="sec">动画</div><div class="blk"><div class="sitem">' + ic("animation") + '<div class="l"><b>一直显示加载动画</b><span>刷新再快也播完一轮</span></div><button class="toggle' + (S.alwaysAnim ? " on" : "") + '" data-act="tog"></button></div></div>' +
         '<div class="sec">连接</div><div class="blk"><div class="sitem" data-act="relay">' + ic("dns") + '<div class="l"><b>中转服务器</b><span class="mono" data-relay-url>' + esc(S.relayUrl) + '</span></div><span class="v" data-relay-state>' + (S.relayConnected ? "已连接" : "已断开") + '</span></div>' +
         '<div class="sitem" data-act="pair">' + ic("qr_code_scanner") + '<div class="l"><b>配对新的目标机</b></div>' + ic("chevron_right") + '</div><div class="sitem danger" data-act="clearpair">' + ic("link_off") + '<div class="l"><b>清除全部配对</b></div></div></div>' +
-        '<div class="sec">关于</div><div class="blk"><div class="sitem" data-act="about">' + ic("info") + '<div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div></div></div></div>');
+        '<div class="sec">关于</div><div class="blk"><div class="sitem" data-act="about">' + ic("info") + '<div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div>' + A.update.rowHTML("ink") + "</div></div></div>");
       el.addEventListener("click", function (e) {
-        var t = e.target.closest("[data-mode],[data-acc],[data-sty],[data-act]"); if (!t) return;
-        if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
+        var t = e.target.closest("[data-upd-act],[data-mode],[data-acc],[data-sty],[data-act]"); if (!t) return;
+        if (t.dataset.updAct) A.update.handleClick(ctx, t);
+        else if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
         else if (t.dataset.acc) { if (t.dataset.acc === S.acc) return; K.reveal(e.clientX, e.clientY, function () { setAcc(t.dataset.acc); }, phone); }
         else if (t.dataset.sty) A.switchLook(t.dataset.sty, e.clientX, e.clientY);
         else if (t.dataset.act === "tog") { S.alwaysAnim = !S.alwaysAnim; t.classList.toggle("on", S.alwaysAnim); toast(S.alwaysAnim ? "已开启完整加载动画" : "已关闭完整加载动画"); }
@@ -6517,10 +7682,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     document.fonts.ready.then(function () {
       placeInd(true);
       var page = stack.pages[0];
-      if (page && page.dataset.tab === "sessions") moveBrush(page, true);
+      if (page && page.dataset.tab === "sessions") moveBrush(page, S.list, true);
+      else if (page && page.dataset.tab === "git") moveBrush(page, S.gitPane, true);
     });
     return {
-      stack: stack, toast: toast, openChat: openChat, openPress: function () { A.openPressBoard(ctx); },
+      stack: stack, toast: toast, openChat: openChat,
       refresh: function () { refreshHome(); drawTop(); drawDrawer(); },
       onOne: function () { if (S.one && S.machine !== "m1") setMachine("m1"); refreshHome(); },
       swatches: function () { return ACCENTS.filter(function (a) { return a.v !== "wall"; }).map(function (a) { return { v: a.v, name: a.name, color: a.v }; }); },
@@ -6873,12 +8039,13 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<div class="sec">动画</div><div class="sitem">' + ic("animation") + '<div class="l"><b>一直显示加载动画</b><span>刷新再快也播完一轮</span></div><button class="toggle' + (S.alwaysAnim ? " on" : "") + '" data-act="tog"></button></div>' +
         '<div class="sec">连接</div><div class="sitem" data-act="relay">' + ic("dns") + '<div class="l"><b>中转服务器</b><span class="mono" data-relay-url>' + esc(S.relayUrl) + '</span></div><span class="v" data-relay-state>' + (S.relayConnected ? "已连接" : "已断开") + '</span></div>' +
         '<div class="sitem" data-act="pair">' + ic("qr_code_scanner") + '<div class="l"><b>配对新的目标机</b></div>' + ic("chevron_right") + '</div><div class="sitem danger" data-act="clearpair">' + ic("link_off") + '<div class="l"><b>清除全部配对</b></div></div>' +
-        '<div class="sec">关于</div><div class="sitem" data-act="about">' + ic("info") + '<div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div></div></div>');
+        '<div class="sec">关于</div><div class="sitem" data-act="about">' + ic("info") + '<div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div>' + A.update.rowHTML("clear") + "</div></div>");
       var sc = el.querySelector(".scroll");
       sc.addEventListener("scroll", function () { el.classList.toggle("scrolled", sc.scrollTop > 90); });
       el.addEventListener("click", function (e) {
-        var t = e.target.closest("[data-mode],[data-acc],[data-sty],[data-act]"); if (!t) return;
-        if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
+        var t = e.target.closest("[data-upd-act],[data-mode],[data-acc],[data-sty],[data-act]"); if (!t) return;
+        if (t.dataset.updAct) A.update.handleClick(ctx, t);
+        else if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
         else if (t.dataset.acc) { if (t.dataset.acc === S.acc) return; K.reveal(e.clientX, e.clientY, function () { setAcc(t.dataset.acc); }, phone); }
         else if (t.dataset.sty) A.switchLook(t.dataset.sty, e.clientX, e.clientY);
         else if (t.dataset.act === "tog") { S.alwaysAnim = !S.alwaysAnim; t.classList.toggle("on", S.alwaysAnim); toast(S.alwaysAnim ? "已开启完整加载动画" : "已关闭完整加载动画"); }
@@ -6914,7 +8081,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     drawStrip(false);
     document.fonts.ready.then(function () { placeLens(nav, nav.querySelector(".tab.on"), true); });
     return {
-      stack: stack, toast: toast, openChat: openChat, openPress: function () { A.openPressBoard(ctx); },
+      stack: stack, toast: toast, openChat: openChat,
       refresh: function () { refreshHome(); },
       onOne: function () { if (S.one && S.machine !== "m1") setMachine("m1"); refreshHome(); },
       swatches: function () { return ACCENTS.filter(function (a) { return a.v !== "wall"; }).map(function (a) { return { v: a.v, name: a.name, color: a.v }; }); },
@@ -7292,10 +8459,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<div class="sec">动画</div><div class="sitem"><div class="l"><b>一直显示加载动画</b><span>刷新再快也播完一轮</span></div><button class="toggle' + (S.alwaysAnim ? " on" : "") + '" data-act="tog"></button></div>' +
         '<div class="sec">连接</div><div class="sitem" data-act="relay"><div class="l"><b>中转服务器</b><span class="mono" data-relay-url>' + esc(S.relayUrl) + '</span></div><span class="v" data-relay-state>' + (S.relayConnected ? "已连接" : "已断开") + '</span></div>' +
         '<div class="sitem" data-act="pair"><div class="l"><b>配对新的目标机</b></div>' + ic("arrow_forward") + '</div><div class="sitem danger" data-act="clearpair"><div class="l"><b>清除全部配对</b></div></div>' +
-        '<div class="sec">关于</div><div class="sitem" data-act="about"><div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div></div></div>');
+        '<div class="sec">关于</div><div class="sitem" data-act="about"><div class="l"><b>clauderc</b></div><span class="v">1.4.0</span></div>' + A.update.rowHTML("plate") + "</div></div>");
       el.addEventListener("click", function (e) {
-        var t = e.target.closest("[data-mode],[data-ink],[data-pnav],[data-sty],[data-act]"); if (!t) return;
-        if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
+        var t = e.target.closest("[data-upd-act],[data-mode],[data-ink],[data-pnav],[data-sty],[data-act]"); if (!t) return;
+        if (t.dataset.updAct) A.update.handleClick(ctx, t);
+        else if (t.dataset.mode) { if (!t.classList.contains("on")) A.revealTheme(t.dataset.mode, e.clientX, e.clientY); }
         else if (t.dataset.ink) { if (t.dataset.ink === S.ink) return; K.reveal(e.clientX, e.clientY, function () { setInk(t.dataset.ink); }, phone); }
         else if (t.dataset.pnav) {
           if (t.dataset.pnav === S.plateNav) return;
@@ -7343,7 +8511,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     applyInk();
     stack.root(S.tab === "git" ? gitPage(false) : S.tab === "settings" ? settingsPage() : homePage());
     return {
-      stack: stack, toast: toast, openChat: openChat, openPress: function () { A.openPressBoard(ctx); },
+      stack: stack, toast: toast, openChat: openChat,
       refresh: function () { refreshHome(); },
       onOne: function () { if (S.one && S.machine !== "m1") setMachine("m1"); refreshHome(); },
       swatches: function () { return INKS.map(function (x) { return { v: x.id, name: x.name, color: S.theme === "dark" ? x.dark : x.light }; }); },
@@ -7420,30 +8588,33 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     phone.className = "phone settling";
     api = null;
     api = LOOKS[k](A);
-    if (reopen === "__press__") api.openPress();
-    else if (reopen && K.session(RC, reopen)) api.openChat(reopen);
+    if (reopen && K.session(RC, reopen)) api.openChat(reopen);
+    A.update.onMount();
     phone.getBoundingClientRect();
     requestAnimationFrame(function () { requestAnimationFrame(function () { phone.classList.remove("settling"); }); });
     history.replaceState(history.state, "", "#" + k);
     drawReview();
   }
-  // 换过去停在同一个标签页；聊天页或对照页开着时在新样式里重新打开
+  // 换过去停在同一个标签页；聊天页开着时在新样式里重新打开
   function switchLook(k, x, y) {
     if (k === S.look || !LOOKS[k]) return;
     var top = api && api.stack.top();
-    var reopen = top && top.dataset.sub === "press" ? "__press__" : (top && top.classList.contains("chat") ? top.dataset.s : null);
+    var reopen = top && top.classList.contains("chat") ? top.dataset.s : null;
     if (x == null) { var r = phone.getBoundingClientRect(); x = r.right - 40; y = r.top + 60; }
     K.reveal(x, y, function () { mount(k, reopen); }, phone);
   }
 
   /* ---------- 审阅栏 ---------- */
-  var R17_ITEMS = [
-    "四套样式各有性格：浮墨弹性微缩、素卡干脆微缩、清玻液滴压扁、印版机械下压不缩放",
-    "列表行按下底色左右留出呼吸空间并配圆角，单选圈和文字不贴边，印版保持直角与左侧竖条",
-    "按下迅速出现、松开按各套曲线过渡退回，配合「慢放 5 倍」可细看双向动效",
-    "点「按下效果对照」在一页里集中按住试七类控件，切样式时对照页跟着过去",
-    "新建会话、会话列表、聊天、git 和设置里的真实控件均已统一成这套按下反馈",
-    "点外面关闭的遮罩和抽屉边缘不做可见按下反馈"
+  var R18_ITEMS = [
+    "设置页「关于」新增「检查更新」行，展开显示新版、下载进度与校验，不弹多余对话框",
+    "侧栏可切换检查结果与安装结果，体验 13 种更新状态和顶栏下沿滑出的浮动错误卡",
+    "离开设置页再回来时，下载中的进度继续走，切样式也能保持更新状态",
+    "看图页采用纯黑底与顶栏布局，保存按钮按图分开记录转圈和画勾状态",
+    "打开从缩略图位置和圆角长到居中，关闭缩回当前图缩略图，不在视野内则原地淡出微缩",
+    "屏幕中间横滑按 16px 间隔切图并带首尾阻尼回弹，切图时顶栏文件名与尺寸交叉淡变",
+    "支持双指或 Ctrl+滚轮缩放至 4 倍、放大后单指平移到边缘再切图，先抬一指不误触",
+    "未放大时从左右边缘 24px 内拖动跟手退回缩略图，单击图片不退出也不隐藏控件",
+    "浮墨侧栏点目录、会话页切「活跃 / 全部」、Git 页切「时间线 / 改动」，新内容都从手指点的位置扩散盖住旧内容；开慢放 5 倍，换着点不同位置看圆心"
   ];
   var LOOK_INFO = {
     tile: { name: "素卡", acc: "主题色", lead: "暖灰底上的白色大圆角块，打开就是这台目标机的概览和会话。" },
@@ -7472,12 +8643,18 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       pnavBtn.textContent = S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏";
     }
     byId("rv-slow").classList.toggle("on", K.slow > 1);
-    var pressBtn = byId("rv-press");
-    if (pressBtn) {
-      var top = api.stack && api.stack.top();
-      pressBtn.classList.toggle("on", !!(top && top.dataset.sub === "press"));
+    var resBox = byId("rv-upd-res"), instBox = byId("rv-upd-inst");
+    if (resBox) {
+      resBox.innerHTML = A.update.CHECK_OPTS.map(function (x) {
+        return '<button class="rbtn' + (A.update.state.checkResult === x[0] ? " on" : "") + '" data-upd-res="' + x[0] + '">' + x[1] + "</button>";
+      }).join("");
     }
-    byId("rv-list").innerHTML = R17_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
+    if (instBox) {
+      instBox.innerHTML = A.update.INST_OPTS.map(function (x) {
+        return '<button class="rbtn' + (A.update.state.installResult === x[0] ? " on" : "") + '" data-upd-inst="' + x[0] + '">' + x[1] + "</button>";
+      }).join("");
+    }
+    byId("rv-list").innerHTML = R18_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
   }
 
   // 演示完整一轮假回复：先推送屏幕上读到的纯文字（无 ** 和 ##，公式按原文），正式回复到达后原地换成带格式版本，已显示部分不重打
@@ -7578,17 +8755,15 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       drawReview();
       api.toast(S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏");
     }
+    else if (t.dataset.updRes) { A.update.setCheckResult(t.dataset.updRes); drawReview(); }
+    else if (t.dataset.updInst) { A.update.setInstallResult(t.dataset.updInst); drawReview(); }
     else if (t.id === "rv-slow") { K.setSlow(K.slow === 1); drawReview(); }
-    else if (t.id === "rv-press") {
-      var top = api.stack.top();
-      if (top && top.dataset.sub === "press") api.stack.pop();
-      else api.openPress();
-    }
     else if (t.id === "rv-reset") {
       cancelFakeReply();
+      A.update.reset();
       window.RC_RESET();
       cleared = [];
-      S.machine = "m1"; S.dir = null; S.gitDir = "clauderc-app"; S.commitDrafts = {}; S.paired = true; S.one = false; S.folded = {}; S.relayUrl = "wss://relay.example.com"; S.relayConnected = true; S.plateNav = "float"; S.ink = "black";
+      S.machine = "m1"; S.dir = null; S.gitDir = "clauderc-app"; S.commitDrafts = {}; S.paired = true; S.one = false; S.folded = {}; S.savedImgs = {}; S.relayUrl = "wss://relay.example.com"; S.relayConnected = true; S.plateNav = "float"; S.ink = "black";
       mount(S.look);
       api.toast("已重置演示数据");
     }
