@@ -440,7 +440,9 @@ func (s *session) entries() []map[string]any {
 	var es []map[string]any
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		var e map[string]any
-		if json.Unmarshal(line, &e) == nil {
+		// Requests as sent repeat tool results without toolUseResult, an
+		// api-request-blob at times before the user record (Claude Code 2.1.336).
+		if json.Unmarshal(line, &e) == nil && !noisy[fmt.Sprint(e["type"])] {
 			es = append(es, e)
 		}
 	}

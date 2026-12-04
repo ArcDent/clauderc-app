@@ -372,7 +372,9 @@ func answerRowShown(screen string, questions []protocol.Question, i int, step at
 		custom := step.AnswerRow > len(questions[i].Options)
 		normalize := squash
 		if custom {
-			normalize = strings.TrimSpace
+			// A multi-select question draws "[ ] Type something" without the
+			// period of a single-select one (Claude Code 2.1.336).
+			normalize = func(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".") }
 		} else {
 			label, _, _ = strings.Cut(strings.TrimSpace(label), "  ")
 		}
