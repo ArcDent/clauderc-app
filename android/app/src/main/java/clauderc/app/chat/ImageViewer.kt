@@ -95,6 +95,7 @@ import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.Image
 import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.ToolImage
+import clauderc.app.ui.components.SpinKind
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.SymbolButtonFrame
@@ -1065,7 +1066,7 @@ private fun SaveButton(ready: Boolean, saving: Boolean, saved: Boolean, onSave: 
         val iconTint = if (Clauderc.style == UiStyle.Plate) lerp(tint, Color.Black, hit.value) else tint
         swap.Icons(Symbols.Download.styled, iconTint, iconSize = 24.dp, tickSize = 24.dp)
         AnimatedVisibility(saving, enter = fadeIn(tween(m.durS, late, m.easeEmph)), exit = fadeOut(tween(m.durS, easing = m.easeEmphIn))) {
-            Spinner(size = 18.dp, color = tint)
+            Spinner(size = 18.dp, color = tint, kind = SpinKind.Burst)
         }
     }
 }
@@ -1088,7 +1089,7 @@ private fun ViewerNote(visible: Boolean, error: String?, inMiddle: Boolean, show
                 Icon(Symbols.Error, contentDescription = null, tint = c.onCamera, modifier = Modifier.size(16.dp))
                 Text(error, fontSize = Clauderc.fontSizes.caption, color = c.onCamera)
             } else {
-                Spinner(size = if (inMiddle) 24.dp else 12.dp, color = c.onCamera)
+                Spinner(size = if (inMiddle) 24.dp else 12.dp, color = c.onCamera, kind = SpinKind.Burst)
                 Text("正在取原图", fontSize = Clauderc.fontSizes.caption, color = c.onCamera)
             }
         }

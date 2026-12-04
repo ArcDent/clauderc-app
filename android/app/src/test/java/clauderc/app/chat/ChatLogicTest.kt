@@ -375,6 +375,72 @@ class ChatLogicTest {
         assertEquals(102L, vm.state.value.items.last().seq)
     }
 
+    @Test fun cachedChatDoesNotRequestOlderPagesBeforeTheFirstSnapshot() = runTest(dispatcher) {
+        val cache = ChatCache()
+        cache.put("m-1/s-need", ChatCache.Entry(listOf(text(51)), true, SessionState.Idle, "", "default"))
+        val first = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items = emptyList()))
+        }
+        val vm = viewModel(cache)
+        val older = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(text(50))))
+        }
+        vm.loadOlder()
+        assertEquals(listOf(ChatOpenRequest("s-need")), relay.sent(Method.CHAT_OPEN).map { it.decode(ChatOpenRequest.serializer()) })
+        first.complete(Unit)
+        older.complete(Unit)
+        assertTrue(vm.state.value.items.isEmpty())
+    }
+
+    @Test fun aReopenDropsAnOutstandingOlderPageAndAcceptsTheNextOne() = runTest(dispatcher) {
+        val vm = viewModel()
+        val older = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(text(50))))
+        }
+        vm.loadOlder()
+        assertTrue(vm.state.value.loadingOlder)
+        relay.state.value = ConnectionState.Waiting(1, 0)
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(text(2)), hasMore = true))
+        relay.state.value = ConnectionState.Connected
+        older.complete(Unit)
+        assertEquals(listOf(text(2)), vm.state.value.items)
+
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(text(1))))
+        vm.loadOlder()
+        assertEquals(listOf(text(1), text(2)), vm.state.value.items)
+    }
+
+    @Test fun resetDiscardsAnOlderPageAlreadyInFlight() = runTest(dispatcher) {
+        val vm = viewModel()
+        val gate = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(text(50)), hasMore = true))
+        }
+        vm.loadOlder()
+        val fresh = text(1, body = "重置后的记录")
+        pushItems(1, fresh, reset = true)
+        gate.complete(Unit)
+
+        val state = vm.state.value
+        assertEquals(listOf(fresh), state.items)
+        assertFalse(state.hasMore)
+        assertFalse(state.loadingOlder)
+        assertFalse(state.olderFailed)
+    }
+
+    @Test fun anAppendKeepsAnOlderPageAlreadyInFlight() = runTest(dispatcher) {
+        val vm = viewModel()
+        val original = vm.state.value.items
+        val gate = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(text(50)), hasMore = false))
+        }
+        vm.loadOlder()
+        pushItems(1, text(102))
+        gate.complete(Unit)
+
+        assertEquals(listOf(text(50)) + original + text(102), vm.state.value.items)
+        assertFalse(vm.state.value.hasMore)
+    }
+
     @Test fun newerItemsAreAppendedAndReplacementsStillMerge() {
         val old = mergeItems(emptyList(), listOf(ChatItem(1, ItemKind.USER, text = "写测试"), ChatItem(2, ItemKind.ASSISTANT, text = "好")))
         // All newer: appended in order, the shown items kept as the same objects, unknown kinds dropped.
@@ -1483,6 +1549,65 @@ class ChatLogicTest {
         // Requesting loadImage for it does NOT hit the network.
         vm.loadImage("usr-local.0")
         assertTrue("no chat.image request sent", relay.sent(Method.CHAT_IMAGE).isEmpty())
+    }
+
+    @Test fun aPictureCaptionDoesNotClaimAnotherCaptionWithTheSameSuffix() = runTest(dispatcher) {
+        val vm = viewModel()
+        val ack = hold(Method.CHAT_SEND)
+        vm.addImage("local.jpg", 3) { byteArrayOf(1, 2, 3) }
+        assertTrue(vm.send("[Image #1] 看图"))
+        val other = clauderc.app.protocol.Image("image/jpeg", "AA==", id = "other.0")
+        pushItems(1, ChatItem(102, ItemKind.USER, text = "[Image #1] 不要看图", images = listOf(other)))
+        assertEquals("[Image #1] 看图", vm.state.value.outgoing.single().text)
+        assertNull(vm.state.value.wholeImages["other.0"])
+        ack.complete(Unit)
+    }
+
+    @Test fun aLiteralPlaceholderWithoutPicturesSettlesAfterALostReply() = runTest(dispatcher) {
+        val vm = viewModel()
+        val ack = hold(Method.CHAT_SEND) { throw clauderc.app.net.NotConnectedException() }
+        assertTrue(vm.send("[Image #1]"))
+        relay.state.value = ConnectionState.Waiting(1, 0)
+        ack.complete(Unit)
+        assertTrue(vm.state.value.outgoing.single().uncertain)
+        val delivered = text(102, ItemKind.USER, "[Image #1]")
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(delivered)))
+        relay.state.value = ConnectionState.Connected
+        assertTrue(vm.state.value.outgoing.isEmpty())
+        assertNull(vm.state.value.restore)
+        assertNull(withTimeoutOrNull(1_000) { vm.messages.first { it.contains("没有送到") } })
+    }
+
+    @Test fun aCommandEndingInAPlaceholderDoesNotSettleAPictureOnlySend() = runTest(dispatcher) {
+        val vm = viewModel()
+        val ack = hold(Method.CHAT_SEND) { throw clauderc.app.net.RemoteException(ErrorCode.NOT_DELIVERED, "没有送达") }
+        val original = byteArrayOf(1, 2, 3)
+        vm.addImage("local.jpg", 3) { original }
+        assertTrue(vm.send("[Image #1]"))
+        val command = ToolCall("command-102", "/compact", "/compact [Image #1]")
+        pushItems(1, ChatItem(102, ItemKind.TOOL, tool = command))
+        assertEquals(1, vm.state.value.outgoing.size)
+        ack.complete(Unit)
+        assertTrue(vm.state.value.attachments.single().jpeg.contentEquals(original))
+    }
+
+    @Test fun placeholderOnlyCaptionDoesNotClaimAnotherDevicesPicture() = runTest(dispatcher) {
+        val vm = viewModel()
+        val ack = hold(Method.CHAT_SEND)
+        vm.addImage("local.jpg", 3) { byteArrayOf(1, 2, 3) }
+        assertTrue(vm.send("[Image #1]"))
+
+        val other = clauderc.app.protocol.Image("image/jpeg", "AA==", id = "other.0")
+        pushItems(1, ChatItem(102, ItemKind.USER, text = "[Image #1]", images = listOf(other)))
+        assertEquals(1, vm.state.value.outgoing.size)
+        assertNull(vm.state.value.wholeImages["other.0"])
+        relay.respond(Method.CHAT_IMAGE, ChatImageResponse.serializer(), ChatImageResponse("image/jpeg", "BAUG"))
+        vm.loadImage("other.0")
+        assertEquals("other.0", relay.sent(Method.CHAT_IMAGE).single().decode(ChatImageRequest.serializer()).id)
+        assertTrue(vm.state.value.wholeImages.getValue("other.0").bytes.contentEquals(byteArrayOf(4, 5, 6)))
+
+        ack.complete(Unit)
+        assertTrue(vm.state.value.outgoing.isEmpty())
     }
 
     @Test fun twoDevicesSendingPicturesOnlyUseTheOriginalForEachMessage() = runTest(dispatcher) {
