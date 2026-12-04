@@ -278,6 +278,27 @@ class UpdateTest {
         }
     }
 
+    @Test fun latestReleaseWithOnlyDebugApkRemovesPreviousInstallButton() = runBlocking {
+        val c = controller()
+        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+        c.check()
+        var state by mutableStateOf(c.awaitState { it.phase == UpdatePhase.Available })
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
+                UpdateRow(state, c::check, c::download, c::cancel, c::retry)
+            }
+        }
+        compose.onNodeWithText("下载安装").assertIsDisplayed()
+
+        val debugApk = apkAssetJson(name = "clauderc-1.3.8-debug.apk")
+        server.enqueue(MockResponse.Builder().body(releaseJson("v1.3.8", assetsJson = debugApk)).build())
+        c.check()
+        state = c.awaitState { it.banner != null }
+        compose.onNodeWithText("下载安装").assertDoesNotExist()
+        assertNull(state.release)
+        assertEquals("这个版本没有可安装的正式包", state.banner?.message)
+    }
+
     @Test fun rateLimitOfflineAndMalformedContentReportExactReasons() = runBlocking {
         val now = 1_700_000_000_000L
 
@@ -402,6 +423,18 @@ class UpdateTest {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun clockRollbackDoesNotAutomaticallyOpenVerifiedApk() = runBlocking {
+        val now = 1_700_000_000_000L
+        val store = MemoryPendingStore()
+        controller(store = store, foreground = false, nowMillis = now).checkAndDownload()
+
+        val host = FakeHost()
+        val c = controller(host, store = store, nowMillis = now - 1L, foreground = false)
+        c.onResume()
+        assertEquals(UpdatePhase.Idle, c.state.value.phase)
+        assertTrue(host.installedApks.isEmpty())
+    }
+
     @Test fun cancelledInstallerDoesNotReopenUntilTappingInstallAgain() = runBlocking {
         val store = MemoryPendingStore()
         val host = FakeHost()
@@ -438,6 +471,59 @@ class UpdateTest {
         assertEquals(4, server.requestCount)
     }
 
+    @Test fun checkingChangedDigestForSameVersionPreventsAutomaticInstallOfSavedApk() = runBlocking {
+        val host = FakeHost()
+        val c = controller(host, foreground = false)
+        c.checkAndDownload()
+        val old = updatesDir.walk().single { it.extension == "apk" }
+
+        val sumsUrl = server.url("/releases/download/v1.3.7/SHA256SUMS")
+        val assets = apkAssetJson(digest = null) + "," + """{"name":"SHA256SUMS","browser_download_url":"$sumsUrl"}"""
+        server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = assets)).build())
+        c.check()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertEquals(3, server.requestCount)
+        assertTrue(old.exists())
+
+        val replacedApk = apkAssetJson(digest = "sha256:${"0".repeat(64)}")
+        server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = replacedApk)).build())
+        c.check()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertFalse(old.exists())
+        c.onResume()
+        assertEquals(UpdatePhase.Available, c.state.value.phase)
+        assertTrue(host.installedApks.isEmpty())
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun replacedSameVersionDownloadDiscardsVerifiedApkEvenWhenDigestComesFromChecksumList() = runBlocking {
+        val replacement = "replacement APK for v1.3.7"
+        val hash = MessageDigest.getInstance("SHA-256").digest(replacement.toByteArray()).joinToString("") { "%02x".format(it) }
+        val sumsUrl = server.url("/releases/download/v1.3.7/SHA256SUMS")
+        val sumsAsset = """{"name":"SHA256SUMS","browser_download_url":"$sumsUrl"}"""
+        for (digest in listOf("sha256:$hash", null)) {
+            val host = FakeHost()
+            val c = controller(host)
+            c.checkAndDownload()
+            val old = host.installedApks.single()
+            val requestCount = server.requestCount
+            val assets = apkAssetJson(size = replacement.length, digest = digest) + "," + sumsAsset
+            server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = assets)).build())
+            if (digest == null) server.enqueue(MockResponse.Builder().body("$hash  ${old.name}\n").build())
+            server.enqueue(MockResponse.Builder().body(replacement).build())
+
+            c.check()
+            c.awaitState { it.phase == UpdatePhase.Available }
+            c.download()
+            c.awaitState { !it.isBusy }
+
+            assertFalse(old.exists())
+            assertEquals(2, host.installedApks.size)
+            assertEquals(replacement, host.installedApks.last().readText())
+            assertEquals(requestCount + if (digest == null) 3 else 2, server.requestCount)
+        }
+    }
+
     @Test fun installedOrAlteredPackageIsRemovedAndMissingFileCanBeDownloadedAgain() = runBlocking {
         for (change in listOf("installed", "altered", "missing")) {
             val store = MemoryPendingStore()
@@ -452,8 +538,9 @@ class UpdateTest {
                 }
                 "altered" -> {
                     file.writeText("altered")
+                    server.enqueue(MockResponse.Builder().code(500).build())
                     c.download()
-                    c.awaitState { it.phase == UpdatePhase.BadHash }
+                    c.awaitState { it.phase == UpdatePhase.Interrupted }
                 }
                 "missing" -> {
                     assertTrue(file.delete())
@@ -466,7 +553,69 @@ class UpdateTest {
             assertNull(store.loadVerified())
             assertEquals(listOf(file), host.installedApks)
         }
-        assertEquals(7, server.requestCount)
+        assertEquals(8, server.requestCount)
+    }
+
+    @Test fun redownloadAfterRestartChecksReleaseAndWaitsForInstallPermission() = runBlocking {
+        val store = MemoryPendingStore()
+        controller(store = store, foreground = false).checkAndDownload()
+        val corrupt = updatesDir.walk().single { it.extension == "apk" }
+        corrupt.writeText("corrupt")
+        repeat(2) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+
+        val host = FakeHost()
+        val settingsOpened = CountDownLatch(1)
+        val c = controller(object : UpdateHost by host {
+            override fun openUnknownSourcesSettings() = host.openUnknownSourcesSettings().also { settingsOpened.countDown() }
+        }, store = store, foreground = false)
+        c.onResume()
+        val failed = c.awaitState { it.banner != null }
+        assertEquals(UpdateBannerAction.Redownload, failed.banner?.action)
+        assertNull(failed.release)
+        assertFalse(corrupt.exists())
+
+        host.canInstall = false
+        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+        c.onBannerAction()
+        assertTrue(settingsOpened.await(5, TimeUnit.SECONDS))
+        assertEquals("/repos/ArcDent/clauderc-app/releases/latest", server.takeRequest(5, TimeUnit.SECONDS)?.target)
+        assertEquals(3, server.requestCount)
+        assertTrue(host.installedApks.isEmpty())
+
+        server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        c.onPause()
+        host.canInstall = true
+        c.onResume()
+        c.awaitState { it.phase == UpdatePhase.Available && host.installedApks.isNotEmpty() }
+        assertEquals("/releases/download/v1.3.7/clauderc-1.3.7.apk", server.takeRequest(5, TimeUnit.SECONDS)?.target)
+        assertTrue(host.installedApks.single().readBytes().contentEquals(apkBytes))
+    }
+
+    @Test fun redownloadWithKnownReleaseChecksLatestBeforeRequestingApk() = runBlocking {
+        val latestPath = "/repos/ArcDent/clauderc-app/releases/latest"
+        val oldApk = apkAssetJson(digest = "sha256:${"0".repeat(64)}")
+        val newApkPath = "/releases/download/v1.3.8/clauderc-1.3.8.apk"
+        val newApk = apkAssetJson(name = "clauderc-1.3.8.apk", url = server.url(newApkPath).toString())
+        for (fromBanner in listOf(true, false)) {
+            val host = FakeHost()
+            val c = controller(host)
+            server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = oldApk)).build())
+            server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+            c.check()
+            c.awaitState { it.phase == UpdatePhase.Available }
+            c.download()
+            val failed = c.awaitState { it.phase == UpdatePhase.BadHash }
+            assertEquals("1.3.7", failed.release?.version)
+            repeat(2) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+
+            server.enqueue(MockResponse.Builder().body(releaseJson("v1.3.8", assetsJson = newApk)).build())
+            server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+            if (fromBanner) c.onBannerAction() else c.download()
+            assertEquals(latestPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+            assertEquals(newApkPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+            c.awaitState { it.phase == UpdatePhase.Available }
+            assertEquals("clauderc-1.3.8.apk", host.installedApks.single().name)
+        }
     }
 
     @Test fun permissionAndVerifiedRecordsCanBeSavedAndClearedIndependently() {
@@ -566,8 +715,10 @@ class UpdateTest {
             }
             ApkVerifyResult.Ok
         })
-        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
-        repeat(3) { server.enqueue(MockResponse.Builder().body(String(apkBytes)).build()) }
+        repeat(3) {
+            server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+            server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        }
         c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
         repeat(2) {
             val s = c.awaitState { it.phase == UpdatePhase.BadHash }
@@ -652,7 +803,7 @@ class UpdateTest {
         }
     }
 
-    @Test fun startupCleanupKeepsOnlyApksNewerThanInstalled() = runBlocking {
+    @Test fun startupCleanupDeletesUntrackedApksRegardlessOfVersion() = runBlocking {
         fun stored(dir: String, name: String, text: String) = File(updatesDir, "$dir/$name").apply {
             parentFile?.mkdirs(); writeText(text)
         }
@@ -663,9 +814,8 @@ class UpdateTest {
         val newer = stored("newer", "update.apk", "4")
         val empty = File(updatesDir, "empty").apply { mkdirs() }
         controller(FakeHost(versionCode = 3)).cleanUpOnStart()
-        assertTrue(listOf(partial, unknown, older, same).all { !it.exists() && it.parentFile?.exists() == false })
+        assertTrue(listOf(partial, unknown, older, same, newer).all { !it.exists() && it.parentFile?.exists() == false })
         assertFalse(empty.exists())
-        assertEquals("4", newer.readText())
     }
 
     @Test fun fallsBackToSha256SumsWhenAssetDigestMissing() = runBlocking {
@@ -723,6 +873,34 @@ class UpdateTest {
                 assertEquals(listOf(file), host.installedApks)
             }
         }
+    }
+
+    @Test fun replacedSameVersionDownloadDiscardsApkWaitingForChecksumList() = runBlocking {
+        val sumsUrl = server.url("/releases/download/v1.3.7/SHA256SUMS")
+        val assets = apkAssetJson(digest = null) + "," + """{"name":"SHA256SUMS","browser_download_url":"$sumsUrl"}"""
+        val host = FakeHost()
+        val c = controller(host)
+        server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = assets)).build())
+        server.enqueue(MockResponse.Builder().body("old APK").build())
+        server.enqueue(MockResponse.Builder().code(503).build())
+        c.check()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        c.download()
+        assertEquals(UpdateBannerAction.RetryVerify, c.awaitState { it.banner != null }.banner?.action)
+        c.cleanUpOnStart()
+        val old = updatesDir.walk().single { it.extension == "apk" }
+
+        server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = assets)).build())
+        server.enqueue(MockResponse.Builder().body("$apkSha256  ${old.name}\n").build())
+        server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        c.check()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        c.download()
+        c.awaitState { !it.isBusy }
+
+        assertFalse(old.exists())
+        assertTrue(host.installedApks.single().readBytes().contentEquals(apkBytes))
+        assertEquals(6, server.requestCount)
     }
 
     @Test fun badHashMissingChecksumsBadPackageBadSignatureAndTamperDeleteFileAndBlockInstall() = runBlocking {
@@ -899,6 +1077,18 @@ class UpdateTest {
             c.onResume()
             assertEquals(requestsBefore + if (i == 0) 3 else 1, server.requestCount)
         }
+    }
+
+    @Test fun clockRollbackDoesNotResumeDownloadAfterPermissionGrant() = runBlocking {
+        val now = 1_700_000_000_000L
+        val store = MemoryPendingStore().apply { save(PendingUpdate(1030799L, now)) }
+        val host = FakeHost()
+        val c = controller(host, store = store, nowMillis = now - 1L, foreground = false)
+
+        c.onResume()
+        assertEquals(UpdatePhase.Idle, c.state.value.phase)
+        assertEquals(0, server.requestCount)
+        assertTrue(host.installedApks.isEmpty())
     }
 
     @Test fun failedChecksKeepReleaseAndDownloadFailuresKeepRetryAction() = runBlocking {
