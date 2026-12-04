@@ -35,6 +35,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -319,13 +320,14 @@ fun ClaudercDialog(
     fromTop: Boolean = false,
     body: (@Composable ColumnScope.() -> Unit)? = null,
     dismissEnabled: Boolean = true,
+    onClosing: () -> Unit = {},
     buttons: @Composable RowScope.() -> Unit,
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val ui = Clauderc.style
     if (ui == UiStyle.Ink) {
-        MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, dismissEnabled = dismissEnabled) {
+        MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, dismissEnabled = dismissEnabled, onClosing = onClosing) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -542,6 +544,22 @@ private class BelowEnd(private val inset: Int, private val gap: Int) : PopupPosi
 
 val LocalSnack = staticCompositionLocalOf<SnackState?> { null }
 
+internal val LocalAppNotice = staticCompositionLocalOf<AppNotice?> { null }
+
+internal class AppNotice {
+    val snack = SnackState()
+    // Only the top Git detail dialog draws the shared notice.
+    val panels = mutableStateListOf<Any>()
+    var cameraEntry by mutableStateOf<String?>(null)
+        private set
+
+    fun setCamera(entry: String, open: Boolean) {
+        if (open) cameraEntry = entry
+        else if (cameraEntry == entry) cameraEntry = null
+    }
+}
+
+
 @Stable
 class SnackState {
     var message by mutableStateOf<String?>(null)
@@ -562,17 +580,18 @@ class SnackState {
 
 /** .snackbar / .toast: inverse pill (or square framed stamp in 印版), auto-dismissed after 4s. */
 @Composable
-fun SnackHost(state: SnackState, modifier: Modifier = Modifier, bottom: Dp = Clauderc.spacing.sp3, onCamera: Boolean = false) {
+fun SnackHost(
+    state: SnackState,
+    modifier: Modifier = Modifier,
+    bottom: Dp = Clauderc.spacing.sp3,
+    onCamera: Boolean = false,
+    autoDismiss: Boolean = true,
+) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val ui = Clauderc.style
     val bg = if (onCamera) OnCameraSnack else c.inverse
-    LaunchedEffect(state.key) {
-        if (state.message != null) {
-            delay(4000)
-            state.dismiss()
-        }
-    }
+    if (autoDismiss) SnackTimeout(state)
     var shown by remember { mutableStateOf("") }
     state.message?.let { shown = it }
     Lift(visible = state.message != null, modifier = modifier, distance = 16.dp) {
@@ -598,6 +617,16 @@ fun SnackHost(state: SnackState, modifier: Modifier = Modifier, bottom: Dp = Cla
                 fontWeight = if (ui == UiStyle.Plate) FontWeight.Bold else FontWeight.Normal,
                 lineHeight = 1.45.em,
             )
+        }
+    }
+}
+
+@Composable
+internal fun SnackTimeout(state: SnackState) {
+    LaunchedEffect(state.key) {
+        if (state.message != null) {
+            delay(4000)
+            state.dismiss()
         }
     }
 }

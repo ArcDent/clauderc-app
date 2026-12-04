@@ -97,6 +97,7 @@ class Selection {
         val current = machineId.value
         if (current != null && machines != null && machines.none { it.id == current }) {
             machineId.value = null
+            sessionDir.value = null
         }
         if (machineId.value == null && onMachineTab) {
             machines?.firstOrNull { it.online }?.id?.let { machineId.value = it }
@@ -136,7 +137,7 @@ class AppContainer(context: Context) {
 
     private val _notices = Channel<String>(Channel.BUFFERED)
 
-    /** Short notes for the machine page, e.g. a relay that revoked this phone; kept until the page reads them. */
+    /** App-wide notices, buffered until the navigation root reads them. */
     val notices: Flow<String> = _notices.receiveAsFlow()
 
     fun notice(text: String) {

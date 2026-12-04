@@ -6,6 +6,7 @@ import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
 import clauderc.app.data.ProfileNameStore
 import clauderc.app.git.GitOp
+import clauderc.app.git.GitReread
 import clauderc.app.git.UnknownGitResult
 import clauderc.app.git.busyTitle
 import clauderc.app.git.failureOf
@@ -263,6 +264,7 @@ data class SessionsUiState(
     /** Increments whenever a session.remove fails, so a row folded away in the UI opens back up. */
     val removeFailed: Int = 0,
     val forgetFailed: Int = 0,
+    val branchReadFailures: Set<String> = emptySet(),
 )
 
 /** A switch of [dir] to [branch]; [sessionName] is a session working there, named in the question; [unsure] when dir.busy failed. */
@@ -334,13 +336,15 @@ class SessionsViewModel(
     /** Profile id to directory to the branch its rows are narrowed to; only in memory, so a restart shows every branch. */
     private val branchFilters = MutableStateFlow<Map<String, Map<String, String>>>(emptyMap())
 
-    /** Directory to its branches as git.branches last answered. */
-    private val branches = MutableStateFlow<Map<String, GitBranchesResponse>>(emptyMap())
+    /** Directory to its last branch answer; a null entry means the first read failed. */
+    private val branches = MutableStateFlow<Map<String, GitBranchesResponse?>>(emptyMap())
+    private val branchRereads = mutableSetOf<String>()
 
     private val switchAsk = MutableStateFlow<BranchSwitch?>(null)
     private val git = combine(branchFilters, branches, switchAsk, ::Triple)
 
     val state: StateFlow<SessionsUiState> = combine(fleet.machines, fleet.sessions, groupSettings, activity, git) { machines, sessions, settings, (act, forget), (filters, known, ask) ->
+        val cached = known.mapNotNull { (dir, response) -> response?.let { dir to it } }.toMap()
         SessionsUiState(
             machine = machines?.firstOrNull { it.id == machineId },
             groups = sessions[machineId]?.let { list ->
@@ -350,7 +354,7 @@ class SessionsViewModel(
                         foldedDirs = settings.foldedDirs[it.profile.id].orEmpty(),
                         foldedForks = settings.foldedForks,
                         branchFilters = filters[it.profile.id].orEmpty(),
-                        branches = known,
+                        branches = cached,
                     )
                 }
             },
@@ -362,6 +366,7 @@ class SessionsViewModel(
             removing = act.acts.filterValues { it == null }.keys,
             removeFailed = act.removeFailed,
             forgetFailed = forget.failed,
+            branchReadFailures = known.filterValues { it == null }.keys,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SessionsUiState())
 
@@ -387,20 +392,20 @@ class SessionsViewModel(
     private fun gitDirs(list: SessionList?): Set<String> =
         list?.sessions.orEmpty().filter { it.branch != null }.map(::listedDir).toSet()
 
-    /** Reads [dir]'s branches. A failed read leaves an empty answer, so the sheet stops waiting and the title falls back on the sessions. */
     private fun loadBranches(dir: String) {
         val gen = branchGen.computeIfAbsent(dir) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
+        branches.update { if (it[dir] == null) it - dir else it }
         viewModelScope.launch {
             val b = try {
                 relay.call(Method.GIT_BRANCHES, machineId, DirRequest(dir), DirRequest.serializer(), GitBranchesResponse.serializer())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (branchGen[dir]?.get() != gen) return@launch
-                branches.value[dir] ?: GitBranchesResponse()
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                if (branchGen[dir]?.get() == gen) branches.update { if (it[dir] == null) it + (dir to null) else it }
+                return@launch
             }
             if (branchGen[dir]?.get() != gen) return@launch
             branches.update { it + (dir to b) }
+            if (branchRereads.remove(dir) && onPage) _messages.trySend(GitReread)
         }
     }
 
@@ -458,6 +463,7 @@ class SessionsViewModel(
     private fun runSwitch(dir: String, branch: String) {
         (appScope ?: viewModelScope).launch(Dispatchers.Main.immediate) {
             var unknown = false
+            var reportReread = false
             try {
                 relay.call(Method.GIT_SWITCH, machineId, GitSwitchRequest(dir, branch), GitSwitchRequest.serializer(), Empty.serializer())
                 report("已切换到 $branch", "已切换到 $branch：${baseName(dir)}")
@@ -465,7 +471,10 @@ class SessionsViewModel(
                 val name = baseName(dir)
                 if (gitResultUnknown(e)) {
                     unknown = true
-                    report(UnknownGitResult, "切换分支：$name，$UnknownGitResult")
+                    if (onPage) {
+                        reportReread = true
+                        _messages.trySend(UnknownGitResult)
+                    } else onNotice("切换分支：$name，$UnknownGitResult")
                 } else {
                     if (e is CancellationException) throw e
                     val failure = failureOf(GitOp.Switch(branch), (e as? RemoteException)?.code.orEmpty(), e.message.orEmpty())
@@ -476,7 +485,10 @@ class SessionsViewModel(
                 switching.value = false
             }
             if (!cleared) viewModelScope.launch {
-                if (unknown) gitMachineOnline(relay, fleet, machineId).first { it }
+                if (unknown) {
+                    gitMachineOnline(relay, fleet, machineId).first { it }
+                    if (reportReread) branchRereads += dir
+                }
                 loadBranches(dir)
             }
         }

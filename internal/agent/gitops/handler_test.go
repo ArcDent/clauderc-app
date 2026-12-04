@@ -167,8 +167,8 @@ func strictDecode(t *testing.T, body json.RawMessage, v any) {
 	}
 }
 
-// Every git request sample from internal/protocol/testdata is answered
-// against a real repository, in an order where each one succeeds.
+// Git request samples run against a real repository. The confirmed-branch
+// push sample runs separately in TestPushRejectsBranchChangedAfterConfirmation.
 func TestHandleSamples(t *testing.T) {
 	s := newRemote(t)
 	dir := s.a
@@ -232,6 +232,40 @@ func TestHandleSamples(t *testing.T) {
 	}
 	if got := steps[3].into.(*protocol.GitDiffResponse); got.Path != "internal/agent/conn/conn.go" || got.Patch != "@@ -0,0 +1 @@\n+package conn\n" {
 		t.Errorf("diff sample answered %+v", got)
+	}
+}
+
+func TestPushRejectsBranchChangedAfterConfirmation(t *testing.T) {
+	s := newRemote(t)
+	h := New(Options{})
+	ctx := context.Background()
+	git(t, s.a, "switch", "-q", "-c", "feat-x")
+	tip := commitFile(t, s.a, "feature.txt", "feature\n", "feature")
+	initial := h.Handle(ctx, withBody(t, sampleRequest(t, "git.push.req.json"), map[string]any{"dir": s.a}))
+	if initial.Error == nil || initial.Error.Code != protocol.CodeNeedsConfirmation {
+		t.Fatalf("expected confirmation, got %+v", initial)
+	}
+	confirmed := withBody(t, sampleRequest(t, "git.push.req.set-upstream-branch.json"), map[string]any{"dir": s.a})
+
+	git(t, s.a, "switch", "-q", "-c", "other")
+	before := git(t, s.remote, "show-ref")
+	res := h.Handle(ctx, confirmed)
+	if res.Error == nil || res.Error.Code != protocol.CodeGitFailed {
+		t.Fatalf("expected git failure, got %+v", res)
+	}
+	if res.Error.Message != "当前分支是 other，不是确认的 feat-x，没有推送" {
+		t.Errorf("message = %q", res.Error.Message)
+	}
+	if got := git(t, s.remote, "show-ref"); got != before {
+		t.Errorf("remote refs changed: %s", got)
+	}
+
+	git(t, s.a, "switch", "-q", "feat-x")
+	if res := h.Handle(ctx, confirmed); res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	if got := git(t, s.remote, "rev-parse", "feat-x"); got != tip {
+		t.Errorf("remote feat-x = %s, want %s", got, tip)
 	}
 }
 

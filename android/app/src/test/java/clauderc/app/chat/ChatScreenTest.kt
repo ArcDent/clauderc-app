@@ -67,6 +67,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.runtime.snapshots.Snapshot
 import clauderc.app.testing.ShadowMagnifier
 import kotlin.math.abs
@@ -90,6 +91,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -817,6 +819,25 @@ class ChatScreenTest {
         assertEquals("", composerText())
     }
 
+    @Test fun inkModelSuggestionSavesTheRemainingTextBeforeOpening() = modelSuggestionSavesTheRemainingText(UiStyle.Ink)
+    @Test fun tileModelSuggestionSavesTheRemainingTextBeforeOpening() = modelSuggestionSavesTheRemainingText(UiStyle.Tile)
+
+    private fun modelSuggestionSavesTheRemainingText(style: UiStyle) {
+        var draft = ""
+        var draftAtOpen: String? = null
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = style) {
+                ChatScreen(baseState(), ChatActions(onDraft = { draft = it }, onLoadModels = { draftAtOpen = draft }))
+            }
+        }
+        val composer = compose.onNodeWithTag("composer")
+        composer.performTextInput("前面 /mo")
+        composer.performTextInput(" 后面")
+        composer.performSemanticsAction(SemanticsActions.SetSelection) { it(6, 6, false) }
+        compose.onNodeWithText("切换模型").performClick()
+        assertEquals("前面  后面", draftAtOpen)
+    }
+
     @Test fun sendingSlashModelOpensThePickerToo() {
         var loads = 0
         var sent = 0
@@ -865,7 +886,7 @@ class ChatScreenTest {
         val modes = mutableListOf<String>()
         val item = ChatItem(1, ItemKind.USER, text = "原话")
         fun page(activity: ComponentActivity) = activity.setContent {
-            ClaudercTheme(darkTheme = false) { RewindSheet(item, emptyList(), onDismiss = {}, onRewind = { modes += it }) }
+            ClaudercTheme(darkTheme = false) { RewindSheet(item, emptyList(), onDismiss = {}, onConfirmed = {}, onRewind = { modes += it }) }
         }
         val scenario = compose.activityRule.scenario
         scenario.onActivity(::page)
@@ -1567,16 +1588,16 @@ class ChatScreenTest {
         val writes = mutableListOf<Triple<ByteArray, String?, String?>>()
         val live = showLive(listOf(message, ChatItem(2, ItemKind.ASSISTANT, text = "好的。")), saver = { b, name, type -> writes += Triple(b, name, type) })
         // The bubble's picture is decoded off the main thread; its size names the picture in the viewer.
-        compose.waitUntil(5_000) { ImageCache.shared.peek(data) != null }
+        compose.waitUntil(5_000) { ImageCache.shared.peek(LegacyImageThumb(data)) != null }
         compose.waitForIdle()
 
         compose.onNodeWithTag("userPicture").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("imageViewer").assertIsDisplayed()
         compose.onNode(hasText("PNG") and hasAnyAncestor(hasTestTag("imageViewer")), useUnmergedTree = true).assertIsDisplayed()
+        waitForSave()
         compose.onNodeWithText("300 × 200 · ${byteSize(bytes.size.toLong())}").assertIsDisplayed()
         compose.onNodeWithText("正在取原图").assertDoesNotExist()
-        waitForSave()
         saveButton.performClick()
         compose.waitForIdle()
         val (saved, name, type) = writes.single()

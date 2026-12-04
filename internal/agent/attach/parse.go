@@ -104,7 +104,10 @@ func PickerOpen(screen string) bool {
 
 // confirmOption is the first option of the "Switch model?" dialog
 // (RESULTS.md: "❯ 1. Yes, switch to <model>").
-var confirmOption = regexp.MustCompile(`^\s*(❯\s*)?1\.\s+Yes, switch to\b`)
+var confirmOption = regexp.MustCompile(`^\s*(❯\s*)?1\.\s+Yes, switch to\s+(.+?)\s*$`)
+
+// confirmNo is the dialog's second option with the cursor on it.
+var confirmNo = regexp.MustCompile(`^\s*❯\s*2\.\s+No\b`)
 
 // confirmSpan is how many lines below its title the dialog's first option
 // may be.
@@ -115,16 +118,30 @@ const confirmSpan = 6
 // switch to" option. The title alone, as quoted in the conversation, is
 // not the dialog.
 func ConfirmOpen(screen string) bool {
+	return modelConfirmation(screen, false)
+}
+
+// ConfirmSelected requires the Yes cursor in the current confirmation.
+func ConfirmSelected(screen string) bool { return modelConfirmation(screen, true) }
+
+func modelConfirmation(screen string, selected bool) bool {
 	lines := strings.Split(screen, "\n")
-	for i, l := range lines {
-		if !strings.HasPrefix(strings.TrimSpace(l), "Switch model?") {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !strings.HasPrefix(strings.TrimSpace(lines[i]), "Switch model?") {
 			continue
 		}
-		for _, next := range lines[i+1 : min(i+1+confirmSpan, len(lines))] {
-			if confirmOption.MatchString(next) {
-				return true
+		for j := i + 1; j < min(i+1+confirmSpan, len(lines)); j++ {
+			if m := confirmOption.FindStringSubmatch(lines[j]); m != nil {
+				// A quoted dialog with another prompt drawn below it is not the current panel.
+				for _, below := range lines[j+1:] {
+					if strings.Contains(below, "❯") && !confirmNo.MatchString(below) {
+						return false
+					}
+				}
+				return !selected || m[1] != ""
 			}
 		}
+		break
 	}
 	return false
 }

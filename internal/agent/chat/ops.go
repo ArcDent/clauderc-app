@@ -146,10 +146,56 @@ const panelLeave = 2 * time.Second
 func closePanel(t *attach.Term) error {
 	lt, cancel := t.Detached(panelLeave)
 	defer cancel()
-	return lt.Send(attach.CancelKeys())
+	_, err := lt.SendIf(func(v attach.View) bool { return attach.PickerOpen(v.Text()) && !hasInputBox(v.Text()) }, attach.CancelKeys()[0])
+	return err
 }
 
 var errPickerOpen = &opError{protocol.CodeInvalidParams, "电脑上开着模型选择界面，这时按回车会改掉默认模型；请先在电脑上关掉它再试"}
+
+var errPickerNotClosed = &opError{protocol.CodeInternal, "电脑上的模型选择界面没有关上，请在终端视图里看一下"}
+
+func waitPickerClosed(ctx context.Context, t *attach.Term, confirm bool) error {
+	deadline := time.Now().Add(confirmWait)
+	if confirm {
+		deadline = deadline.Add(confirmWait)
+	}
+	for {
+		var dialog bool
+		if !t.WaitFor(func(s string) bool {
+			// A dialog quoted in the chat sits above the input box; the real one replaces it.
+			dialog = attach.ConfirmOpen(s) && !hasInputBox(s)
+			if dialog {
+				return confirm
+			}
+			hooks := strings.Contains(s, "Running PreModelSwitch hooks") && !hasInputBox(s)
+			return strings.TrimSpace(s) != "" && !attach.PickerOpen(s) && !hooks
+		}, time.Until(deadline)) {
+			break
+		}
+		if !dialog {
+			return nil
+		}
+		sent, err := t.SendIf(func(v attach.View) bool {
+			s := v.Text()
+			return !hasInputBox(s) && !attach.PickerOpen(s) && attach.ConfirmSelected(s)
+		}, attach.ConfirmKeys()[0])
+		if err != nil {
+			return err
+		}
+		if !sent {
+			return errPickerNotClosed
+		}
+		confirm = false
+	}
+	if ctx.Err() != nil {
+		_ = closePanel(t)
+		return ctx.Err()
+	}
+	if t.View().Unreliable {
+		return attach.ErrUnreliableScreen
+	}
+	return errPickerNotClosed
+}
 
 // checkNoPicker refuses an operation that ends in Enter while the /model
 // picker is open, as someone on the computer may have left it: Enter on
@@ -207,7 +253,10 @@ func (h *Handler) answer(ctx context.Context, req protocol.Envelope) protocol.En
 		if !promptShown(screen) {
 			return errPendingChanged
 		}
-		return typeAnswer(ctx, t, p.Questions, groups)
+		return typeAnswer(ctx, t, p.Questions, groups, func() bool {
+			current := h.currentPending(target)
+			return current != nil && current.ToolUseID == p.ToolUseID
+		})
 	})
 	if err != nil {
 		return failWith(req, err)
@@ -224,10 +273,6 @@ func promptShown(screen string) bool {
 	return strings.TrimSpace(screen) != "" && !hasInputBox(screen)
 }
 
-// errAnswerCut is a question that went from the screen while it was being
-// answered: the prompt was left with Esc.
-var errAnswerCut = &opError{protocol.CodePendingChanged, "回答到一半，电脑上的题目变了，已按 Esc 退出这次提问"}
-
 // questionWait bounds the wait for the next question of an answer to be
 // drawn: a slow terminal still shows the one just answered for a while.
 const questionWait = 3 * time.Second
@@ -236,15 +281,7 @@ const questionWait = 3 * time.Second
 // treats the prompt as closed rather than a mid-redraw clear frame.
 const tabGoneWait = 400 * time.Millisecond
 
-// typeAnswer types the groups of keys of an answer to questions in turn.
-// Taking more than one group, each needs its question on screen, or the
-// review page for the last: one closed elsewhere would leave the keys to
-// the input box or to whatever came up. Failing that before the first,
-// nothing is typed. Later, while the prompt stays up, the next question
-// is waited for up to questionWait; a prompt still up without it is left
-// with Esc, and anything else gets no key, not even Esc, nor does a
-// request given up meanwhile.
-func typeAnswer(ctx context.Context, t *attach.Term, questions []protocol.Question, groups [][]attach.Step) error {
+func typeAnswer(ctx context.Context, t *attach.Term, questions []protocol.Question, groups [][]attach.Step, pending func() bool) error {
 	for i, g := range groups {
 		if len(groups) > 1 && !questionShown(t.Screen(), questions, i) {
 			if i == 0 {
@@ -274,20 +311,90 @@ func typeAnswer(ctx context.Context, t *attach.Term, questions []protocol.Questi
 				return attach.ErrUnreliableScreen
 			}
 			if !questionShown(screen, questions, i) {
-				if i > 0 && promptShown(screen) && questionTabs(strings.Split(screen, "\n")) >= 0 {
-					if err := closePanel(t); err != nil {
-						return err
-					}
-					return errAnswerCut
-				}
 				return errPendingChanged
 			}
 		}
-		if err := t.Send(g); err != nil {
-			return err
+		for _, step := range g {
+			if step.AnswerRow == 0 {
+				if err := t.Send([]attach.Step{step}); err != nil {
+					return err
+				}
+				continue
+			}
+			if !pending() {
+				return errPendingChanged
+			}
+			sent, err := t.SendIf(func(v attach.View) bool { return answerRowShown(v.Text(), questions, i, step) }, step)
+			if err != nil {
+				return err
+			}
+			if !sent {
+				return errPendingChanged
+			}
 		}
 	}
 	return nil
+}
+
+var answerOption = regexp.MustCompile(`^(❯\s*)?(\d+)\.\s*(.*)$`)
+
+func questionLine(s string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "│"))
+}
+
+func answerRowShown(screen string, questions []protocol.Question, i int, step attach.Step) bool {
+	if !promptShown(screen) {
+		return false
+	}
+	lines, _ := questionOptions(screen, questions, i)
+	for n, line := range lines {
+		m := answerOption.FindStringSubmatch(questionLine(line))
+		if m == nil || m[1] == "" {
+			continue
+		}
+		if m[2] != strconv.Itoa(step.AnswerRow) {
+			return false
+		}
+		label := m[3]
+		if i == len(questions) {
+			return label == step.AnswerLabel
+		}
+		if questions[i].MultiSelect {
+			var unchecked bool
+			label, unchecked = strings.CutPrefix(label, "[ ]")
+			if !unchecked {
+				label, unchecked = strings.CutPrefix(label, "☐")
+			}
+			if !unchecked {
+				return false
+			}
+		}
+		custom := step.AnswerRow > len(questions[i].Options)
+		normalize := squash
+		if custom {
+			normalize = strings.TrimSpace
+		} else {
+			label, _, _ = strings.Cut(strings.TrimSpace(label), "  ")
+		}
+		want := normalize(step.AnswerLabel)
+		shown := normalize(label)
+		for _, next := range lines[n+1:] {
+			if shown == want || strings.HasSuffix(shown, "…") {
+				break
+			}
+			part := questionLine(next)
+			if part == "" || answerOption.MatchString(part) || !strings.HasPrefix(want, shown) {
+				break
+			}
+			shown += normalize(part)
+		}
+		if custom {
+			return shown == want
+		}
+		shown = strings.TrimSuffix(shown, "…")
+		return shown != "" && strings.HasPrefix(want, shown)
+	}
+	return false
 }
 
 // reviewTitle heads the page that submits the answers (RESULTS.md).
@@ -303,7 +410,7 @@ const questionTabMaxWrap = 3
 // Submit lands below "←", the index of the Submit line is returned.
 func questionTabs(lines []string) int {
 	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(lines[i])
+		l := questionLine(lines[i])
 		if !strings.HasPrefix(l, "←") {
 			continue
 		}
@@ -315,7 +422,7 @@ func questionTabs(lines []string) int {
 		}
 		end := min(i+1+questionTabMaxWrap, len(lines))
 		for j := i + 1; j < end; j++ {
-			cont := strings.TrimSpace(lines[j])
+			cont := questionLine(lines[j])
 			if cont == "" || strings.HasPrefix(cont, "─") || strings.HasPrefix(cont, "❯") {
 				break
 			}
@@ -332,9 +439,7 @@ func questionTabs(lines []string) int {
 func stripQuestionLines(lines []string) string {
 	var b strings.Builder
 	for _, l := range lines {
-		t := strings.TrimSpace(l)
-		t = strings.TrimPrefix(t, "│")
-		b.WriteString(t)
+		b.WriteString(questionLine(l))
 	}
 	return b.String()
 }
@@ -343,16 +448,42 @@ func stripQuestionLines(lines []string) string {
 // bar, question i of questions, or past the last one the review page.
 // Spaces and leading "│" rails on wrapped lines are left out.
 func questionShown(screen string, questions []protocol.Question, i int) bool {
+	_, ok := questionOptions(screen, questions, i)
+	return ok
+}
+
+func questionOptions(screen string, questions []protocol.Question, i int) ([]string, bool) {
 	lines := strings.Split(screen, "\n")
 	tabs := questionTabs(lines)
-	if tabs < 0 {
-		return false
+	if tabs < 0 && (len(questions) != 1 || questions[0].MultiSelect || i != 0) {
+		return nil, false
 	}
 	want := reviewTitle
 	if i < len(questions) {
 		want = questions[i].Question
 	}
-	return strings.Contains(squash(stripQuestionLines(lines[tabs+1:])), squash(stripQuestionLines(strings.Split(want, "\n"))))
+	lines = lines[tabs+1:]
+	want = squash(stripQuestionLines(strings.Split(want, "\n")))
+	for start := range lines {
+		line := squash(questionLine(lines[start]))
+		if line == "" || !strings.HasPrefix(want, line) {
+			continue
+		}
+		rest := want[len(line):]
+		end := start + 1
+		for rest != "" && end < len(lines) {
+			var ok bool
+			rest, ok = strings.CutPrefix(rest, squash(questionLine(lines[end])))
+			if !ok {
+				break
+			}
+			end++
+		}
+		if rest == "" {
+			return lines[end:], true
+		}
+	}
+	return nil, false
 }
 
 // answerErrors words the reasons attach.AnswerKeys refuses answers.
@@ -624,8 +755,7 @@ func openPicker(ctx context.Context, t *attach.Term) ([]attach.PickerItem, error
 	}
 	keys := attach.OpenModelPickerKeys()
 	sent, err := pressInput(t, keys[0], errOffInput, func(v attach.View) bool {
-		box, _ := inputBox(v.Text())
-		return box.empty()
+		return inputEmpty(v.Text())
 	})
 	if err != nil {
 		return nil, err
@@ -634,19 +764,8 @@ func openPicker(ctx context.Context, t *attach.Term) ([]attach.PickerItem, error
 		return nil, rewindFailed("电脑上的输入框里有还没发出去的字，清空以后再切模型")
 	}
 	fail := func(err error) ([]attach.PickerItem, error) {
-		lt, cancel := t.Detached(panelLeave)
-		defer cancel()
-		if _, screenErr := waitInput(lt, errPoppedOp); screenErr != nil && screenErr != errPickerOpen {
-			return nil, screenErr
-		}
-		sent, cerr := lt.SendIf(func(v attach.View) bool {
-			return inputShown(v) || attach.PickerOpen(v.Text())
-		}, attach.CancelKeys()[0])
-		if errors.Is(cerr, attach.ErrUnreliableScreen) {
+		if cerr := closePanel(t); cerr != nil {
 			return nil, cerr
-		}
-		if cerr == nil && !sent {
-			return nil, errPoppedOp
 		}
 		return nil, err
 	}
@@ -654,11 +773,18 @@ func openPicker(ctx context.Context, t *attach.Term) ([]attach.PickerItem, error
 	if _, err := waitInput(t, errPoppedOp); err != nil {
 		return nil, err
 	}
-	if _, err := pressInput(t, keys[1], errPoppedOp, nil); err != nil {
+	sent, err = pressInput(t, keys[1], errPoppedOp, func(v attach.View) bool {
+		box, _ := inputBox(v.Text())
+		return !box.bash && box.hidden == "" && box.body == "/model"
+	})
+	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return fail(err)
 		}
 		return nil, err
+	}
+	if !sent {
+		return nil, rewindFailed("电脑上的输入框里有还没发出去的字，清空以后再切模型")
 	}
 	found := t.WaitFor(func(s string) bool {
 		_, ok := attach.ParsePicker(s)
@@ -715,7 +841,10 @@ func (h *Handler) models(ctx context.Context, req protocol.Envelope) protocol.En
 		for i, it := range items {
 			models[i] = protocol.ModelOption{ID: ids[i], Label: it.Label, Description: it.Description, Current: it.Current}
 		}
-		return closePanel(t)
+		if err := closePanel(t); err != nil {
+			return err
+		}
+		return waitPickerClosed(ctx, t, false)
 	})
 	if err != nil {
 		return failWith(req, err)
@@ -758,17 +887,51 @@ func (h *Handler) setModel(ctx context.Context, req protocol.Envelope) protocol.
 			}
 			return &opError{protocol.CodeInternal, "找不到模型选择界面的光标位置，已取消"}
 		}
-		if err := t.Send(attach.PickModelKeys(from, to)); err != nil {
+		at := func(s string) (int, bool) {
+			if !attach.PickerOpen(s) || hasInputBox(s) {
+				return 0, false
+			}
+			current, ok := attach.ParsePicker(s)
+			if !ok || len(current) != len(items) {
+				return 0, false
+			}
+			cursor := 0
+			for i, row := range current {
+				if row.Number != items[i].Number || row.Label != items[i].Label || row.Description != items[i].Description {
+					return 0, false
+				}
+				if row.Cursor {
+					cursor = row.Number
+				}
+			}
+			return cursor, cursor != 0
+		}
+		cursorErr := &opError{protocol.CodeInternal, "找不到模型选择界面的光标位置，已取消"}
+		keys := attach.PickModelKeys(from, to)
+		delta := 1
+		if to < from {
+			delta = -1
+		}
+		deadline := time.Now().Add(pickerTimeout)
+		for _, key := range keys[:len(keys)-1] {
+			if err := move(t, key, at, from, from+delta, deadline, false); err != nil {
+				_ = closePanel(t)
+				if _, ok := err.(moveError); ok {
+					return cursorErr
+				}
+				return err
+			}
+			from += delta
+		}
+		sent, err := t.SendIf(func(v attach.View) bool { n, ok := at(v.Text()); return ok && n == to }, keys[len(keys)-1])
+		if err != nil || !sent {
 			_ = closePanel(t)
-			return err
+			if err != nil {
+				return err
+			}
+			return cursorErr
 		}
-		if t.WaitFor(attach.ConfirmOpen, confirmWait) {
-			return t.Send(attach.ConfirmKeys())
-		}
-		if t.View().Unreliable {
-			return attach.ErrUnreliableScreen
-		}
-		return nil
+		return waitPickerClosed(ctx, t, true)
 	})
 	if err != nil {
 		return failWith(req, err)
@@ -797,16 +960,17 @@ func readMode(t *attach.Term) (protocol.PermissionMode, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	mode, ok := attach.ParseMode(v.Text())
+	mode, ok := readScreenMode(v)
 	return mode, ok, nil
 }
 
 func readScreenMode(v attach.View) (protocol.PermissionMode, bool) {
 	// A prompt can hide the status line while still showing text that names a mode.
-	if !inputShown(v) {
+	box, _ := inputBox(v.Text())
+	if v.Unreliable || !box.closed {
 		return "", false
 	}
-	return attach.ParseMode(v.Text())
+	return attach.ParseMode(strings.Join(v.Lines[box.bottom+1:], "\n"))
 }
 
 func (h *Handler) setPermissionMode(ctx context.Context, req protocol.Envelope) protocol.Envelope {
@@ -849,21 +1013,24 @@ func (h *Handler) setPermissionMode(ctx context.Context, req protocol.Envelope) 
 			if err != nil {
 				return err
 			}
-			if ok && mode == body.Mode {
+			if !ok {
+				return attach.ErrUnreliableScreen
+			}
+			if mode == body.Mode {
 				h.setScreenMode(target.ID, mode)
 				return nil
 			}
-			if ok && start != "" && mode != start {
+			if start != "" && mode != start {
 				moved = true
 			}
-			cycled := ok && moved && mode == start
+			cycled := moved && mode == start
 			if cycled && body.Mode == protocol.PermissionBypass {
 				return &opError{protocol.CodeInvalidParams, "这个会话启动时没开 bypass，切不过去"}
 			}
 			if cycled || presses == maxModePresses {
 				return &opError{protocol.CodeInternal, fmt.Sprintf("按了 %d 次切换键仍没到目标权限模式", presses)}
 			}
-			if ok && start == "" {
+			if start == "" {
 				start = mode
 			}
 			// Shift+Tab on a permission prompt for an edit allows all
@@ -871,11 +1038,16 @@ func (h *Handler) setPermissionMode(ctx context.Context, req protocol.Envelope) 
 			if _, err := waitInput(t, errPoppedOp); err != nil {
 				return err
 			}
-			if _, err := pressInput(t, attach.CycleModeKeys()[0], errPoppedOp, func(v attach.View) bool {
+			sent, err := pressInput(t, attach.CycleModeKeys()[0], errPoppedOp, func(v attach.View) bool {
 				beforePress = v.Text()
-				return true
-			}); err != nil {
+				now, ok := readScreenMode(v)
+				return ok && now == mode
+			})
+			if err != nil {
 				return err
+			}
+			if !sent {
+				return attach.ErrUnreliableScreen
 			}
 		}
 	})

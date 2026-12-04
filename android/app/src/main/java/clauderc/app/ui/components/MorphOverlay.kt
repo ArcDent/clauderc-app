@@ -106,6 +106,7 @@ internal fun inkMorphConfirm(): ((() -> Unit) -> Unit)? =
 internal fun panelConfirm(): ((() -> Unit) -> Unit)? {
     inkMorphConfirm()?.let { return it }
     val close = LocalMorphClose.current ?: return null
+    val closing = LocalMorphClosing.current
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun finish() {
         val action = pending
@@ -114,7 +115,7 @@ internal fun panelConfirm(): ((() -> Unit) -> Unit)? {
     }
     DisposableEffect(Unit) { onDispose { finish() } }
     return { action ->
-        if (pending == null) {
+        if (!closing() && pending == null) {
             pending = action
             close { finish() }
         }
@@ -141,6 +142,7 @@ fun MorphOverlay(
     tag: String = "morphPanel",
     dismissEnabled: Boolean = true,
     onClosing: () -> Unit = {},
+    showAppNotice: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Clauderc.colors
@@ -211,6 +213,12 @@ fun MorphOverlay(
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
+        val notice = LocalAppNotice.current.takeIf { showAppNotice }
+        val panel = remember { Any() }
+        if (notice != null) DisposableEffect(notice, panel) {
+            notice.panels.add(panel)
+            onDispose { notice.panels.remove(panel) }
+        }
         Box(Modifier.fillMaxSize()) {
             // Scrim behind the floating morph panel.
             Box(
@@ -294,6 +302,9 @@ fun MorphOverlay(
                         }
                     }
                 }
+            }
+            if (notice != null && notice.panels.lastOrNull() === panel) {
+                SnackHost(notice.snack, Modifier.align(Alignment.BottomCenter), autoDismiss = false)
             }
         }
     }

@@ -239,6 +239,15 @@ func TestSendRecognizesScrolledInput(t *testing.T) {
 	}
 }
 
+func TestSendWaitsForScrolledLowerRule(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, setup{screen: "─── ↑ 16 more ───\n  行17\n  行18"})
+	r := f.call(t, "one", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "继续"})
+	if r.Error == nil || r.Error.Message != "暂时无法确认电脑上的画面，操作没有完成" || f.keyLog() != "" {
+		t.Fatalf("error = %+v, keys = %q", r.Error, f.keyLog())
+	}
+}
+
 func TestInputOperationsWaitForFrame(t *testing.T) {
 	t.Parallel()
 	for _, op := range []struct {
@@ -363,5 +372,73 @@ func TestSendWaitsBetweenClearKeys(t *testing.T) {
 	}
 	if got, want := f.keyLog(), strings.Repeat("\x03\x1b[200~继续\x1b[201~\r", 2); got != want {
 		t.Errorf("keys = %q, want %q", got, want)
+	}
+}
+
+func TestSendAfterCancelledPaste(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"next message", "/mcp"} {
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+			gate := filepath.Join(t.TempDir(), "read")
+			f := newFixture(t, setup{opts: shellAttach(`printf '────────\r\n❯\302\240\r\n────────'; dd bs=1 count=1 >> "$FAKE_ATTACH_LOG" 2>/dev/null; while [ ! -f '` + gate + `' ]; do sleep 0.02; done; (sleep 0.15; printf '\033[2J\033[H────────\r\n❯\302\240previous\r\n────────') & exec cat >> "$FAKE_ATTACH_LOG"`)})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			done := make(chan protocol.Envelope, 1)
+			go func() {
+				done <- f.h.Handle(ctx, req("old", "one", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: strings.Repeat("a", 128<<10)}))
+			}()
+			if !waitLoggedKey(ctx, f.keys, "\x1b") {
+				t.Fatal("old paste did not start")
+			}
+			cancel()
+			<-done
+			timer := time.AfterFunc(300*time.Millisecond, func() { _ = os.WriteFile(gate, nil, 0600) })
+			defer timer.Stop()
+			r := f.call(t, "two", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: text})
+			keys := f.keyLog()
+			if r.Error == nil || r.Error.Code != protocol.CodeNotDelivered || strings.Contains(keys, text) || strings.Contains(keys, "\r") {
+				t.Fatalf("error = %+v, tail = %q", r.Error, keys[max(0, len(keys)-100):])
+			}
+		})
+	}
+}
+
+func TestQuotedTerminalHints(t *testing.T) {
+	t.Parallel()
+	t.Run("recorded status line", func(t *testing.T) {
+		t.Parallel()
+		b, err := os.ReadFile("testdata/working-start.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := newFixture(t, setup{status: "busy", state: "working", opts: keyScreens(t, strings.ReplaceAll(string(b), "esc to interrupt", ""), `"$(printf '\033')") cat "$d/1" ;;`, handbackInput("原话"))})
+		f.offer(t, "p1", "原话")
+		if f.keyLog() != esc {
+			t.Fatalf("keys = %q", f.keyLog())
+		}
+	})
+	t.Run("interrupt in restored text", func(t *testing.T) {
+		t.Parallel()
+		f := handbackScreenFixture(t, "解释 esc to interrupt", inputScreen)
+		p := f.offer(t, "p1", "解释 esc to interrupt")
+		if got := f.handbackResult(t, p.ID, "one", false); got.Result != protocol.HandbackTaken {
+			t.Fatal(got)
+		}
+	})
+	for _, tc := range []struct {
+		name, screen string
+		ok           bool
+	}{
+		{"quote only", "⏵⏵ bypass permissions on\n" + inputScreen, false}, {"actual mode", "⏵⏵ bypass permissions on\n" + inputScreen + "\n ⏸ plan mode on", true}, {"no input", "⏸ plan mode on", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, setup{screen: tc.screen})
+			r := f.call(t, "one", protocol.MethodChatSetPermissionMode, protocol.ChatSetPermissionModeRequest{SessionID: shortID, Mode: protocol.PermissionPlan})
+			if (r.Error == nil) != tc.ok || strings.Contains(f.keyLog(), "\x1b[Z") {
+				t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
+			}
+		})
 	}
 }

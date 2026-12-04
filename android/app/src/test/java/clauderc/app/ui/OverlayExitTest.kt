@@ -57,6 +57,10 @@ import clauderc.app.settings.SettingsScreen
 import clauderc.app.testing.branchSessions
 import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
+import clauderc.app.ui.components.ClaudercSheet
+import clauderc.app.ui.components.LocalMorphClose
+import clauderc.app.ui.components.TextAction
+import clauderc.app.ui.components.panelConfirm
 import clauderc.app.ui.theme.ClaudercTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -84,6 +88,40 @@ class OverlayExitTest {
 
     private fun advanceMid() = compose.mainClock.advanceTimeBy(100)
     private fun advanceEnd() = compose.mainClock.advanceTimeBy(500)
+
+    @Test fun cancelledPanelsIgnoreCommitAndSaveDuringExitInTheOtherStyles() {
+        var style by mutableStateOf(UiStyle.Tile)
+        var open by mutableStateOf(false)
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = style) {
+                if (open) ClaudercSheet(onDismiss = { open = false }) {
+                    val close = LocalMorphClose.current!!
+                    val submit = panelConfirm()!!
+                    TextAction("取消", onClick = { close(null) })
+                    TextAction("提交", onClick = { submit { actions += "提交" } })
+                    TextAction("保存", onClick = { submit { actions += "保存" } })
+                }
+            }
+        }
+        for (look in listOf(UiStyle.Tile, UiStyle.Clear, UiStyle.Plate)) {
+            for (action in listOf("提交", "保存")) {
+                compose.runOnUiThread { style = look; open = true }
+                openPanel()
+                compose.onNodeWithText("取消").performClick()
+                compose.mainClock.advanceTimeBy(120)
+                compose.onNodeWithText(action).performClick()
+                advanceEnd()
+                assertEquals("$look $action", emptyList<String>(), actions)
+            }
+            compose.runOnUiThread { open = true }
+            openPanel()
+            repeat(2) { compose.onNodeWithText("提交").performClick() }
+            advanceEnd()
+            assertEquals(listOf("提交"), actions)
+            actions.clear()
+        }
+    }
 
     @Test fun sessionsConfirmDialogsExitBeforeRunningAndFireOnce() {
         val list = sampleSessions.copy(
@@ -451,7 +489,7 @@ class OverlayExitTest {
         compose.onNodeWithText("取消").performClick()
         advanceMid()
         compose.onNodeWithTag("morphPanel").assertExists()
-        assertEquals(0, dismissedConfirm)
+        assertEquals(1, dismissedConfirm)
         advanceEnd()
         compose.onNodeWithTag("morphPanel").assertDoesNotExist()
         assertEquals(1, dismissedConfirm)
@@ -476,7 +514,7 @@ class OverlayExitTest {
         compose.onNodeWithText("取消").performClick()
         advanceMid()
         compose.onNodeWithTag("morphPanel").assertExists()
-        assertEquals(1, dismissedConfirm)
+        assertEquals(2, dismissedConfirm)
         advanceEnd()
         compose.onNodeWithTag("morphPanel").assertDoesNotExist()
         assertEquals(2, dismissedConfirm)

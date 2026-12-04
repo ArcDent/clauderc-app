@@ -116,7 +116,7 @@ func (h *Handler) handle(ctx context.Context, req protocol.Envelope) (any, error
 		return withDir(req, &b, &b.Dir, func() (any, error) { return empty{}, g.Pull(ctx, b.Dir) })
 	case protocol.MethodGitPush:
 		var b protocol.GitPushRequest
-		return withDir(req, &b, &b.Dir, func() (any, error) { return empty{}, g.Push(ctx, b.Dir, b.SetUpstream) })
+		return withDir(req, &b, &b.Dir, func() (any, error) { return empty{}, g.Push(ctx, b.Dir, b.SetUpstream, b.Branch) })
 	case protocol.MethodGitSwitch:
 		var b protocol.GitSwitchRequest
 		return withDir(req, &b, &b.Dir, func() (any, error) { return empty{}, g.Switch(ctx, b.Dir, b.Branch) })

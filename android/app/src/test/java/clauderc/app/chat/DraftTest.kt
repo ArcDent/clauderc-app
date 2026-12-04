@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -31,6 +32,8 @@ import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
 import clauderc.app.protocol.ChatInterruptResponse
 import clauderc.app.protocol.ChatHandbackResponse
+import clauderc.app.protocol.Command
+import clauderc.app.protocol.ChatCommandsResponse
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.ChatOpenResponse
 import clauderc.app.protocol.ChatRewindResponse
@@ -279,6 +282,62 @@ class DraftTest {
         settle()
         assertEquals("先补充一句\n帮我看看这个报错", runBlocking { store.draft("m-1", "s-idle").first() })
         vm.viewModelScope.cancel()
+    }
+
+    @Test fun returningFromRewindPrependsTheOriginalInTheReopenedComposer() {
+        val message = ChatItem(1, ItemKind.USER, text = "回溯原话", uuid = "u-1")
+        val result = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_REWIND) {
+            result.await()
+            ProtocolJson.encodeToJsonElement(ChatRewindResponse.serializer(), ChatRewindResponse())
+        }
+        val store = draftStore()
+        val cache = ChatCache()
+        val fleet = Fleet(relay, appScope)
+        var page by mutableStateOf(0)
+        lateinit var vm: ChatViewModel
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                key(page) {
+                    vm = pageViewModel { ChatViewModel("m-1", "s-idle", relay, fleet, appScope, cache = cache, drafts = store) }
+                    val state by vm.state.collectAsState()
+                    ChatScreen(state, ChatActions(onDraft = vm::typed, onRestored = vm::restored))
+                }
+            }
+        }
+        compose.waitUntil(5_000) { has("发消息") }
+        compose.onNodeWithTag("composer").performTextInput("回溯前的字")
+        compose.runOnUiThread { vm.rewind(message, RewindRestore.CONVERSATION) }
+        compose.waitUntil(5_000) { relay.sent(Method.CHAT_REWIND).size == 1 }
+        compose.runOnUiThread { page++ }
+        compose.onNodeWithTag("composer").performTextReplacement("重开后写的字")
+        result.complete(Unit)
+        val expected = "回溯原话\n重开后写的字"
+        compose.waitUntil(5_000) { runCatching { composerText() == expected }.getOrDefault(false) }
+        assertEquals(expected, runBlocking { store.draft("m-1", "s-idle").first() })
+    }
+
+    @Test fun modelSuggestionStaysOutOfTheDraftAfterLeavingThePicker() {
+        relay.respond(Method.CHAT_COMMANDS, ChatCommandsResponse.serializer(), ChatCommandsResponse(listOf(Command("model", "切换模型"))))
+        val store = draftStore()
+        val cache = ChatCache()
+        val fleet = Fleet(relay, appScope)
+        var page by mutableStateOf(0)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                key(page) {
+                    val vm = pageViewModel { ChatViewModel("m-1", "s-idle", relay, fleet, appScope, cache = cache, drafts = store) }
+                    val state by vm.state.collectAsState()
+                    ChatScreen(state, ChatActions(onDraft = vm::typed, onLoadModels = { page++ }))
+                }
+            }
+        }
+        compose.waitUntil(5_000) { has("发消息") }
+        compose.onNodeWithTag("composer").performTextInput("前面 /mo")
+        compose.waitUntil(5_000) { has("切换模型") }
+        compose.onNodeWithText("切换模型").performClick()
+        compose.waitUntil(5_000) { runCatching { composerText() == "前面 " }.getOrDefault(false) }
+        assertEquals("前面 ", runBlocking { store.draft("m-1", "s-idle").first() })
     }
 
     @Test fun aHandbackCompletingAfterNavigationAppendsInTheNewComposerOnlyOnce() {

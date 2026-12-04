@@ -131,6 +131,7 @@ fun TileBottomSheet(
                 CompositionLocalProvider(
                     LocalOverlayActions provides true,
                     LocalMorphClose provides requestClose,
+                    LocalMorphClosing provides { closing },
                 ) {
                     content()
                 }

@@ -14,8 +14,10 @@ import (
 // Step is one write to the attach, followed by a pause that lets the UI
 // catch up before the next write.
 type Step struct {
-	Keys []byte
-	Wait time.Duration
+	Keys        []byte
+	Wait        time.Duration
+	AnswerRow   int // one-based option under the cursor for a question Enter
+	AnswerLabel string
 }
 
 // Key bytes, as measured in scripts/e2e-claude/RESULTS.md.
@@ -177,6 +179,9 @@ func AnswerKeys(questions []protocol.Question, answers []protocol.Answer) ([][]S
 			return nil, fmt.Errorf("%w: question %d", ErrSingleAnswer, qi)
 		}
 		cur := 0
+		enter := func(label string) {
+			groups[qi] = append(groups[qi], Step{Keys: keyEnter, Wait: keyWait, AnswerRow: cur + 1, AnswerLabel: label})
+		}
 		moveTo := func(i int) {
 			for ; cur < i; cur++ {
 				key(keyDown)
@@ -186,22 +191,22 @@ func AnswerKeys(questions []protocol.Question, answers []protocol.Answer) ([][]S
 			review = true
 			for _, i := range sortedUnique(a.Selected) {
 				moveTo(i)
-				key(keyEnter)
+				enter(q.Options[i].Label)
 			}
 		} else if len(a.Selected) == 1 {
 			moveTo(a.Selected[0])
-			key(keyEnter)
+			enter(q.Options[cur].Label)
 		}
 		if custom != "" {
 			moveTo(len(q.Options))
-			key([]byte(custom))
+			groups[qi] = append(groups[qi], Step{Keys: []byte(custom), Wait: keyWait, AnswerRow: cur + 1, AnswerLabel: "Type something."})
 			if q.MultiSelect {
 				// Typing ticks the row in a multi-select question and Enter would untick it,
 				// while Right only moves the cursor in the text. Up leaves the field, still
 				// ticked, so Right below moves on (Claude Code 2.1.327).
 				key(keyUp)
 			} else {
-				key(keyEnter)
+				enter(custom)
 			}
 		}
 		if q.MultiSelect {
@@ -210,7 +215,7 @@ func AnswerKeys(questions []protocol.Question, answers []protocol.Answer) ([][]S
 	}
 	if review {
 		groups = append(groups, nil)
-		key(keyEnter)
+		groups[len(groups)-1] = []Step{{Keys: keyEnter, Wait: keyWait, AnswerRow: 1, AnswerLabel: "Submit answers"}}
 	}
 	return groups, nil
 }

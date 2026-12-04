@@ -1038,8 +1038,13 @@ func inputShown(v attach.View) bool {
 // screenWorking reports whether Ctrl+C could interrupt a turn. Other footer
 // hints, as in shell mode, can take the place of "esc to interrupt".
 func screenWorking(screen string) bool {
-	i, _ := statusLine(strings.Split(screen, "\n"))
-	return i >= 0 || strings.Contains(screen, "esc to interrupt")
+	lines := strings.Split(screen, "\n")
+	i, _ := statusLine(lines)
+	if i >= 0 {
+		return true
+	}
+	box, _ := inputBox(screen)
+	return box.closed && strings.Contains(strings.Join(lines[box.bottom+1:], "\n"), "esc to interrupt")
 }
 
 // awayFromInput reports whether the session is off its input: no input

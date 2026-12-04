@@ -24,10 +24,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -60,11 +62,12 @@ import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.RewindRestore
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.LocalMorphClose
+import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.TextTone
-import clauderc.app.ui.components.inkMorphConfirm
+import clauderc.app.ui.components.panelConfirm
 import androidx.compose.ui.draw.clip
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
@@ -260,10 +263,19 @@ internal fun filesChangedSince(items: List<ChatItem>, item: ChatItem): List<Stri
  * changed since it the three ways back with both taken by default, else the conversation alone.
  */
 @Composable
-internal fun RewindSheet(item: ChatItem, files: List<String>, onDismiss: () -> Unit, onRewind: (String) -> Unit) {
+internal fun RewindSheet(
+    item: ChatItem,
+    files: List<String>,
+    onDismiss: () -> Unit,
+    onConfirmed: () -> Unit,
+    onRewind: (String) -> Unit,
+) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    var mode by remember { mutableStateOf(if (files.isEmpty()) RewindRestore.CONVERSATION else RewindRestore.BOTH) }
+    var mode by key(item.uuid) {
+        rememberSaveable { mutableStateOf(if (files.isEmpty()) RewindRestore.CONVERSATION else RewindRestore.BOTH) }
+    }
+    val effectiveMode = if (files.isEmpty()) RewindRestore.CONVERSATION else mode
     val plate = Clauderc.style == UiStyle.Plate
     val (rule, ruleWidth) = when (Clauderc.style) {
         UiStyle.Clear -> c.surface2 to 2.dp
@@ -272,7 +284,8 @@ internal fun RewindSheet(item: ChatItem, files: List<String>, onDismiss: () -> U
     }
     ClaudercSheet(onDismiss = onDismiss) {
         val close = LocalMorphClose.current
-        val confirm = inkMorphConfirm()
+        val closing = LocalMorphClosing.current
+        val confirm = panelConfirm()
         SheetHead(
             "回溯到这条消息之前",
             (if (files.isEmpty()) "这条消息之后没改过文件，只回对话。" else "选一种回去的方式。") + "对话回去后，这条消息填回输入框。",
@@ -293,9 +306,9 @@ internal fun RewindSheet(item: ChatItem, files: List<String>, onDismiss: () -> U
         )
         if (files.isNotEmpty()) {
             val names = files.joinToString("，")
-            MenuItem("对话和代码都回去", onClick = { mode = RewindRestore.BOTH }, supporting = "$names 改回去", checked = mode == RewindRestore.BOTH)
-            MenuItem("只回对话", onClick = { mode = RewindRestore.CONVERSATION }, supporting = "代码不动", checked = mode == RewindRestore.CONVERSATION)
-            MenuItem("只回代码", onClick = { mode = RewindRestore.CODE }, supporting = "对话不动，$names 改回去", checked = mode == RewindRestore.CODE)
+            MenuItem("对话和代码都回去", onClick = { mode = RewindRestore.BOTH }, supporting = "$names 改回去", checked = effectiveMode == RewindRestore.BOTH)
+            MenuItem("只回对话", onClick = { mode = RewindRestore.CONVERSATION }, supporting = "代码不动", checked = effectiveMode == RewindRestore.CONVERSATION)
+            MenuItem("只回代码", onClick = { mode = RewindRestore.CODE }, supporting = "对话不动，$names 改回去", checked = effectiveMode == RewindRestore.CODE)
             Text(
                 "文件整份恢复，之后别人的改动也会丢；Bash 改的文件不恢复",
                 Modifier.padding(start = sp.page, end = sp.page, top = sp.sp3),
@@ -306,9 +319,11 @@ internal fun RewindSheet(item: ChatItem, files: List<String>, onDismiss: () -> U
         Row(Modifier.fillMaxWidth().padding(start = sp.sp3, end = sp.sp3, top = sp.sp3), horizontalArrangement = Arrangement.End) {
             TextAction("取消", onClick = { close?.invoke(null) ?: onDismiss() }, tone = TextTone.Quiet)
             TextAction("回溯", onClick = {
-                val selected = mode
-                val rewind = { onRewind(selected) }
-                if (confirm != null) confirm(rewind) else if (close != null) close(rewind) else { onDismiss(); rewind() }
+                if (!closing()) {
+                    val rewind = { onRewind(effectiveMode) }
+                    onConfirmed()
+                    if (confirm != null) confirm(rewind) else { onDismiss(); rewind() }
+                }
             })
         }
     }

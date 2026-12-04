@@ -86,6 +86,7 @@ data class GitUiState(
     /** The last page did not arrive: the end of the timeline offers a retry instead of a spinner. */
     val moreFailed: Boolean = false,
     val branches: GitBranchesResponse? = null,
+    val branchesFailed: Boolean = false,
     /** Name of a session working in the directory, or null. */
     val busySession: String? = null,
     val message: String = "",
@@ -114,6 +115,8 @@ class GitViewModel(
 
     /** Counts refreshes: only the latest one lands, so a late answer for the directory left behind is dropped. */
     private var refreshes = 0
+    private var branchReads = 0
+    private var rereadNoticeDir: String? = null
 
     /** Counts timeline replacements: a page asked for an older timeline is dropped. */
     private var timelines = 0
@@ -164,8 +167,10 @@ class GitViewModel(
     fun setDir(dir: String) {
         timelines++
         loadedRepo = false
+        branchReads++
+        rereadNoticeDir = null
         _state.update {
-            it.copy(dir = dir, commits = emptyList(), status = null, branches = null, busySession = null, notRepo = false, page = 0, hasMore = false, loadingMore = false, moreFailed = false)
+            it.copy(dir = dir, commits = emptyList(), status = null, branches = null, branchesFailed = false, failure = null, busySession = null, notRepo = false, page = 0, hasMore = false, loadingMore = false, moreFailed = false)
         }
         onDirChosen(dir)
         refresh()
@@ -194,6 +199,10 @@ class GitViewModel(
                 val resume = _state.value.loadingMore
                 _state.update {
                     it.copy(loading = false, notRepo = false, status = status, commits = log.commits.distinctBy { c -> c.hash }, hasMore = log.hasMore, page = 0, loadingMore = false, moreFailed = false)
+                }
+                if (rereadNoticeDir == dir) {
+                    rereadNoticeDir = null
+                    if (onPage) _messages.trySend(GitReread)
                 }
                 if (resume) loadMore()
             } catch (e: RemoteException) {
@@ -239,10 +248,17 @@ class GitViewModel(
 
     fun loadBranches() {
         val dir = _state.value.dir ?: return
+        val read = ++branchReads
+        _state.update { it.copy(branchesFailed = false) }
         viewModelScope.launch {
-            runCatching {
+            val branches = try {
                 relay.call(Method.GIT_BRANCHES, machineId, DirRequest(dir), DirRequest.serializer(), GitBranchesResponse.serializer())
-            }.onSuccess { b -> _state.update { if (it.dir == dir) it.copy(branches = b) else it } }
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                if (read == branchReads) _state.update { it.copy(branchesFailed = it.branches == null) }
+                return@launch
+            }
+            if (read == branchReads) _state.update { it.copy(branches = branches) }
         }
     }
 
@@ -252,7 +268,7 @@ class GitViewModel(
         if ((op is GitOp.StageAll && op.paths.isEmpty()) || (op is GitOp.UnstageAll && op.paths.isEmpty())) return
         val before = _state.getAndUpdate { if (it.running) it else it.copy(running = true) }
         if (before.running) return
-        val queued = if (op is GitOp.Push && op.branch.isEmpty()) op.copy(branch = before.status?.branch.orEmpty()) else op
+        val queued = if (op is GitOp.Push && !op.setUpstream && op.branch.isEmpty()) op.copy(branch = before.status?.branch.orEmpty()) else op
         appScope.launch(Dispatchers.Main.immediate) {
             val busy = try {
                 relay.call(Method.DIR_BUSY, machineId, DirRequest(dir), DirRequest.serializer(), DirBusyResponse.serializer()).busy
@@ -263,8 +279,11 @@ class GitViewModel(
             if (busy == false) {
                 run(queued, dir)
             } else {
-                _state.update { it.copy(running = false, confirm = GitConfirm.Busy(dir, queued, busySessionName(dir), unsure = busy == null)) }
-                if (!onPage) onNotice("还没${queued.verb}：${baseName(dir)}，${busyTitle(busy == null)}")
+                val sameDir = _state.value.dir == dir
+                _state.update {
+                    it.copy(running = false, confirm = if (sameDir) GitConfirm.Busy(dir, queued, busySessionName(dir), unsure = busy == null) else it.confirm)
+                }
+                if (!sameDir || !onPage) onNotice("还没${queued.verb}：${baseName(dir)}，${busyTitle(busy == null)}")
             }
         }
     }
@@ -283,8 +302,15 @@ class GitViewModel(
     private fun run(op: GitOp, dir: String) {
         appScope.launch(Dispatchers.Main.immediate) {
             var unknown = false
+            var reportReread = false
+            fun onDirectory() = onPage && _state.value.dir == dir
+            fun fail(code: String, output: String) {
+                val failure = failureOf(op, code, output)
+                if (onDirectory()) _state.update { it.copy(failure = failure) }
+                else onNotice("${failure.title}：${baseName(dir)}${failure.output.lineSequence().firstOrNull { it.isNotBlank() }?.let { "，$it" }.orEmpty()}")
+            }
             fun success(message: String? = null) {
-                if (!onPage) onNotice("${op.verb}成功：${baseName(dir)}")
+                if (!onDirectory()) onNotice("${op.verb}成功：${baseName(dir)}")
                 else message?.let { _messages.trySend(it) }
             }
             try {
@@ -319,7 +345,7 @@ class GitViewModel(
                         success("已拉取")
                     }
                     is GitOp.Push -> {
-                        relay.call(Method.GIT_PUSH, machineId, GitPushRequest(dir, op.setUpstream), GitPushRequest.serializer(), Empty.serializer())
+                        relay.call(Method.GIT_PUSH, machineId, GitPushRequest(dir, op.setUpstream, op.branch.takeIf { op.setUpstream }), GitPushRequest.serializer(), Empty.serializer())
                         success("已推送")
                     }
                     is GitOp.Switch -> {
@@ -329,21 +355,32 @@ class GitViewModel(
                 }
             } catch (e: Exception) {
                 when {
-                    e is RemoteException && e.code == ErrorCode.NEEDS_CONFIRMATION && op is GitOp.Push && onPage -> {
-                        _state.update { it.copy(running = false, confirm = GitConfirm.Upstream(dir, op.branch)) }
+                    e is RemoteException && e.code == ErrorCode.NEEDS_CONFIRMATION && op is GitOp.Push && onDirectory() -> {
+                        val branch = op.branch.ifEmpty {
+                            try {
+                                relay.call(Method.GIT_STATUS, machineId, DirRequest(dir), DirRequest.serializer(), GitStatusResponse.serializer()).branch
+                            } catch (read: Exception) {
+                                if (read is CancellationException && read !is TimeoutCancellationException) throw read
+                                ""
+                            }
+                        }
+                        if (branch.isNotEmpty() && onDirectory()) {
+                            _state.update { it.copy(running = false, confirm = GitConfirm.Upstream(dir, branch)) }
+                        } else {
+                            fail(e.code, if (branch.isEmpty()) "没读到当前分支，刷新后再推送" else e.message.orEmpty())
+                            _state.update { it.copy(running = false) }
+                        }
                         return@launch
                     }
                     gitResultUnknown(e) -> {
                         unknown = true
-                        if (onPage) _messages.trySend(UnknownGitResult)
-                        else onNotice("${op.verb}：${baseName(dir)}，$UnknownGitResult")
+                        if (onDirectory()) {
+                            reportReread = true
+                            _messages.trySend(UnknownGitResult)
+                        } else onNotice("${op.verb}：${baseName(dir)}，$UnknownGitResult")
                     }
                     e is CancellationException -> throw e
-                    else -> {
-                        val failure = failureOf(op, (e as? RemoteException)?.code.orEmpty(), e.message.orEmpty())
-                        if (onPage) _state.update { it.copy(failure = failure) }
-                        else onNotice("${failure.title}：${baseName(dir)}${failure.output.lineSequence().firstOrNull { it.isNotBlank() }?.let { "，$it" }.orEmpty()}")
-                    }
+                    else -> fail((e as? RemoteException)?.code.orEmpty(), e.message.orEmpty())
                 }
             }
             if (cleared) return@launch
@@ -352,7 +389,10 @@ class GitViewModel(
             if (unknown) {
                 viewModelScope.launch {
                     online.first { it }
-                    if (_state.value.dir == dir) refresh()
+                    if (_state.value.dir == dir) {
+                        if (reportReread) rereadNoticeDir = dir
+                        refresh()
+                    }
                 }
             } else refresh()
         }
@@ -365,7 +405,9 @@ class GitViewModel(
     }
 }
 
-internal const val UnknownGitResult = "结果未知，已重新读取"
+internal const val UnknownGitResult = "结果未知"
+internal const val GitReread = "已重新读取"
+internal const val BranchReadFailed = "没读到分支，重新打开可重试"
 
 internal fun gitResultUnknown(e: Exception) =
     e is TimeoutCancellationException || e is IOException || e is RemoteException && e.code == ErrorCode.MACHINE_OFFLINE

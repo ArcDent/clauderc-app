@@ -195,7 +195,7 @@ fun CommitMorphPanel(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    MorphOverlay(onDismiss = onClose, anchor = anchor, fromTop = false, tall = true, smoothResize = false, tag = "inkCommitMorph") {
+    MorphOverlay(onDismiss = onClose, anchor = anchor, fromTop = false, tall = true, smoothResize = false, tag = "inkCommitMorph", showAppNotice = true) {
         val close = LocalMorphClose.current
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -324,7 +324,7 @@ fun DiffMorphPanel(
     val c = Clauderc.colors
     val diff = state.value
     val lines = remember(diff?.patch) { parsePatch(diff?.patch.orEmpty()) }
-    MorphOverlay(onDismiss = onClose, anchor = anchor, fromTop = fromTop, tall = true, smoothResize = false, tag = "inkDiffMorph") {
+    MorphOverlay(onDismiss = onClose, anchor = anchor, fromTop = fromTop, tall = true, smoothResize = false, tag = "inkDiffMorph", showAppNotice = true) {
         val close = LocalMorphClose.current
         Column(Modifier.fillMaxWidth()) {
             Row(

@@ -235,9 +235,10 @@ type Conn struct {
 	// replies wakes the goroutine that answers cursor position queries.
 	replies chan struct{}
 
-	ops      chan struct{} // 1-slot semaphore serializing operations, cancelable via ctx
-	writeSem chan struct{} // 1-slot semaphore serializing multi-chunk writes
-	writes   chan writeReq // serialized PTY writes, allowing ctx cancellation while blocked
+	ops           chan struct{} // 1-slot semaphore serializing operations, cancelable via ctx
+	writeSem      chan struct{} // 1-slot semaphore serializing multi-chunk writes
+	writes        chan writeReq // serialized PTY writes, allowing ctx cancellation while blocked
+	pasteCanceled bool          // under writeSem, until the next guarded write sees the echo settle
 
 	mu        sync.Mutex
 	screen    *Screen
@@ -329,7 +330,7 @@ func (c *Conn) answerCursor() {
 		case <-c.done:
 			return
 		case <-c.replies:
-			_, _ = c.writeIf(context.Background(), cursorReply, false, nil)
+			_, _ = c.sendStep(context.Background(), Step{Keys: cursorReply}, false, nil)
 		}
 	}
 }
@@ -401,13 +402,9 @@ func (c *Conn) sendPasteEnd() {
 	}
 }
 
-// writeIf takes the writer before checking the screen. The screen lock
-// must be released before writing: a blocked write still needs pump to run.
+// The caller holds writeSem. The screen lock must be released before the
+// PTY write: a blocked write still needs pump to run.
 func (c *Conn) writeIf(ctx context.Context, b []byte, checkScreen bool, cond func(View) bool) (bool, error) {
-	if err := c.lockWrite(ctx); err != nil {
-		return false, err
-	}
-	defer c.unlockWrite()
 	if checkScreen {
 		if _, err := c.canWrite(nil); err != nil {
 			return false, err
@@ -422,12 +419,25 @@ func (c *Conn) writeIf(ctx context.Context, b []byte, checkScreen bool, cond fun
 		case <-c.done:
 			return false, ErrClosed
 		}
+		if c.pasteCanceled {
+			quiet := c.waitQuiet(ctx, DefaultQuiet, DefaultReadyTimeout, time.Now())
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			if !quiet {
+				return false, ErrUnreliableScreen
+			}
+			c.pasteCanceled = false
+		}
 		ok, err := c.canWrite(cond)
 		if !ok || err != nil {
 			return false, err
 		}
 	}
 	err := c.writeLocked(ctx, b)
+	if err != nil && ctx.Err() != nil && bytes.HasPrefix(b, pasteStart) {
+		c.pasteCanceled = true
+	}
 	return err == nil, err
 }
 
@@ -494,21 +504,28 @@ func (c *Conn) writeLocked(ctx context.Context, b []byte) error {
 }
 
 // waitQuiet waits until no output arrived for quiet, at most max.
-func (c *Conn) waitQuiet(ctx context.Context, quiet, max time.Duration) {
+func (c *Conn) waitQuiet(ctx context.Context, quiet, max time.Duration, sinceDrain ...time.Time) bool {
 	deadline := time.Now().Add(max)
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
 		since := time.Since(c.lastOut)
 		c.mu.Unlock()
-		if since >= quiet || c.ended() {
-			return
+		if len(sinceDrain) > 0 {
+			since = min(since, time.Since(sinceDrain[0]))
+		}
+		if since >= quiet {
+			return true
+		}
+		if c.ended() {
+			return false
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+	return false
 }
 
 // Send types steps, one operation at a time per attach; waiting for the
@@ -531,10 +548,22 @@ func (c *Conn) send(ctx context.Context, steps []Step, checkScreen bool) error {
 }
 
 func (c *Conn) sendStep(ctx context.Context, st Step, checkScreen bool, cond func(View) bool) (bool, error) {
+	if err := c.lockWrite(ctx); err != nil {
+		return false, err
+	}
 	sent, err := c.writeIf(ctx, st.Keys, checkScreen, cond)
+	paste := bytes.HasPrefix(st.Keys, pasteStart)
+	if paste {
+		defer c.unlockWrite()
+	} else {
+		c.unlockWrite()
+	}
 	if sent && st.Wait > 0 {
 		select {
 		case <-ctx.Done():
+			if paste {
+				c.pasteCanceled = true
+			}
 			return true, ctx.Err()
 		case <-c.done:
 			return true, ErrClosed

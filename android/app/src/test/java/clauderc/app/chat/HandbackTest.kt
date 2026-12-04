@@ -1,10 +1,19 @@
 package clauderc.app.chat
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
 import clauderc.app.net.ConnectionState
@@ -15,6 +24,7 @@ import clauderc.app.protocol.ChatHandbackResponse
 import clauderc.app.protocol.ChatImageRequest
 import clauderc.app.protocol.ChatImageResponse
 import clauderc.app.protocol.ChatInterruptResponse
+import clauderc.app.protocol.ChatLimits
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.ChatItemsEvent
 import clauderc.app.protocol.ChatOpenResponse
@@ -30,6 +40,7 @@ import clauderc.app.protocol.SessionState
 import clauderc.app.testing.FakeRelay
 import clauderc.app.testing.decode
 import clauderc.app.testing.eventually
+import clauderc.app.ui.theme.ClaudercTheme
 import java.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +59,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,6 +68,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HandbackTest {
@@ -101,7 +115,7 @@ class HandbackTest {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(
                 "m", "s", relay, Fleet(relay, appScope), appScope, cache = cache, background = dispatcher, drafts = drafts,
-                compress = { check(it.contentEquals(png)); jpeg }, onNotice = { notices.trySend(it) },
+                compress = { if (it.contentEquals(png)) jpeg else it }, onNotice = { notices.trySend(it) },
             ) as T
         })[ChatViewModel::class.java]
         pageJobs += vm.viewModelScope.coroutineContext[Job]!!
@@ -176,7 +190,7 @@ class HandbackTest {
         })
     }
 
-    @Test fun oneMissingPictureQueriesAndLeavesPendingTextOnTheComputer() = runTest(dispatcher) {
+    @Test fun missingPictureKeepsThePendingClaimThroughRestartAndConfirmsWhenComplete() = runTest(dispatcher) {
         offer(pictures)
         relay.on(Method.CHAT_IMAGE) {
             if (it.decode(ChatImageRequest.serializer()).id == "jpg") image("image/jpeg", jpeg)
@@ -184,13 +198,25 @@ class HandbackTest {
         }
         answer(HandbackResult.PENDING)
         val (_, vm) = page()
+        until { relay.sent(Method.CHAT_COMMANDS).isNotEmpty() }
         vm.interrupt()
         assertEquals("原话还在电脑输入框里", message(vm))
-        assertEquals(true, claims().single().query)
-        assertTrue(drafts.handbacks("m", "s").isEmpty())
+        val query = claims().single()
+        assertEquals(true, query.query)
+        assertEquals(query.claim, drafts.handbacks("m", "s").singleOrNull()?.claim)
         assertEquals("", drafts.draft("m", "s").first())
         assertTrue(vm.state.value.attachments.isEmpty())
         assertEquals(listOf(item), vm.state.value.items)
+
+        restartApp()
+        open(pictures, items = listOf(item))
+        serveImages()
+        answer(HandbackResult.TAKEN)
+        val (_, reopened) = page()
+        assertEquals(2, restore(reopened, original.text).attachments.size)
+        assertEquals(listOf(query, query.copy(query = null)), claims())
+        assertEquals(original.text, draft(original.text))
+        assertTrue(drafts.handbacks("m", "s").isEmpty())
     }
 
     @Test fun disconnectAfterInterruptFindsTheOfferOnReopen() = runTest(dispatcher) {
@@ -271,7 +297,7 @@ class HandbackTest {
         drafts.set("m", "s", "手机上写了一句")
         val (_, vm) = page()
         vm.interrupt()
-        assertEquals("原话还在电脑输入框里", message(vm))
+        assertEquals("这条原话已经处理过了", message(vm))
         assertEquals("手机上写了一句", drafts.draft("m", "s").first())
         assertEquals(listOf(item), vm.state.value.items)
         assertTrue(drafts.handbacks("m", "s").isEmpty())
@@ -291,7 +317,7 @@ class HandbackTest {
         eventually { winner.await() }
         val (_, b) = page(ChatCache(), other)
         restore(a, original.text)
-        assertEquals("原话还在电脑输入框里", message(b))
+        assertEquals("这条原话已经处理过了", message(b))
         assertEquals("另一台正在打字", other.draft("m", "s").first())
         assertEquals(2, claims().map { it.claim }.distinct().size)
     }
@@ -376,6 +402,192 @@ class HandbackTest {
         assertEquals(original.text, draft(original.text))
     }
 
+    @Test fun notDeliveredConfirmsAtMostFourTimesAndKeepsTheRecord() = runTest(dispatcher) {
+        val attempts = mutableListOf<Long>()
+        relay.on(Method.CHAT_HANDBACK) {
+            if (it.decode(ChatHandbackRequest.serializer()).query == true) result(HandbackResult.PENDING)
+            else {
+                attempts += testScheduler.currentTime
+                throw RemoteException(ErrorCode.NOT_DELIVERED, "没能清空电脑上的输入框")
+            }
+        }
+        val (_, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        vm.interrupt()
+        assertEquals("未确认交还，可重新打开会话核对", vm.messages.first())
+        assertEquals(List(3) { 2_000L }, attempts.zipWithNext { a, b -> b - a })
+        assertEquals(List(4) { listOf(null, true) }.flatten(), claims().map { it.query })
+        assertEquals(claims().first().claim, drafts.handbacks("m", "s").single().claim)
+        assertEquals(1, claims().map { it.claim }.distinct().size)
+        assertTrue(relay.sent(Method.CHAT_SEND).isEmpty())
+    }
+
+    @Test fun aLostQueryLeavesTheSameRecordForReopen() = runTest(dispatcher) {
+        relay.on(Method.CHAT_HANDBACK) {
+            if (it.decode(ChatHandbackRequest.serializer()).query == true) throw NotConnectedException()
+            throw RemoteException(ErrorCode.NOT_DELIVERED, "没能清空电脑上的输入框")
+        }
+        val (store, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        vm.interrupt()
+        until { claims().size == 2 }
+        assertEquals(listOf(null, true), claims().map { it.query })
+        assertEquals(claims().first().claim, drafts.handbacks("m", "s").single().claim)
+        store.clear()
+        answer(HandbackResult.TAKEN)
+        val (_, reopened) = page()
+        restore(reopened, original.text)
+        assertEquals(List(3) { claims().first().claim }, claims().map { it.claim })
+    }
+
+    @Test fun overflowingAttachmentsDoNotClaimOrQueryAndCanBeRetriedOnReopen() = runTest(dispatcher) {
+        val image = ByteArray(6 shl 20)
+        relay.on(Method.CHAT_IMAGE) {
+            if (it.decode(ChatImageRequest.serializer()).id == "png") throw RemoteException(ErrorCode.INTERNAL, "图未取到")
+            image("image/jpeg", image)
+        }
+        offer(pictures)
+        val (store, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        vm.addImage("已有.jpg", image.size.toLong()) { image }
+        val attached = eventually { vm.state.first { it.attachments.isNotEmpty() } }.attachments.single()
+        vm.interrupt()
+        assertEquals("附件放不下，原话还在电脑上，删掉一些附件后重新打开会话", message(vm))
+        assertTrue(claims().isEmpty())
+        val record = drafts.handbacks("m", "s").single()
+        vm.removeImage(attached.id)
+        store.clear()
+        relay.on(Method.CHAT_IMAGE) {
+            image("image/jpeg", if (it.decode(ChatImageRequest.serializer()).id == "jpg") image else jpeg)
+        }
+        val (_, reopened) = page()
+        assertEquals(listOf(image.size, jpeg.size), restore(reopened, original.text).attachments.map { it.jpeg.size })
+        assertEquals(record.claim, claims().single().claim)
+        assertNull(claims().single().query)
+    }
+
+    @Test fun inFlightHandbackReservesCapacityEvenOnAReopenedPage() = runTest(dispatcher) {
+        val image = ByteArray(6 shl 20)
+        val confirm = CompletableDeferred<Unit>()
+        offer(original.copy(images = listOf(HandbackImage("jpg", "image/jpeg"))))
+        relay.on(Method.CHAT_IMAGE) { image("image/jpeg", image) }
+        relay.on(Method.CHAT_HANDBACK) { confirm.await(); result(HandbackResult.TAKEN) }
+        val (store, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        vm.interrupt()
+        until { claims().size == 1 }
+        store.clear()
+        val (_, reopened) = page()
+        reopened.addImage("太大.jpg", image.size.toLong()) { image }
+        val rejected = eventually { reopened.state.first { it.attachError != null || it.attachments.isNotEmpty() } }
+        assertTrue(rejected.attachments.isEmpty())
+        assertEquals("图片加起来超过 11 MB，太大.jpg 没有添加", rejected.attachError)
+        val fits = ByteArray((ChatLimits.MAX_IMAGES_TOTAL_BYTES - image.size).toInt())
+        reopened.addImage("放得下.jpg", fits.size.toLong()) { fits }
+        eventually { reopened.state.first { it.attachments.isNotEmpty() } }
+        confirm.complete(Unit)
+        assertEquals(listOf("放得下.jpg", "jpg"), restore(reopened, original.text).attachments.map { it.name })
+        assertEquals(1, claims().size)
+    }
+
+    @Test fun failedSendKeepsItsPictureWhileHandbackReservesSpace() = failedSendKeepsItsPicture(leavePage = false)
+    @Test fun failedSendKeepsItsPictureForTheNextPageWhileHandbackReservesSpace() = failedSendKeepsItsPicture(leavePage = true)
+
+    private fun failedSendKeepsItsPicture(leavePage: Boolean) = runTest(dispatcher) {
+        val bytes = ByteArray(6 shl 20)
+        val send = CompletableDeferred<Unit>()
+        val confirm = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_SEND) { send.await(); throw RemoteException(ErrorCode.NOT_DELIVERED, "没送达") }
+        offer(original.copy(images = listOf(HandbackImage("jpg", "image/jpeg"))))
+        relay.on(Method.CHAT_IMAGE) { image("image/jpeg", bytes) }
+        relay.on(Method.CHAT_HANDBACK) { confirm.await(); result(HandbackResult.TAKEN) }
+        val (store, vm) = page()
+        until { relay.sent(Method.CHAT_COMMANDS).isNotEmpty() }
+        vm.addImage("发失败的.jpg", bytes.size.toLong()) { bytes }
+        eventually { vm.state.first { it.attachments.isNotEmpty() } }
+        assertTrue(vm.send("发失败的消息"))
+        until { relay.sent(Method.CHAT_SEND).size == 1 }
+        vm.interrupt()
+        until { claims().size == 1 }
+        if (leavePage) store.clear()
+
+        send.complete(Unit)
+        draft("发失败的消息")
+        val active = if (leavePage) page().second else vm
+        val returned = restore(active, "发失败的消息")
+        assertEquals(listOf("发失败的.jpg"), returned.attachments.map { it.name })
+        assertNull(returned.attachError)
+
+        confirm.complete(Unit)
+        val taken = restore(active, "发失败的消息\n${original.text}")
+        assertEquals(listOf("发失败的.jpg"), taken.attachments.map { it.name })
+        assertEquals("图没能找回", taken.attachError)
+    }
+
+    @Test fun aVoidSettlesTheAwaitingSendAndLeavesNewTypingAlone() = runTest(dispatcher) {
+        val send = CompletableDeferred<Unit>()
+        val claim = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_SEND) { send.await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
+        relay.on(Method.CHAT_HANDBACK) { claim.await(); result(HandbackResult.VOID) }
+        val (store, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        assertTrue(vm.send(original.text))
+        until { relay.sent(Method.CHAT_SEND).isNotEmpty() }
+        vm.interrupt()
+        until { claims().size == 1 }
+        vm.typed("后来打的字")
+        claim.complete(Unit)
+        assertEquals("这条原话已经处理过了", message(vm))
+        assertTrue(vm.state.value.outgoing.isEmpty())
+        send.complete(Unit)
+        store.clear()
+        val (_, reopened) = page()
+        restore(reopened, "后来打的字")
+        assertEquals("后来打的字", drafts.draft("m", "s").first())
+    }
+
+    @Test fun aVoidAfterProcessDeathRemovesOnlyThePersistedSendPrefix() = runTest(dispatcher) {
+        relay.on(Method.CHAT_SEND) { CompletableDeferred<Unit>().await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
+        relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
+        val (store, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        assertTrue(vm.send(original.text))
+        until { relay.sent(Method.CHAT_SEND).isNotEmpty() }
+        vm.interrupt()
+        until { claims().size == 1 }
+        vm.typed("后来打的字")
+        store.clear()
+        draft("${original.text}\n后来打的字")
+        restartApp()
+        answer(HandbackResult.VOID)
+        val (secondStore, second) = page()
+        assertEquals("这条原话已经处理过了", message(second))
+        secondStore.clear()
+        val (_, reopened) = page()
+        restore(reopened, "后来打的字")
+        assertEquals("后来打的字", drafts.draft("m", "s").first())
+    }
+
+    @Test fun pictureOnlyHandbackFetchesTheOfferedImageInsteadOfTheLocalSend() = runTest(dispatcher) {
+        val offered = byteArrayOf(4, 5, 6)
+        offer(Handback("other", "", listOf(HandbackImage("other-image", "image/jpeg"))))
+        relay.on(Method.CHAT_IMAGE) { image("image/jpeg", offered) }
+        val send = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_SEND) { send.await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
+        val (_, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        vm.addImage("local.jpg", 3) { byteArrayOf(1, 2, 3) }
+        eventually { vm.state.first { it.attachments.isNotEmpty() } }
+        assertTrue(vm.send(""))
+        until { relay.sent(Method.CHAT_SEND).isNotEmpty() }
+        vm.interrupt()
+        val state = eventually { vm.state.first { it.attachments.isNotEmpty() } }
+        assertArrayEquals(offered, state.attachments.single().jpeg)
+        assertEquals("other-image", relay.sent(Method.CHAT_IMAGE).single().decode(ChatImageRequest.serializer()).id)
+        assertEquals(1, state.outgoing.size)
+        send.complete(Unit)
+    }
+
     @Test fun successiveInterruptsKeepTheOlderRecordEvenWhenOpenOnlyAdvertisesTheNewOne() = runTest(dispatcher) {
         relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
         val (_, vm) = page()
@@ -443,7 +655,7 @@ class HandbackTest {
             result(if (it.decode(ChatHandbackRequest.serializer()).id == original.id) HandbackResult.VOID else HandbackResult.TAKEN)
         }
         val (_, again) = page()
-        assertEquals("原话还在电脑输入框里", message(again))
+        assertEquals("这条原话已经处理过了", message(again))
         assertEquals(next.text, draft(next.text))
         assertTrue(drafts.handbacks("m", "s").isEmpty())
     }
@@ -542,6 +754,7 @@ class HandbackTest {
     @Test fun longOriginalWithNoticeIsNotMovedAndLegacyRestoredStillAppends() = runTest(dispatcher) {
         relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse(notice = "原话还在电脑输入框里"))
         val (_, vm) = page()
+        eventually { vm.state.first { it.opened } }
         vm.typed("先补一句")
         vm.interrupt()
         assertEquals("原话还在电脑输入框里", message(vm))
@@ -551,5 +764,31 @@ class HandbackTest {
         relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse(restored = original.text))
         vm.interrupt()
         assertEquals("先补一句\n写一篇文章", draft("先补一句\n写一篇文章"))
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w390dp-h844dp")
+class HandbackRestorationTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun savedComposerDoesNotOverwriteAPrependedRewindOnDisk() = restoresDiskDraft("回溯的原话\n本来在写的话")
+
+    @Test fun savedComposerDoesNotOverwriteALaterHandbackOnDisk() = restoresDiskDraft("本来在写的话\n交还的原话")
+
+    private fun restoresDiskDraft(diskDraft: String) {
+        var state by mutableStateOf(ChatUiState(loading = false))
+        val drafts = mutableListOf<String>()
+        val activity = StateRestorationTester(compose)
+        activity.setContent {
+            ClaudercTheme(darkTheme = false) { ChatScreen(state, ChatActions(onDraft = { drafts += it })) }
+        }
+        val composer = compose.onNodeWithTag("composer")
+        composer.performTextInput("本来在写的话")
+        activity.emulateSavedInstanceStateRestore()
+        compose.runOnUiThread { state = state.copy(restore = Restore(1, diskDraft, initialText = diskDraft)) }
+        compose.waitForIdle()
+        assertEquals(diskDraft, composer.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertEquals(diskDraft, drafts.last())
     }
 }

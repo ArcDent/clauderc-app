@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -119,5 +120,28 @@ func TestBranches(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("branches = %+v\nwant %+v", got, want)
+	}
+}
+
+func TestBranchesListsOnlyOtherWorktrees(t *testing.T) {
+	dir := newRepo(t)
+	commitFile(t, dir, "base.txt", "base\n", "base")
+	worktree := filepath.Join(t.TempDir(), "other checkout")
+	git(t, dir, "worktree", "add", "-q", "-b", "feat-x", worktree)
+	git(t, dir, "branch", "free")
+	for _, tc := range []struct{ dir, want string }{{dir, "feat-x"}, {worktree, "main"}} {
+		res := New(Options{}).Handle(context.Background(), withBody(t, sampleRequest(t, "git.branches.req.json"), map[string]any{"dir": tc.dir}))
+		if res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		var body struct {
+			WorktreeBranches []string `json:"worktreeBranches"`
+		}
+		if err := json.Unmarshal(res.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(body.WorktreeBranches, []string{tc.want}) {
+			t.Errorf("branches at %s = %v, want [%s]", tc.dir, body.WorktreeBranches, tc.want)
+		}
 	}
 }

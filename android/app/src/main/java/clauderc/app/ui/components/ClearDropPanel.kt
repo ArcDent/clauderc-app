@@ -135,6 +135,7 @@ fun ClearDropPanel(
                 CompositionLocalProvider(
                     LocalOverlayActions provides true,
                     LocalMorphClose provides requestClose,
+                    LocalMorphClosing provides { closing },
                 ) {
                     content()
                 }

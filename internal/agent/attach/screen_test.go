@@ -160,17 +160,25 @@ func TestConfirmOpen(t *testing.T) {
 		t.Error("dialog not detected")
 	}
 	for name, screen := range map[string]string{
-		"title in a message":  "❯ 要不要 Switch model? 我拿不准\n\n  ⏸ manual mode on",
-		"title line only":     "⏺ 问题是\n  Switch model?\n\n❯ \n  ⏸ manual mode on",
-		"option line only":    "⏺ 屏幕上会写\n  1. Yes, switch to Opus 5.5\n❯ \n",
-		"option far below":    "  Switch model?\n" + strings.Repeat("⏺ 其他内容\n", 10) + "  1. Yes, switch to Opus 5.5\n",
-		"recorded prompt":     recorded(t, "mode-default"),
-		"recorded picker":     recorded(t, "picker"),
-		"recorded mode cycle": recorded(t, "mode-auto"),
+		"title in a message":    "❯ 要不要 Switch model? 我拿不准\n\n  ⏸ manual mode on",
+		"title line only":       "⏺ 问题是\n  Switch model?\n\n❯ \n  ⏸ manual mode on",
+		"option line only":      "⏺ 屏幕上会写\n  1. Yes, switch to Opus 5.5\n❯ \n",
+		"option far below":      "  Switch model?\n" + strings.Repeat("⏺ 其他内容\n", 10) + "  1. Yes, switch to Opus 5.5\n",
+		"recorded prompt":       recorded(t, "mode-default"),
+		"recorded picker":       recorded(t, "picker"),
+		"recorded mode cycle":   recorded(t, "mode-auto"),
+		"quoted above a prompt": dialog + "⏺ Edit file\n   Do you want to make this edit?\n   ❯ 1. Yes\n     2. No\n",
 	} {
 		if attach.ConfirmOpen(screen) {
 			t.Errorf("%s: dialog detected", name)
 		}
+	}
+	onNo := "   Switch model?\n\n     1. Yes, switch to Opus 5.5\n   ❯ 2. No, go back\n"
+	if !attach.ConfirmOpen(onNo) || attach.ConfirmSelected(onNo) {
+		t.Error("dialog with the cursor on No: want open, not selected")
+	}
+	if !attach.ConfirmSelected(dialog) {
+		t.Error("Yes cursor not taken as selected")
 	}
 }
 

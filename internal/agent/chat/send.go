@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -69,7 +70,7 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 		if h.opts.Waker == nil {
 			return protocol.ChatSendResponse{}, errStopped
 		}
-		h.handbacks.leaveInput(target, "", true, true)
+		h.leaveStoppedInput(target)
 		if err := h.opts.Waker.Wake(ctx, target.SessionID, h.hold); err != nil {
 			// A Waker failure with a protocol code, such as a working
 			// directory that is gone, tells the phone why.
@@ -262,6 +263,7 @@ func inputText(screen string) (string, bool) {
 type inputRegion struct {
 	body, hidden string
 	bash, closed bool
+	top, bottom  int
 }
 
 func (b inputRegion) empty() bool {
@@ -277,13 +279,12 @@ func inputBox(screen string) (inputRegion, bool) {
 			continue
 		}
 		if match := scrolledInput.FindStringSubmatch(lines[i]); match != nil {
-			for j, line := range lines[i+1:] {
-				if j > 0 && line != "" && strings.Trim(line, "─") == "" {
-					return inputRegion{body: strings.Join(lines[i+1:i+1+j], "\n"), hidden: match[1], closed: true}, true
-				}
-				if line != "" && !strings.HasPrefix(line, "  ") {
-					break
-				}
+			end := i + 1
+			for end < len(lines) && (lines[end] == "" || strings.HasPrefix(lines[end], "  ")) {
+				end++
+			}
+			if end == len(lines) || end > i+1 && strings.Trim(lines[end], "─") == "" {
+				return inputRegion{body: strings.Join(lines[i+1:end], "\n"), hidden: match[1], closed: end < len(lines), top: i, bottom: end}, true
 			}
 			continue
 		}
@@ -297,7 +298,7 @@ func inputBox(screen string) (inputRegion, bool) {
 			end++
 		}
 		body := strings.Join(append([]string{strings.ReplaceAll(rest, "\u00a0", " ")}, lines[i+2:end]...), "\n")
-		return inputRegion{body: body, bash: prompt == "!", closed: end < len(lines)}, true
+		return inputRegion{body: body, bash: prompt == "!", closed: end < len(lines), top: i, bottom: end}, true
 	}
 	return inputRegion{}, false
 }
@@ -318,23 +319,19 @@ func (h *Handler) prepareSend(t *attach.Term, target discovery.Target) error {
 	}
 	deadline := clearInputDeadline(v.Text())
 	box, _ := inputBox(v.Text())
-	input := box.body
-	if box.hidden != "" || box.bash {
-		input = ""
-	}
 	clear := t
-	matching := box.closed && h.handbacks.leaveInput(target, input, false, false)
+	matching := h.leaveInput(target, box, false)
 	if matching {
 		// If the original is cleared, keep its offer even if the send is canceled.
 		var cancel context.CancelFunc
 		clear, cancel = t.Detached(time.Until(deadline))
 		defer cancel()
 	}
-	if !clearInput(clear, deadline) {
+	if !clearInput(clear, deadline, nil) {
 		return errInputNotCleared
 	}
 	if matching {
-		h.handbacks.leaveInput(target, input, true, false)
+		h.leaveInput(target, box, true)
 	}
 	return nil
 }
@@ -343,23 +340,31 @@ func (h *Handler) prepareSend(t *attach.Term, target discovery.Target) error {
 // whether the operation has already started typing.
 func waitInput(t *attach.Term, missing error) (attach.View, error) {
 	t.WaitFor(func(screen string) bool {
-		if hasInputBox(screen) || attach.PickerOpen(screen) || attach.RewindShown(screen) || attach.ConfirmOpen(screen) {
-			return true
+		if box, ok := inputBox(screen); ok {
+			return box.closed
 		}
-		_, dialog := attach.ParseDialog(screen)
-		return dialog
+		return knownPanel(screen)
 	}, 500*time.Millisecond)
 	v := t.View()
 	return v, inputError(v, missing)
 }
 
+func knownPanel(screen string) bool {
+	if attach.PickerOpen(screen) || attach.RewindShown(screen) || attach.ConfirmOpen(screen) {
+		return true
+	}
+	_, dialog := attach.ParseDialog(screen)
+	return dialog
+}
+
 func inputError(v attach.View, missing error) error {
+	box, ok := inputBox(v.Text())
 	switch {
-	case v.Unreliable:
+	case v.Unreliable || ok && !box.closed:
 		return attach.ErrUnreliableScreen
 	case attach.PickerOpen(v.Text()):
 		return errPickerOpen
-	case !inputShown(v):
+	case !ok:
 		return missing
 	}
 	return nil
@@ -385,7 +390,13 @@ func sendInputKeys(t *attach.Term, steps []attach.Step, popped error) error {
 			return err
 		}
 		var err error
-		if string(step.Keys) == "\r" {
+		if i == 0 && bytes.HasPrefix(step.Keys, []byte("\x1b[200~")) {
+			var sent bool
+			sent, err = pressInput(t, step, popped, func(v attach.View) bool { return inputEmpty(v.Text()) })
+			if err == nil && !sent {
+				return errInputNotCleared
+			}
+		} else if string(step.Keys) == "\r" {
 			_, err = pressInput(t, step, popped, nil)
 		} else {
 			err = t.Send(steps[i : i+1])
@@ -398,7 +409,7 @@ func sendInputKeys(t *attach.Term, steps []attach.Step, popped error) error {
 }
 
 func inputWriteError(err error) error {
-	if err == nil || err == errPopped || err == errPickerOpen || errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall) {
+	if err == nil || err == errPopped || err == errInputNotCleared || err == errPickerOpen || errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall) {
 		return err
 	}
 	return &opError{protocol.CodeInternal, "向会话输入消息失败，请重试"}
