@@ -146,7 +146,18 @@ fun CreateSessionMorphPanel(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    MorphOverlay(onDismiss = onClose, anchor = anchor, fromTop = true, tall = true, tag = "inkCreateMorph", onClosing = onClosing) {
+    var panelClosing by remember { mutableStateOf(false) }
+    MorphOverlay(
+        onDismiss = onClose,
+        anchor = anchor,
+        fromTop = true,
+        tall = true,
+        tag = "inkCreateMorph",
+        onClosing = {
+            panelClosing = true
+            onClosing()
+        },
+    ) {
         val close = LocalMorphClose.current
         val closing = LocalMorphClosing.current
         val latestCreatedDone by rememberUpdatedState(onCreatedDone)
@@ -202,7 +213,7 @@ fun CreateSessionMorphPanel(
             }
         }
     }
-    TrustSheetHost(state.untrusted, state.trusting, onTrust, onDismissTrust)
+    TrustSheetHost(if (panelClosing) null else state.untrusted, state.trusting, onTrust, onDismissTrust)
 }
 
 @Composable

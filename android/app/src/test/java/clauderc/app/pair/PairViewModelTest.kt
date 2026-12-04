@@ -145,4 +145,31 @@ class PairViewModelTest {
             appScope.cancel()
         }
     }
+
+    @Test fun clearingAfterSuccessReportsTheNoticeOnceAndNeverRepeats() = runTest {
+        for (known in listOf(false, true)) {
+            for (reportBeforeClear in listOf(false, true)) {
+                val notices = mutableListOf<String>()
+                val store = androidx.lifecycle.ViewModelStore()
+                val vm = androidx.lifecycle.ViewModelProvider(store, object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = PairViewModel(
+                        api = { _, _ -> PairResult.Paired(PairResponse("d-9", "tok-9")) },
+                        deviceName = "Pixel 9",
+                        onPaired = {},
+                        paired = { if (known) setOf("wss://relay.example.com") else emptySet() },
+                        onNotice = { notices += it },
+                    ) as T
+                })[PairViewModel::class.java]
+                vm.onScanned(qr)
+                assertTrue(notices.isEmpty())
+                if (reportBeforeClear) vm.reportSuccessWhileClosing()
+                store.clear()
+                val expected = if (known) "relay.example.com 上的目标机已经都在列表里" else "已配对 relay.example.com"
+                assertEquals("reported on clear (known=$known reportBeforeClear=$reportBeforeClear)", listOf(expected), notices)
+                vm.reportSuccessWhileClosing()
+                assertEquals("not repeated (known=$known reportBeforeClear=$reportBeforeClear)", listOf(expected), notices)
+            }
+        }
+    }
 }

@@ -115,5 +115,8 @@ class PairViewModel(
         cleared = true
     }
 
-    override fun onCleared() = leave()
+    override fun onCleared() {
+        leave()
+        reportSuccessWhileClosing()
+    }
 }

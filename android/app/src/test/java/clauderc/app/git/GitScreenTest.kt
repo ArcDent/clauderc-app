@@ -1,5 +1,7 @@
 package clauderc.app.git
 
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -7,7 +9,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,22 +18,49 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.protocol.Commit
 import clauderc.app.protocol.CommitFile
 import clauderc.app.protocol.Edge
+import clauderc.app.protocol.DirBusyResponse
+import clauderc.app.protocol.DirsRecentResponse
 import clauderc.app.protocol.FileChange
 import clauderc.app.protocol.FileStatus
 import clauderc.app.protocol.GitDiffResponse
+import clauderc.app.protocol.GitBranchesResponse
+import clauderc.app.protocol.GitCommitResponse
+import clauderc.app.protocol.GitLogResponse
+import clauderc.app.protocol.GitPushRequest
+import clauderc.app.protocol.GitSwitchRequest
 import clauderc.app.protocol.GitShowResponse
 import clauderc.app.protocol.GitStatusResponse
+import clauderc.app.protocol.ErrorCode
+import clauderc.app.protocol.Method
+import clauderc.app.protocol.MachinesListResponse
+import clauderc.app.protocol.RemoteBranch
 import clauderc.app.protocol.Ref
 import clauderc.app.protocol.RefKind
 import clauderc.app.testing.T0
+import clauderc.app.testing.FakeRelay
+import clauderc.app.testing.decode
+import clauderc.app.testing.machine
+import clauderc.app.testing.mount
+import clauderc.app.testing.recreateDuringClose
 import androidx.compose.ui.graphics.Color
+import clauderc.app.data.Fleet
 import clauderc.app.data.UiStyle
+import clauderc.app.net.RemoteException
 import clauderc.app.ui.theme.ClaudercTheme
 import clauderc.app.ui.theme.InkDarkColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,7 +72,7 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w390dp-h844dp")
 class GitScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val status = GitStatusResponse(
         branch = "dev", upstream = "origin/dev", ahead = 2, behind = 0,
@@ -96,7 +125,7 @@ class GitScreenTest {
 
     @Test fun statusGroupsFilesAndSupportsBulkAndSingleStageOps() {
         val ops = mutableListOf<GitOp>()
-        show(base.copy(tab = GitTab.Status), GitActions(onRequest = { ops += it }))
+        show(base.copy(tab = GitTab.Status), GitActions(onRequest = { op, _ -> ops += op }))
         compose.onNodeWithText("拉取").assertIsDisplayed()
         compose.onNodeWithText("推送 2").assertIsDisplayed()
         compose.onNodeWithText("已暂存 · 1").assertIsDisplayed()
@@ -144,6 +173,86 @@ class GitScreenTest {
         show(base.copy(tab = GitTab.Status, confirm = GitConfirm.Upstream("/Users/me/github/clauderc-app", "feat-x")))
         compose.onNodeWithText("feat-x 还没有上游").assertIsDisplayed()
         compose.onNode(hasText("origin/feat-x", substring = true)).assertIsDisplayed()
+    }
+
+    @Test fun gitConfirmationsSendOnceAfterRecreationAndCancelDoesNotSend() {
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val relay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac"))))
+            respond(Method.DIRS_RECENT, DirsRecentResponse.serializer(), DirsRecentResponse(base.dirs))
+            respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status)
+            respond(Method.GIT_LOG, GitLogResponse.serializer(), GitLogResponse())
+            respond(Method.GIT_BRANCHES, GitBranchesResponse.serializer(), GitBranchesResponse("dev", listOf("dev", "main"), listOf(RemoteBranch("origin", "feat"))))
+            respond(Method.GIT_COMMIT, GitCommitResponse.serializer(), GitCommitResponse("abcd1234"))
+            on(Method.GIT_PUSH) {
+                if (!it.decode(GitPushRequest.serializer()).setUpstream) throw RemoteException(ErrorCode.NEEDS_CONFIRMATION, "没有上游")
+                JsonObject(emptyMap())
+            }
+        }
+        val dir = requireNotNull(base.dir)
+        val vm = GitViewModel("m-1", dir, relay, Fleet(relay, scope), appScope = scope)
+        var style by mutableStateOf(UiStyle.Ink)
+        fun mount() = compose.mount {
+            val state by vm.state.collectAsState()
+            ClaudercTheme(darkTheme = false, style = style) {
+                GitScreen(
+                    state, GitActions(
+                        onLoadBranches = vm::loadBranches, onRequest = vm::request,
+                        onConfirm = vm::confirm, onDismissConfirm = vm::dismissConfirm, onMessage = vm::setMessage,
+                        onPickDir = vm::setDir,
+                    ),
+                )
+            }
+        }
+        fun rotateAfter(click: () -> Unit) {
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            click()
+            compose.recreateDuringClose()
+            mount()
+        }
+        try {
+            vm.setTab(GitTab.Status)
+            mount()
+            compose.waitUntil(5_000) { vm.state.value.status != null }
+            compose.onNodeWithTag("inkMachinePill").performClick()
+            rotateAfter { compose.onNodeWithText("notes").performClick() }
+            assertEquals("/Users/me/notes", vm.state.value.dir)
+            compose.runOnUiThread { vm.setDir(dir) }
+            relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(false))
+            for (branch in listOf("main", "origin/feat")) {
+                compose.onNodeWithText("dev").performClick()
+                rotateAfter { compose.onNodeWithText(branch).performClick() }
+            }
+            assertEquals(listOf(GitSwitchRequest(dir, "main"), GitSwitchRequest(dir, "feat")), relay.sent(Method.GIT_SWITCH).map { it.decode(GitSwitchRequest.serializer()) })
+
+            for ((i, look) in UiStyle.entries.withIndex()) {
+                compose.runOnUiThread { style = look }
+                compose.onNodeWithTag("gitCommitBar").performClick()
+                compose.onNodeWithTag("commitMessageInput").performTextInput("修复重连")
+                rotateAfter { compose.onNodeWithTag("commitSubmitButton").performClick() }
+                assertEquals("commit in $look", i + 1, relay.sent(Method.GIT_COMMIT).size)
+            }
+            compose.runOnUiThread { style = UiStyle.Ink }
+
+            compose.onNodeWithText("推送 2").performClick()
+            rotateAfter { compose.onNodeWithText("推送").performClick() }
+            assertEquals(listOf(false, true), relay.sent(Method.GIT_PUSH).map { it.decode(GitPushRequest.serializer()).setUpstream })
+
+            relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(true))
+            compose.onNodeWithText("拉取").performClick()
+            rotateAfter { compose.onNodeWithText("仍然拉取").performClick() }
+            assertEquals(1, relay.sent(Method.GIT_PULL).size)
+            compose.onNodeWithText("仍然拉取").assertDoesNotExist()
+            assertEquals("已拉取", runBlocking { withTimeout(5_000) { vm.messages.first { it == "已拉取" } } })
+
+            compose.onNodeWithText("拉取").performClick()
+            rotateAfter { compose.onNodeWithText("取消").performClick() }
+            assertEquals(1, relay.sent(Method.GIT_PULL).size)
+        } finally {
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
     }
 
     @Test fun fileStageActionsAreDisabledWhileAWriteIsRunning() {
@@ -519,7 +628,7 @@ class GitScreenTest {
                     uiState,
                     GitActions(
                         onMessage = { uiState = uiState.copy(message = it) },
-                        onRequest = { ops += it },
+                        onRequest = { op, _ -> ops += op },
                     ),
                 )
             }

@@ -394,7 +394,7 @@ class OverlayExitTest {
                     state,
                     GitActions(
                         onPickDir = { picked += it },
-                        onRequest = { ops += it },
+                        onRequest = { op, _ -> ops += op },
                         onConfirm = { confirmed++; state = state.copy(confirm = null) },
                         onDismissConfirm = { dismissedConfirm++; state = state.copy(confirm = null) },
                         onDismissFailure = { dismissedFailure++; state = state.copy(failure = null) },

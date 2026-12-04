@@ -24,7 +24,11 @@ import clauderc.app.protocol.GitStatusResponse
 import clauderc.app.protocol.GitSwitchRequest
 import clauderc.app.protocol.Method
 import clauderc.app.protocol.SessionState
+import clauderc.app.ui.baseName
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -35,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -98,6 +103,8 @@ class GitViewModel(
     private val relay: Relay,
     private val fleet: Fleet,
     private val onDirChosen: (String) -> Unit = {},
+    private val appScope: CoroutineScope,
+    private val onNotice: (String) -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(GitUiState(dir = initialDir))
     val state: StateFlow<GitUiState> = _state.asStateFlow()
@@ -117,12 +124,18 @@ class GitViewModel(
 
     /** True once the current directory's status and log loaded (or it was confirmed not a repo). */
     private var loadedRepo = false
+    private var pageVisible: () -> Boolean = { true }
+    private var cleared = false
+    private val onPage get() = !cleared && pageVisible()
+    private val online = gitMachineOnline(relay, fleet, machineId)
+
+    internal fun setPageVisibility(visible: () -> Boolean) { pageVisible = visible }
+
+    override fun onCleared() { cleared = true }
 
     init {
         viewModelScope.launch {
-            combine(relay.stateOf(machineId), fleet.machines) { conn, machines ->
-                conn == ConnectionState.Connected && machines?.firstOrNull { it.id == machineId }?.online != false
-            }.distinctUntilChanged().collect { online ->
+            online.distinctUntilChanged().collect { online ->
                 if (!online) return@collect
                 if (!loadedDirs && !loadingDirs) loadDirs()
                 if (_state.value.dir != null && !loadedRepo && !_state.value.loading) refresh()
@@ -186,11 +199,13 @@ class GitViewModel(
             } catch (e: RemoteException) {
                 if (n != refreshes) return@launch
                 if (e.code == ErrorCode.NOT_GIT_REPO) loadedRepo = true
+                if (e.code == ErrorCode.MACHINE_OFFLINE) loadedRepo = false
                 _state.update { it.copy(loading = false, notRepo = e.code == ErrorCode.NOT_GIT_REPO) }
-                if (e.code != ErrorCode.NOT_GIT_REPO) _messages.send(e.message ?: "读不到 git 状态")
+                if (e.code != ErrorCode.NOT_GIT_REPO && e.code != ErrorCode.MACHINE_OFFLINE) _messages.send(e.message ?: "读不到 git 状态")
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
                 if (n != refreshes) return@launch
+                if (e is IOException) loadedRepo = false
                 _state.update { it.copy(loading = false) }
             }
             _state.update { if (it.dir == dir) it.copy(busySession = busySessionName(dir)) else it }
@@ -232,84 +247,114 @@ class GitViewModel(
     }
 
     /** Runs a write operation, asking first when a session is working in the directory or dir.busy fails. */
-    fun request(op: GitOp) {
+    fun request(op: GitOp, dir: String? = _state.value.dir) {
+        if (dir == null) return
         if ((op is GitOp.StageAll && op.paths.isEmpty()) || (op is GitOp.UnstageAll && op.paths.isEmpty())) return
-        val before = _state.getAndUpdate { if (it.dir == null || it.running) it else it.copy(running = true) }
-        val dir = before.dir ?: return
+        val before = _state.getAndUpdate { if (it.running) it else it.copy(running = true) }
         if (before.running) return
         val queued = if (op is GitOp.Push && op.branch.isEmpty()) op.copy(branch = before.status?.branch.orEmpty()) else op
-        viewModelScope.launch {
-            // Null when the check failed, the phone's own request timeout included.
-            val busy = runCatching {
+        appScope.launch(Dispatchers.Main.immediate) {
+            val busy = try {
                 relay.call(Method.DIR_BUSY, machineId, DirRequest(dir), DirRequest.serializer(), DirBusyResponse.serializer()).busy
-            }.getOrNull()
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                null
+            }
             if (busy == false) {
                 run(queued, dir)
             } else {
                 _state.update { it.copy(running = false, confirm = GitConfirm.Busy(dir, queued, busySessionName(dir), unsure = busy == null)) }
+                if (!onPage) onNotice("还没${queued.verb}：${baseName(dir)}，${busyTitle(busy == null)}")
             }
         }
     }
 
     /** The user confirmed the dialog. */
-    fun confirm() {
-        val before = _state.getAndUpdate { if (it.confirm == null || it.running) it else it.copy(confirm = null, running = true) }
-        if (before.running) return
-        when (val c = before.confirm) {
+    fun confirm(expected: GitConfirm? = _state.value.confirm) {
+        if (expected == null) return
+        val before = _state.getAndUpdate { if (it.confirm !== expected || it.running) it else it.copy(confirm = null, running = true) }
+        if (before.running || before.confirm !== expected) return
+        when (val c = expected) {
             is GitConfirm.Busy -> run(c.op, c.dir)
             is GitConfirm.Upstream -> run(GitOp.Push(setUpstream = true, branch = c.branch), c.dir)
-            null -> Unit
         }
     }
 
     private fun run(op: GitOp, dir: String) {
-        _state.update { it.copy(running = true, confirm = null) }
-        viewModelScope.launch {
+        appScope.launch(Dispatchers.Main.immediate) {
+            var unknown = false
+            fun success(message: String? = null) {
+                if (!onPage) onNotice("${op.verb}成功：${baseName(dir)}")
+                else message?.let { _messages.trySend(it) }
+            }
             try {
                 when (op) {
-                    is GitOp.Stage -> relay.call(Method.GIT_STAGE, machineId, GitPathRequest(dir, op.path), GitPathRequest.serializer(), Empty.serializer())
-                    is GitOp.Unstage -> relay.call(Method.GIT_UNSTAGE, machineId, GitPathRequest(dir, op.path), GitPathRequest.serializer(), Empty.serializer())
+                    is GitOp.Stage -> {
+                        relay.call(Method.GIT_STAGE, machineId, GitPathRequest(dir, op.path), GitPathRequest.serializer(), Empty.serializer())
+                        success()
+                    }
+                    is GitOp.Unstage -> {
+                        relay.call(Method.GIT_UNSTAGE, machineId, GitPathRequest(dir, op.path), GitPathRequest.serializer(), Empty.serializer())
+                        success()
+                    }
                     is GitOp.StageAll -> {
                         for (path in op.paths) {
                             relay.call(Method.GIT_STAGE, machineId, GitPathRequest(dir, path), GitPathRequest.serializer(), Empty.serializer())
                         }
-                        _messages.send("已全部暂存")
+                        success("已全部暂存")
                     }
                     is GitOp.UnstageAll -> {
                         for (path in op.paths) {
                             relay.call(Method.GIT_UNSTAGE, machineId, GitPathRequest(dir, path), GitPathRequest.serializer(), Empty.serializer())
                         }
-                        _messages.send("已全部取消暂存")
+                        success("已全部取消暂存")
                     }
                     is GitOp.Commit -> {
                         val res = relay.call(Method.GIT_COMMIT, machineId, GitCommitRequest(dir, op.message.trim()), GitCommitRequest.serializer(), GitCommitResponse.serializer())
-                        _state.update { if (it.dir == dir) it.copy(message = "") else it }
-                        _messages.send("已提交 ${res.hash.take(7)}")
+                        if (!cleared) _state.update { if (it.dir == dir) it.copy(message = "") else it }
+                        success("已提交 ${res.hash.take(7)}")
                     }
                     GitOp.Pull -> {
                         relay.call(Method.GIT_PULL, machineId, DirRequest(dir), DirRequest.serializer(), Empty.serializer())
-                        _messages.send("已拉取")
+                        success("已拉取")
                     }
                     is GitOp.Push -> {
                         relay.call(Method.GIT_PUSH, machineId, GitPushRequest(dir, op.setUpstream), GitPushRequest.serializer(), Empty.serializer())
-                        _messages.send("已推送")
+                        success("已推送")
                     }
                     is GitOp.Switch -> {
                         relay.call(Method.GIT_SWITCH, machineId, GitSwitchRequest(dir, op.branch), GitSwitchRequest.serializer(), Empty.serializer())
-                        _messages.send("已切换到 ${op.branch}")
+                        success("已切换到 ${op.branch}")
                     }
                 }
-            } catch (e: RemoteException) {
-                if (op is GitOp.Push && e.code == ErrorCode.NEEDS_CONFIRMATION) {
-                    _state.update { it.copy(running = false, confirm = GitConfirm.Upstream(dir, op.branch.ifEmpty { if (it.dir == dir) it.status?.branch.orEmpty() else "" })) }
-                    return@launch
-                }
-                _state.update { it.copy(failure = failureOf(op, e.code, e.message.orEmpty())) }
             } catch (e: Exception) {
-                _state.update { it.copy(failure = GitFailure("${op.verb}失败", null, command(op), e.message.orEmpty())) }
+                when {
+                    e is RemoteException && e.code == ErrorCode.NEEDS_CONFIRMATION && op is GitOp.Push && onPage -> {
+                        _state.update { it.copy(running = false, confirm = GitConfirm.Upstream(dir, op.branch)) }
+                        return@launch
+                    }
+                    gitResultUnknown(e) -> {
+                        unknown = true
+                        if (onPage) _messages.trySend(UnknownGitResult)
+                        else onNotice("${op.verb}：${baseName(dir)}，$UnknownGitResult")
+                    }
+                    e is CancellationException -> throw e
+                    else -> {
+                        val failure = failureOf(op, (e as? RemoteException)?.code.orEmpty(), e.message.orEmpty())
+                        if (onPage) _state.update { it.copy(failure = failure) }
+                        else onNotice("${failure.title}：${baseName(dir)}${failure.output.lineSequence().firstOrNull { it.isNotBlank() }?.let { "，$it" }.orEmpty()}")
+                    }
+                }
             }
+            if (cleared) return@launch
             _state.update { it.copy(running = false) }
-            if (_state.value.dir == dir) refresh()
+            if (_state.value.dir != dir) return@launch
+            if (unknown) {
+                viewModelScope.launch {
+                    online.first { it }
+                    if (_state.value.dir == dir) refresh()
+                }
+            } else refresh()
         }
     }
 
@@ -319,6 +364,16 @@ class GitViewModel(
         return s?.let { clauderc.app.sessions.display(it) }
     }
 }
+
+internal const val UnknownGitResult = "结果未知，已重新读取"
+
+internal fun gitResultUnknown(e: Exception) =
+    e is TimeoutCancellationException || e is IOException || e is RemoteException && e.code == ErrorCode.MACHINE_OFFLINE
+
+internal fun gitMachineOnline(relay: Relay, fleet: Fleet, machineId: String) =
+    combine(relay.stateOf(machineId), fleet.machines) { conn, machines ->
+        conn == ConnectionState.Connected && (machines == null || machines.any { it.id == machineId && it.online })
+    }
 
 /** The git command line from design D9, shown above the raw output; null where D9 does not fix one. */
 fun command(op: GitOp): String? = when (op) {

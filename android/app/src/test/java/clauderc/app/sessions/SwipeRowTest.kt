@@ -1,5 +1,6 @@
 package clauderc.app.sessions
 
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -13,9 +14,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeDown
 import androidx.lifecycle.viewModelScope
@@ -40,7 +44,9 @@ import clauderc.app.testing.FakeRelay
 import clauderc.app.testing.branchSessions
 import clauderc.app.testing.decode
 import clauderc.app.testing.machine
+import clauderc.app.testing.mount
 import clauderc.app.testing.profileNames
+import clauderc.app.testing.recreateDuringClose
 import clauderc.app.testing.sampleSessions
 import clauderc.app.testing.session
 import clauderc.app.net.RemoteException
@@ -68,6 +74,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertFalse
 import kotlin.math.abs
@@ -80,7 +88,7 @@ import kotlin.math.abs
 @Config(qualifiers = "w390dp-h1400dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SwipeRowTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val tmp = org.junit.rules.TemporaryFolder()
 
     private val opened = mutableListOf<String>()
@@ -620,6 +628,223 @@ class SwipeRowTest {
             compose.onNodeWithText("这台目标机的程序还不支持删除档位").assertIsDisplayed()
             compose.onNodeWithText(id).assertIsDisplayed()
             button.assertIsDisplayed()
+        }
+    }
+
+    @Test fun confirmAndRenameDialogsCloseWhenMachineChangesWithoutSendingToEither() {
+        val m1 = machine("m-1", "工作室 Mac mini")
+        val m2 = machine("m-2", "家里的 iMac")
+        val list = sampleSessions.copy(
+            sessions = sampleSessions.sessions.filter { it.id in setOf("s-work", "s-stop") },
+        )
+        val groups = groupSessions(list, emptyMap())
+        var currentMachine by mutableStateOf(m1)
+        var switchAsk by mutableStateOf<BranchSwitch?>(null)
+        val forgotten = mutableListOf<Pair<String, String>>()
+        val removedByMachine = mutableListOf<Pair<String, String>>()
+        val stoppedByMachine = mutableListOf<Pair<String, String>>()
+        val renamedByMachine = mutableListOf<Pair<String, String>>()
+        val switchedByMachine = mutableListOf<String>()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                SessionsScreen(
+                    state = SessionsUiState(currentMachine, groups, switchAsk = switchAsk),
+                    onRefresh = {},
+                    onOpenChat = {},
+                    onCreate = {},
+                    onRename = { id, _ -> renamedByMachine += currentMachine.id to id },
+                    onStop = { stoppedByMachine += currentMachine.id to it.id },
+                    onRemove = { removedByMachine += currentMachine.id to it.id },
+                    onForget = { forgotten += currentMachine.id to it.profile.id },
+                    onConfirmSwitch = { switchedByMachine += currentMachine.id },
+                    onDismissSwitch = { switchAsk = null },
+                    initialInkTab = InkListTab.All,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // 1. ConfirmForget open when m-1 disappears and m-2 takes over -> closes without sending to either.
+        compose.onNodeWithTag("forgetProfile:anyrouter.top").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("删除档位「anyrouter.top」？").assertIsDisplayed()
+        compose.runOnUiThread { currentMachine = m2 }
+        compose.waitForIdle()
+        compose.onNodeWithText("删除档位「anyrouter.top」？").assertDoesNotExist()
+        assertTrue(forgotten.isEmpty())
+
+        // 2. ConfirmRemove open when machine switches -> closes without sending.
+        compose.runOnUiThread { currentMachine = m1 }
+        compose.waitForIdle()
+        slide("s-stop")
+        compose.onNodeWithContentDescription("移出").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("移出「landing 页」？").assertIsDisplayed()
+        compose.runOnUiThread { currentMachine = m2 }
+        compose.waitForIdle()
+        compose.onNodeWithText("移出「landing 页」？").assertDoesNotExist()
+        assertTrue(removedByMachine.isEmpty())
+
+        // 3. ConfirmStop open when machine switches -> closes without sending.
+        compose.runOnUiThread { currentMachine = m1 }
+        compose.waitForIdle()
+        slide("s-work")
+        compose.onNodeWithContentDescription("停止").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("停止「修复重连」？").assertIsDisplayed()
+        compose.runOnUiThread { currentMachine = m2 }
+        compose.waitForIdle()
+        compose.onNodeWithText("停止「修复重连」？").assertDoesNotExist()
+        assertTrue(stoppedByMachine.isEmpty())
+
+        // 4. RenameDialog open when machine switches -> closes without saving.
+        compose.runOnUiThread { currentMachine = m1 }
+        compose.waitForIdle()
+        compose.onNode(hasText("anyrouter.top") and hasClickAction() and hasAnyAncestor(hasTestTag("sessionList"))).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("档位名").assertIsDisplayed()
+        compose.runOnUiThread { currentMachine = m2 }
+        compose.waitForIdle()
+        compose.onNodeWithText("档位名").assertDoesNotExist()
+        assertTrue(renamedByMachine.isEmpty())
+
+        compose.runOnUiThread {
+            currentMachine = m1
+            switchAsk = BranchSwitch("/p/app", "app", "dev", "修复重连")
+        }
+        compose.onNodeWithText("仍然切换").assertIsDisplayed()
+        compose.runOnUiThread { currentMachine = m2 }
+        compose.onNodeWithText("仍然切换").assertDoesNotExist()
+        compose.runOnUiThread { currentMachine = m1 }
+        compose.onNodeWithText("仍然切换").assertDoesNotExist()
+        assertTrue(switchedByMachine.isEmpty())
+    }
+
+    @Test fun sessionAndProfileConfirmationsSurviveRecreationAndCancelDoesNotSend() {
+        val scope = CoroutineScope(Dispatchers.IO + Job())
+        val relay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))))
+            respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
+        }
+        val names = profileNames(tmp.root, scope)
+        val vm = SessionsViewModel("m-1", Fleet(relay, scope), relay, names, appScope = scope)
+        fun mount() = compose.mount {
+            val state by vm.state.collectAsState()
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                SessionsScreen(state, vm::refresh, {}, {}, vm::rename, vm::stop, vm::remove, initialInkTab = InkListTab.All, onForget = vm::forget)
+            }
+        }
+        fun confirmAndRotate(button: String) {
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.onNode(hasText(button) and !hasTestTag("swipeAction")).performClick()
+            compose.recreateDuringClose()
+            mount()
+        }
+        try {
+            mount()
+            compose.waitUntil(5_000) { vm.state.value.groups != null && vm.state.value.machine?.online == true }
+            fun rename() = compose.onNode(hasText("anyrouter.top") and hasClickAction()).performClick()
+            rename()
+            val renameInput = compose.onNode(hasAnyAncestor(hasTestTag("morphPanel")) and hasSetTextAction())
+            renameInput.performTextReplacement("自建")
+            confirmAndRotate("取消")
+            assertTrue(runBlocking { names.names("m-1").first().isEmpty() })
+            rename()
+            renameInput.performTextReplacement("自建")
+            confirmAndRotate("保存")
+            compose.waitUntil(5_000) { compose.waitForIdle(); vm.state.value.groups.orEmpty().any { it.title == "自建" } }
+            compose.onNode(hasText("自建") and hasClickAction()).performClick()
+            confirmAndRotate("恢复默认")
+            compose.waitUntil(5_000) { compose.waitForIdle(); vm.state.value.groups.orEmpty().any { it.title == "anyrouter.top" } }
+
+            for ((id, button, method) in listOf(Triple("s-work", "停止", Method.SESSION_STOP), Triple("s-stop", "移出", Method.SESSION_REMOVE), Triple("anyrouter.top", "删除", Method.PROFILE_FORGET))) {
+                for (answer in listOf("取消", button)) {
+                    if (method == Method.PROFILE_FORGET) compose.onNodeWithTag("forgetProfile:$id").performClick()
+                    else {
+                        slide(id)
+                        compose.onNodeWithContentDescription(button).performClick()
+                    }
+                    confirmAndRotate(answer)
+                    if (answer == "取消") assertTrue(relay.sent(method).isEmpty())
+                    else assertEquals("m-1", relay.sent(method).single().machine)
+                }
+            }
+        } finally {
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun removingRowIgnoresTapSwipeAndAccessibilityActionsAndRecoversOnFailure() {
+        val removeGate = CompletableDeferred<Unit>()
+        val relay = FakeRelay().apply {
+            respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
+            on(Method.SESSION_REMOVE) {
+                removeGate.await()
+                throw RemoteException(ErrorCode.INTERNAL, "没有移出：worktree 里还有未保存改动")
+            }
+        }
+        val openedChats = mutableListOf<String>()
+        relay.respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))))
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val storeScope = CoroutineScope(Dispatchers.IO + Job())
+        val vm = SessionsViewModel("m-1", Fleet(relay, scope), relay, profileNames(tmp.root, storeScope))
+        try {
+            compose.setContent {
+                val state by vm.state.collectAsState()
+                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                    val snack = remember { SnackState() }
+                    LaunchedEffect(vm) { vm.messages.collect { snack.show(it) } }
+                    SessionsScreen(
+                        state, vm::refresh, { openedChats += it.id }, {}, { _, _ -> }, vm::stop, vm::remove,
+                        initialInkTab = InkListTab.All, onForget = vm::forget, snack = snack,
+                    )
+                }
+            }
+            compose.waitUntil(5_000) { vm.state.value.groups != null && vm.state.value.machine?.online == true }
+            row("s-stop").assertIsDisplayed()
+
+            slide("s-stop")
+            compose.onNodeWithContentDescription("移出").performClick()
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.onNode(hasText("移出") and !hasText("「", substring = true) and !hasTestTag("swipeAction")).performClick()
+            // Advance past morph dialog exit into the middle of the row fold animation.
+            compose.mainClock.advanceTimeBy(430 + 64)
+            compose.onNodeWithTag("leaving:s-stop").assertExists()
+
+            // While folding: tap must not open chat, swipe must not reveal button, TalkBack must have no remove action.
+            val actions = row("s-stop").fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.CustomActions)
+            assertTrue("folding row must not expose TalkBack remove action: $actions", actions.isNullOrEmpty())
+            assertFalse(hasClickAction().matches(row("s-stop").fetchSemanticsNode()))
+            row("s-stop").performTouchInput { click(center) }
+            assertTrue("folding row must not open chat", openedChats.isEmpty())
+            row("s-stop").performTouchInput { swipeLeft(durationMillis = 48) }
+            assertEquals("folding row must not expose swipe action", 0, actionOf("s-stop"))
+            compose.onNodeWithTag("leaving:s-stop").assertExists()
+
+            // Finish fold -> exactly one session.remove request sent.
+            compose.mainClock.advanceTimeBy(1_000)
+            assertEquals(1, relay.sent(Method.SESSION_REMOVE).size)
+
+            // Failure restores the row to full visibility and interactivity.
+            compose.mainClock.autoAdvance = true
+            removeGate.complete(Unit)
+            compose.waitUntil(5_000) { compose.waitForIdle(); vm.state.value.removeFailed == 1 }
+            compose.waitForIdle()
+            row("s-stop").assertIsDisplayed()
+            val restoredActions = row("s-stop").fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.CustomActions)
+            assertTrue("restored row exposes TalkBack remove action again", restoredActions?.any { it.label == "移出" } == true)
+            compose.onNodeWithText("landing 页").performClick()
+            assertEquals(listOf("s-stop"), openedChats)
+            slide("s-stop")
+            assertEquals(1, actionOf("s-stop"))
+        } finally {
+            compose.mainClock.autoAdvance = true
+            vm.viewModelScope.cancel()
+            scope.cancel()
+            storeScope.cancel()
         }
     }
 

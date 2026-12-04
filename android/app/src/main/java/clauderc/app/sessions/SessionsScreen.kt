@@ -34,6 +34,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,6 +114,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -169,6 +171,7 @@ import clauderc.app.ui.components.groupDivider
 import clauderc.app.ui.components.growSwap
 import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.inkMorphConfirm
+import clauderc.app.ui.components.panelConfirm
 import clauderc.app.ui.components.rememberAnchorBox
 import clauderc.app.ui.components.rememberGrowSwap
 import clauderc.app.ui.components.rememberLoadReveal
@@ -208,15 +211,16 @@ fun glyphOf(state: SessionState) = when (state) {
 enum class InkListTab { Active, All }
 
 private sealed interface Overlay {
-    data class ConfirmStop(val session: Session) : Overlay
-    data class ConfirmRemove(val session: Session) : Overlay
-    data class ConfirmForget(val group: SessionGroup) : Overlay
-    data class Rename(val group: SessionGroup) : Overlay
+    val machineId: String?
+    data class ConfirmStop(val session: Session, override val machineId: String?) : Overlay
+    data class ConfirmRemove(val session: Session, override val machineId: String?) : Overlay
+    data class ConfirmForget(val group: SessionGroup, override val machineId: String?) : Overlay
+    data class Rename(val group: SessionGroup, override val machineId: String?) : Overlay
     /** The branch sheet of one directory, looked up again on every change so it shows fresh branches. */
-    data class Branches(val profileId: String, val dir: String, val anchor: Rect? = null) : Overlay
-    data class Status(val anchor: Rect? = null) : Overlay
-    data class PickProfile(val anchor: Rect? = null) : Overlay
-    data class Relay(val anchor: Rect? = null) : Overlay
+    data class Branches(val profileId: String, val dir: String, val anchor: Rect? = null, override val machineId: String? = null) : Overlay
+    data class Status(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
+    data class PickProfile(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
+    data class Relay(val anchor: Rect? = null) : Overlay { override val machineId: String? = null }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -242,7 +246,7 @@ fun SessionsScreen(
     /** Narrows a directory's rows to a branch; null shows every branch. */
     onFilterBranch: (SessionGroup, DirGroup, String?) -> Unit = { _, _, _ -> },
     onSwitchBranch: (DirGroup, String) -> Unit = { _, _ -> },
-    onConfirmSwitch: () -> Unit = {},
+    onConfirmSwitch: (BranchSwitch) -> Unit = {},
     onDismissSwitch: () -> Unit = {},
     paired: Boolean = true,
     loadFailed: Boolean = false,
@@ -263,6 +267,7 @@ fun SessionsScreen(
     onPairAt: ((Rect?) -> Unit)? = null,
     relays: List<RelayLink> = emptyList(),
     onForget: (SessionGroup) -> Unit = {},
+    currentMachineId: String? = state.machine?.id,
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
@@ -293,7 +298,7 @@ fun SessionsScreen(
             tabGrow.cancelPending()
         }
     }
-    val machine = state.machine
+    val machine = state.machine?.takeIf { it.id == currentMachineId }
     val online = machine?.online == true
     val pull = rememberPullToRefreshState()
     val allDirs = remember(state.groups) {
@@ -345,12 +350,19 @@ fun SessionsScreen(
         swipe = swipe,
         removals = removals,
         stopping = state.stopping,
-        onAct = { s -> overlay = if (s.state == SessionState.Stopped) Overlay.ConfirmRemove(s) else Overlay.ConfirmStop(s) },
+        inFlightRemovals = state.removing,
+        onAct = { s ->
+            if (!removals.isLeaving(s.id) && s.id !in state.removing) {
+                overlay = if (s.state == SessionState.Stopped) Overlay.ConfirmRemove(s, machine?.id) else Overlay.ConfirmStop(s, machine?.id)
+            }
+        },
     )
 
     val bottomClearance = if (ui == UiStyle.Clear) 144.dp else NavClearance
     val inkTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 74.dp
     val list = rememberLazyListState()
+    // Dragged, the tabs move off the old picture, which still shows them where they were.
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) tabGrow.clear() } }
     val isLoading = state.groups == null && (paired || machine != null) && !(machine == null && loadFailed)
     val loadReveal = rememberLoadReveal(loading = isLoading, ready = state.groups != null)
     val styleDirFilter = dirFilter.takeIf { ui == UiStyle.Ink }
@@ -768,7 +780,7 @@ fun SessionsScreen(
                                 val dirsToShow = if (effectiveDirFilter == null) group.dirs else group.dirs.filter { it.cwd == effectiveDirFilter }
                                 if (effectiveDirFilter != null && dirsToShow.isEmpty()) return@forEach
                                 val header: @Composable () -> Unit = {
-                                    GroupHeader(group, onRename = { overlay = Overlay.Rename(group) }, onToggle = { onToggle(group) })
+                                    GroupHeader(group, onRename = { overlay = Overlay.Rename(group, machine?.id) }, onToggle = { onToggle(group) })
                                 }
                                 val id = group.profile.id
                                 if (group.canForget) {
@@ -785,7 +797,7 @@ fun SessionsScreen(
                                                         Text("没有会话", fontSize = Clauderc.fontSizes.label, color = c.fg3)
                                                         SwipeAction(
                                                             "删除档位", Symbols.Delete,
-                                                            onClick = { overlay = Overlay.ConfirmForget(group) },
+                                                            onClick = { overlay = Overlay.ConfirmForget(group, machine?.id) },
                                                             modifier = Modifier.size(32.dp),
                                                             size = 32.dp,
                                                             enabled = online && id !in forgetting,
@@ -842,7 +854,7 @@ fun SessionsScreen(
                                                                 dir,
                                                                 onToggle = { onToggleDir(group, dir) },
                                                                 modifier = Modifier.groupDivider(i > 0),
-                                                                onBranches = { rect -> overlay = Overlay.Branches(group.profile.id, dir.cwd, rect); onBranches(dir) },
+                                                                onBranches = { rect -> overlay = Overlay.Branches(group.profile.id, dir.cwd, rect, machine?.id); onBranches(dir) },
                                                             )
                                                             Fold(visible = !dir.collapsed) {
                                                                 val reveal = filterReveal(
@@ -914,7 +926,7 @@ fun SessionsScreen(
                         if (!paired || machine == null) {
                             onPairAt?.invoke(rect) ?: onPair()
                         } else {
-                            overlay = Overlay.Status(rect)
+                            overlay = Overlay.Status(rect, machine.id)
                         }
                     },
                     onRightClick = { rect ->
@@ -939,6 +951,7 @@ fun SessionsScreen(
                 val nextTab = if (dir != null) InkListTab.All else inkTab
                 val unchanged = dir == effectiveDirFilter && nextTab == inkTab
                 if (unchanged) {
+                    drawerGrow.cancelPending()
                     if (dir != dirFilter) onSelectDirFilter(dir)
                 } else {
                     drawerGrow.start(at) {
@@ -972,7 +985,14 @@ fun SessionsScreen(
         )
     }
 
-    when (val o = overlay) {
+    val activeOverlay = overlay?.takeIf { it is Overlay.Relay || it.machineId == currentMachineId }
+    LaunchedEffect(currentMachineId) {
+        if (overlay != null && overlay !is Overlay.Relay && overlay?.machineId != currentMachineId) {
+            overlay = null
+        }
+    }
+
+    when (val o = activeOverlay) {
         is Overlay.ConfirmStop -> ClaudercDialog(
             onDismiss = { overlay = null },
             title = "停止「${display(o.session)}」？",
@@ -998,10 +1018,14 @@ fun SessionsScreen(
                 val close = inkMorphClose()
                 val confirm = inkMorphConfirm()
                 TextAction("取消", onClick = { close?.invoke(null) ?: run { overlay = null } })
-                // The row folds away first, then session.remove goes out.
+                val isClosing = LocalMorphClosing.current
                 TextAction("移出", onClick = {
-                    val remove = { removals.start(o.session.id) { onRemove(o.session) } }
-                    if (confirm != null) confirm(remove) else { overlay = null; remove() }
+                    val id = o.session.id
+                    if (!isClosing() && !rowActs.isRemoving(id)) {
+                        removals.reserve(id)
+                        val remove = { removals.start(id) { onRemove(o.session) } }
+                        if (confirm != null) confirm(remove) else { overlay = null; remove() }
+                    }
                 }, tone = TextTone.Danger)
             },
         )
@@ -1050,7 +1074,7 @@ fun SessionsScreen(
                 anchor = o.anchor,
                 onDismiss = { overlay = null },
                 onManageProfiles = if (renameable.isNotEmpty()) ({
-                    overlay = if (renameable.size == 1) Overlay.Rename(renameable.first()) else Overlay.PickProfile(o.anchor)
+                    overlay = if (renameable.size == 1) Overlay.Rename(renameable.first(), o.machineId) else Overlay.PickProfile(o.anchor, o.machineId)
                 }) else null,
                 onOpenRelay = { overlay = Overlay.Relay(o.anchor) },
             )
@@ -1066,7 +1090,7 @@ fun SessionsScreen(
                     MenuItem(
                         text = g.title,
                         onClick = {
-                            val openRename = { overlay = Overlay.Rename(g) }
+                            val openRename = { overlay = Overlay.Rename(g, o.machineId) }
                             if (close != null) close(openRename) else openRename()
                         },
                         mono = g.titleIsHost,
@@ -1086,27 +1110,31 @@ fun SessionsScreen(
     }
 
     state.switchAsk?.let { ask ->
-        var confirming by remember(ask) { mutableStateOf(false) }
-        ClaudercDialog(
-            onDismiss = { if (!confirming) onDismissSwitch() },
-            title = busyTitle(ask.unsure),
-            text = busyText(ask.sessionName, ask.unsure, ask.title, "切换"),
-            buttons = {
-                val close = inkMorphClose()
-                val isClosing = LocalMorphClosing.current
-                TextAction("取消", onClick = { close?.invoke(null) ?: onDismissSwitch() })
-                TextAction("仍然切换", onClick = {
-                    if (close != null) {
-                        if (!isClosing()) {
-                            confirming = true
-                            close(onConfirmSwitch)
+        val askMachineId = remember(ask) { currentMachineId }
+        val stillHere = askMachineId == currentMachineId && machine != null
+        LaunchedEffect(ask, stillHere) { if (!stillHere) onDismissSwitch() }
+        if (stillHere) {
+            var answered by remember(ask) { mutableStateOf(false) }
+            ClaudercDialog(
+                onDismiss = { if (!answered) onDismissSwitch() },
+                title = busyTitle(ask.unsure),
+                text = busyText(ask.sessionName, ask.unsure, ask.title, "切换"),
+                buttons = {
+                    val confirm = inkMorphConfirm()
+                    val isClosing = LocalMorphClosing.current
+                    // Either answer still counts when a rotation tears the closing panel down.
+                    fun answer(action: () -> Unit) {
+                        if (confirm == null) action()
+                        else if (!isClosing()) {
+                            answered = true
+                            confirm(action)
                         }
-                    } else {
-                        onConfirmSwitch()
                     }
-                })
-            },
-        )
+                    TextAction("取消", onClick = { answer(onDismissSwitch) })
+                    TextAction("仍然切换", onClick = { answer { onConfirmSwitch(ask) } })
+                },
+            )
+        }
     }
 }
 
@@ -1145,11 +1173,12 @@ private fun BranchSheet(dir: DirGroup, anchor: Rect? = null, onDismiss: () -> Un
     fun count(n: Int) = if (n > 0) "$n 个会话" else "没有会话"
     ClaudercSheet(onDismiss = onDismiss, anchor = anchor) {
         val close = inkMorphClose()
+        val confirm = inkMorphConfirm()
         fun pickFilter(branch: String?) {
             if (close != null) close { onFilter(branch) } else onFilter(branch)
         }
         fun pickSwitch(branch: String) {
-            if (close != null) close { onSwitch(branch) } else onSwitch(branch)
+            if (confirm != null) confirm { onSwitch(branch) } else onSwitch(branch)
         }
         SheetHead("${dir.title} 的分支", "点分支只看它上面的会话")
         MenuItem("全部分支", onClick = { pickFilter(null) }, supporting = count(dir.sessions.size), checked = dir.branchFilter == null)
@@ -1565,10 +1594,13 @@ private class RowActs(
     val removals: RowExits,
     /** Session ids whose session.stop is still in flight; they offer no swipe action until it finishes. */
     val stopping: Set<String>,
+    /** Session ids whose session.remove is still in flight in the view model. */
+    val inFlightRemovals: Set<String>,
     /** The slid-open button was tapped: ask before stopping or removing. */
     val onAct: (Session) -> Unit,
 ) {
     val removing get() = removals.states
+    fun isRemoving(id: String) = removals.isLeaving(id) || id in inFlightRemovals
 }
 
 /** The row slid open, by session id; sliding another closes it, as does a tap on any row. */
@@ -1629,7 +1661,7 @@ private fun SessionNodeRows(
                 forks = if (foldable) forks.size else 0, forksCollapsed = node.forksCollapsed, onToggleForks = onToggleForks,
                 showBranch = showBranch, draft = drafts[s.id], indent = indent, dirPrefix = dirPrefix(s),
             )
-            AgentRows(agents, enabled = enabled, spot = spot, tree = tree, onOpen = { onOpenAgent(s, it) }, indent = indent)
+            AgentRows(agents, enabled = enabled && !acts.isRemoving(s.id), spot = spot, tree = tree, onOpen = { onOpenAgent(s, it) }, indent = indent)
         }
         // The line from just under the symbol to the bottom, grown down as far as [line] says.
         if (forks.isNotEmpty()) {
@@ -1688,7 +1720,7 @@ private fun SessionNodeRows(
                             f, enabled = enabled, onOpen = { onOpen(f) }, acts = acts, tight = agents.isNotEmpty(),
                             showBranch = showBranch, draft = drafts[f.id], indent = indent, dirPrefix = dirPrefix(f),
                         )
-                        AgentRows(agents, enabled = enabled, spot = spot, tree = tree, onOpen = { onOpenAgent(f, it) }, indent = indent)
+                        AgentRows(agents, enabled = enabled && !acts.isRemoving(f.id), spot = spot, tree = tree, onOpen = { onOpenAgent(f, it) }, indent = indent)
                     }
                 }
             }
@@ -1698,10 +1730,16 @@ private fun SessionNodeRows(
 
 private class RowExits {
     val states = mutableStateMapOf<String, Boolean>()
+    private val reserved = mutableStateMapOf<String, Unit>()
     private val visible = mutableSetOf<String>()
     private val pending = mutableMapOf<String, () -> Unit>()
 
+    fun isLeaving(id: String) = id in reserved || id in states
+
+    fun reserve(id: String) { reserved[id] = Unit }
+
     fun start(id: String, action: () -> Unit) {
+        reserved.remove(id)
         pending[id] = action
         states[id] = false
         if (id !in visible) finish(id)
@@ -1803,7 +1841,9 @@ private fun SessionRow(
     val scope = rememberCoroutineScope()
     val enter = Motion.enter<Float>()
     var pulled by remember { mutableFloatStateOf(0f) }
-    val canSwipe = enabled && s.id !in acts.stopping
+    val removing = acts.isRemoving(s.id)
+    val canOpen = enabled && !removing
+    val canSwipe = canOpen && s.id !in acts.stopping
     // Another row slid open, a tap closed this one, or a stop is now in flight: back it goes.
     LaunchedEffect(hub.open, canSwipe) {
         if (!canSwipe && hub.open == s.id) hub.open = null
@@ -1834,18 +1874,22 @@ private fun SessionRow(
                     slide.animateTo(if (open) -width else 0f, enter)
                 },
             )
-            .semantics {
+            .testTag("sessionRow:${s.id}")
+            .then(if (removing) Modifier.clearAndSetSemantics {} else Modifier.semantics {
                 isTraversalGroup = true
-                if (canSwipe) customActions = listOf(CustomAccessibilityAction(act) { acts.onAct(s); true })
-            }
-            .testTag("sessionRow:${s.id}"),
+                if (canSwipe) customActions = listOf(CustomAccessibilityAction(act) {
+                    if (acts.isRemoving(s.id)) false else { acts.onAct(s); true }
+                })
+            }),
     ) {
         Row(Modifier.fillMaxWidth().padding(end = sp.sp2), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier
                     .weight(1f)
-                    .listRowPress(enabled = enabled) {
-                        if (hub.open != null) hub.open = null else onOpen()
+                    .listRowPress(enabled = canOpen) {
+                        if (!acts.isRemoving(s.id)) {
+                            if (hub.open != null) hub.open = null else onOpen()
+                        }
                     }
                     // Without the fold button the time keeps the page margin from the right edge.
                     .padding(start = Clauderc.look.rowStart + indent, end = if (forks > 0) 0.dp else sp.page - sp.sp2, top = 14.dp, bottom = if (tight) 4.dp else 14.dp),
@@ -1871,6 +1915,7 @@ private fun SessionRow(
                     if (forksCollapsed) "展开 $forks 个 fork" else "收起 $forks 个 fork",
                     onClick = onToggleForks,
                     small = true,
+                    enabled = !removing,
                     modifier = Modifier.graphicsLayer { translationX = slide.value }.rotate(turn),
                 )
             }
@@ -2024,9 +2069,10 @@ private fun RenameDialog(group: SessionGroup, machineName: String, onDismiss: ()
         },
         buttons = {
             val close = LocalMorphClose.current
+            val confirm = panelConfirm()
             fun save(name: String?) {
                 val apply = { onSave(name) }
-                if (close != null) close(apply) else { onDismiss(); apply() }
+                if (confirm != null) confirm(apply) else { onDismiss(); apply() }
             }
             TextAction("恢复默认", onClick = { save(null) }, tone = TextTone.Quiet)
             Spacer(Modifier.weight(1f))

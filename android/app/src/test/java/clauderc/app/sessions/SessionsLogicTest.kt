@@ -1,5 +1,6 @@
 package clauderc.app.sessions
 
+import androidx.lifecycle.viewModelScope
 import clauderc.app.data.Fleet
 import clauderc.app.git.busyTitle
 import clauderc.app.machines.MachinesViewModel
@@ -746,5 +747,48 @@ class SessionsLogicTest {
         assertEquals("s-created", withTimeout(5_000) { vm.created.first() })
         assertFalse(vm.state.value.submitting)
         assertNull(vm.state.value.note)
+    }
+
+    @Test fun duplicateRemoveWhileInFlightSendsOnlyOnceAndAllowsRetryAfterFailure() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fail = true
+        relay.on(Method.SESSION_REMOVE) {
+            gate.await()
+            if (fail) throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "移出失败")
+            kotlinx.serialization.json.JsonObject(emptyMap())
+        }
+        val fleet = Fleet(relay, scope)
+        val vm = SessionsViewModel("m-1", fleet, relay, profileNames(tmp.root, scope))
+        withTimeout(5_000) { vm.state.first { it.groups != null } }
+        val stopped = vm.state.value.groups!!.flatMap { it.sessions }.first { it.id == "s-stop" }
+
+        vm.remove(stopped)
+        vm.remove(stopped)
+        assertEquals("duplicate remove while in flight must not send twice", 1, relay.sent(Method.SESSION_REMOVE).size)
+
+        gate.complete(Unit)
+        assertEquals(1, vm.state.value.removeFailed)
+
+        fail = false
+        vm.remove(stopped)
+        assertEquals("can remove again after failure", 2, relay.sent(Method.SESSION_REMOVE).size)
+    }
+
+    @Test fun removalFailureAfterLeavingReportsTheOriginalSession() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        relay.on(Method.SESSION_REMOVE) {
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "移出被拒")
+        }
+        val notices = mutableListOf<String>()
+        val vm = SessionsViewModel("m-1", Fleet(relay, scope), relay, profileNames(tmp.root, scope), appScope = scope, onNotice = { notices += it })
+        val stopped = withTimeout(5_000) { vm.state.first { it.groups != null } }.groups!!.flatMap { it.sessions }.single { it.id == "s-stop" }
+        vm.remove(stopped)
+        vm.setPageVisibility { false }
+        vm.viewModelScope.cancel()
+        gate.complete(Unit)
+
+        assertEquals("m-1", relay.sent(Method.SESSION_REMOVE).single().machine)
+        assertEquals(listOf("移出失败：landing 页，移出被拒"), notices)
     }
 }

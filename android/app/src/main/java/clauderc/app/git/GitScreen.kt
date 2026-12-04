@@ -10,6 +10,8 @@ import clauderc.app.ui.components.PlateClipShape
 import clauderc.app.ui.components.PlateSweep
 import clauderc.app.ui.components.UnderlineField
 import clauderc.app.ui.components.inkMorphClose
+import clauderc.app.ui.components.inkMorphConfirm
+import clauderc.app.ui.components.panelConfirm
 import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.components.plateBox
 import clauderc.app.ui.components.plateHardShadow
@@ -147,6 +149,7 @@ import clauderc.app.ui.components.ClaudercDialog
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.MenuItem
+import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.SheetHead
@@ -187,8 +190,9 @@ class GitActions(
     val onOpenCommitAt: ((hash: String, anchor: Rect?) -> Unit)? = null,
     val onOpenDiffAt: ((path: String, staged: Boolean, anchor: Rect?) -> Unit)? = null,
     val onLoadBranches: () -> Unit = {},
-    val onRequest: (GitOp) -> Unit = {},
-    val onConfirm: () -> Unit = {},
+    /** The operation and the directory it was asked for. */
+    val onRequest: (GitOp, String?) -> Unit = { _, _ -> },
+    val onConfirm: (GitConfirm) -> Unit = {},
     val onDismissConfirm: () -> Unit = {},
     val onDismissFailure: () -> Unit = {},
     val onMessage: (String) -> Unit = {},
@@ -312,7 +316,7 @@ fun GitScreen(
                         )
                         BranchBar(state) { rect -> actions.onLoadBranches(); sheet = GitSheet.Branches(rect) }
                         if (gitLoading) {
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { PageSpinner() }
                         } else if (ui == UiStyle.Plate) {
                             // 印版: leaving pane wipes out to the right while the new pane prints in from the left.
                             AnimatedContent(
@@ -458,7 +462,7 @@ fun GitScreen(
 
     when (val s = sheet) {
         is GitSheet.Repo -> ClaudercSheet(onDismiss = { sheet = null }, anchor = s.anchor, fromTop = s.fromTop) {
-            val close = inkMorphClose()
+            val confirm = inkMorphConfirm()
             SheetHead("最近的目录")
             if (state.dirs.isEmpty()) {
                 Text("目标机上还没有最近用过的目录", Modifier.padding(horizontal = Clauderc.spacing.page), color = c.fg3, fontSize = Clauderc.fontSizes.label)
@@ -467,7 +471,7 @@ fun GitScreen(
                 MenuItem(
                     baseName(d),
                     onClick = {
-                        if (close != null) close { actions.onPickDir(d) }
+                        if (confirm != null) confirm { actions.onPickDir(d) }
                         else { sheet = null; actions.onPickDir(d) }
                     },
                     icon = Symbols.Folder,
@@ -479,6 +483,7 @@ fun GitScreen(
         }
         is GitSheet.Branches -> ClaudercSheet(onDismiss = { sheet = null }, anchor = s.anchor, fromTop = ui == UiStyle.Ink) {
             val close = inkMorphClose()
+            val confirm = inkMorphConfirm()
             SheetHead("切换分支")
             val b = state.branches
             if (b == null) {
@@ -489,8 +494,12 @@ fun GitScreen(
                     MenuItem(
                         name,
                         onClick = {
-                            val go = { if (name != b.current) actions.onRequest(GitOp.Switch(name)) }
-                            if (close != null) close(go) else { sheet = null; go() }
+                            if (name == b.current) {
+                                close?.invoke(null) ?: run { sheet = null }
+                            } else {
+                                val go = { actions.onRequest(GitOp.Switch(name), dir) }
+                                if (confirm != null) confirm(go) else { sheet = null; go() }
+                            }
                         },
                         mono = true,
                         checked = name == b.current,
@@ -503,8 +512,8 @@ fun GitScreen(
                         MenuItem(
                             "${r.remote}/${r.name}",
                             onClick = {
-                                val go = { actions.onRequest(GitOp.Switch(r.name)) }
-                                if (close != null) close(go) else { sheet = null; go() }
+                                val go = { actions.onRequest(GitOp.Switch(r.name), dir) }
+                                if (confirm != null) confirm(go) else { sheet = null; go() }
                             },
                             mono = true,
                             supporting = "在本地创建 ${r.name} 并跟踪",
@@ -518,7 +527,7 @@ fun GitScreen(
                 state = state,
                 onMessage = actions.onMessage,
                 onClose = { sheet = null },
-                onCommit = { msg -> actions.onRequest(GitOp.Commit(msg)) },
+                onCommit = { msg -> actions.onRequest(GitOp.Commit(msg), dir) },
             )
         }
         null -> Unit
@@ -533,16 +542,17 @@ fun GitScreen(
                 text = busyText(confirm.sessionName, confirm.unsure, baseName(confirm.dir), confirm.op.verb),
                 buttons = {
                     val close = inkMorphClose()
+                    val submit = inkMorphConfirm()
                     val isClosing = LocalMorphClosing.current
                     TextAction("取消", onClick = { close?.invoke(null) ?: actions.onDismissConfirm() })
                     TextAction("仍然${confirm.op.verb}", onClick = {
-                        if (close != null) {
+                        if (submit != null) {
                             if (!isClosing()) {
                                 confirming = true
-                                close(actions.onConfirm)
+                                submit { actions.onConfirm(confirm) }
                             }
                         } else {
-                            actions.onConfirm()
+                            actions.onConfirm(confirm)
                         }
                     })
                 },
@@ -567,16 +577,17 @@ fun GitScreen(
                 },
                 buttons = {
                     val close = inkMorphClose()
+                    val push = inkMorphConfirm()
                     val isClosing = LocalMorphClosing.current
                     TextAction("取消", onClick = { close?.invoke(null) ?: actions.onDismissConfirm() })
                     TextAction("推送", onClick = {
-                        if (close != null) {
+                        if (push != null) {
                             if (!isClosing()) {
                                 confirming = true
-                                close(actions.onConfirm)
+                                push { actions.onConfirm(confirm) }
                             }
                         } else {
-                            actions.onConfirm()
+                            actions.onConfirm(confirm)
                         }
                     })
                 },
@@ -1386,14 +1397,14 @@ private fun StatusPage(
                     icon = Symbols.Download,
                     enabled = !state.running,
                     modifier = Modifier.weight(1f),
-                    onClick = { actions.onRequest(GitOp.Pull) },
+                    onClick = { actions.onRequest(GitOp.Pull, state.dir) },
                 )
                 GitOpButton(
                     label = if (ahead > 0) "推送 $ahead" else "推送",
                     icon = Symbols.Upload,
                     enabled = !state.running,
                     modifier = Modifier.weight(1f),
-                    onClick = { actions.onRequest(GitOp.Push()) },
+                    onClick = { actions.onRequest(GitOp.Push(), state.dir) },
                 )
             }
             LazyColumn(
@@ -1410,7 +1421,7 @@ private fun StatusPage(
                             title = "已暂存 · ${staged.size}",
                             actionLabel = "全部取消",
                             enabled = !state.running,
-                            onAction = { actions.onRequest(GitOp.UnstageAll(staged.map { it.path })) },
+                            onAction = { actions.onRequest(GitOp.UnstageAll(staged.map { it.path }), state.dir) },
                         )
                     }
                     staged.forEachIndexed { i, f ->
@@ -1421,7 +1432,7 @@ private fun StatusPage(
                                 onOpen = { rect -> actions.onOpenDiffAt?.invoke(f.path, true, rect) ?: actions.onOpenDiff(f.path, true) },
                                 modifier = Modifier.groupItem(i == 0, i == staged.lastIndex),
                                 enabled = !state.running,
-                                onAction = { actions.onRequest(GitOp.Unstage(f.path)) },
+                                onAction = { actions.onRequest(GitOp.Unstage(f.path), state.dir) },
                             )
                         }
                     }
@@ -1432,7 +1443,7 @@ private fun StatusPage(
                             title = "未暂存 · ${unstaged.size}",
                             actionLabel = "全部暂存",
                             enabled = !state.running,
-                            onAction = { actions.onRequest(GitOp.StageAll(unstaged.map { it.path })) },
+                            onAction = { actions.onRequest(GitOp.StageAll(unstaged.map { it.path }), state.dir) },
                         )
                     }
                     unstaged.forEachIndexed { i, f ->
@@ -1443,7 +1454,7 @@ private fun StatusPage(
                                 onOpen = { rect -> actions.onOpenDiffAt?.invoke(f.path, false, rect) ?: actions.onOpenDiff(f.path, false) },
                                 modifier = Modifier.groupItem(i == 0, i == unstaged.lastIndex),
                                 enabled = !state.running,
-                                onAction = { actions.onRequest(GitOp.Stage(f.path)) },
+                                onAction = { actions.onRequest(GitOp.Stage(f.path), state.dir) },
                             )
                         }
                     }
@@ -1655,6 +1666,7 @@ private fun CommitSheetBody(
     val sp = Clauderc.spacing
     val ui = Clauderc.style
     val close = LocalMorphClose.current
+    val confirm = panelConfirm()
     val stagedCount = state.status?.staged?.size ?: 0
     val branch = state.status?.branch?.ifEmpty { "分离的 HEAD" } ?: "当前分支"
     val side = when (ui) {
@@ -1709,7 +1721,7 @@ private fun CommitSheetBody(
                 onClick = {
                     val msg = state.message
                     val go = { onCommit(msg) }
-                    if (close != null) close(go) else { onClose(); go() }
+                    if (confirm != null) confirm(go) else { onClose(); go() }
                 },
                 style = PillStyle.Accent,
                 enabled = state.canCommit,

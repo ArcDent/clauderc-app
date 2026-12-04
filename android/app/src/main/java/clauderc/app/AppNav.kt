@@ -39,10 +39,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -243,6 +243,8 @@ fun ClaudercNav(container: AppContainer) {
     }
 }
 
+private data class GrowPlace(val tab: MainTab, val atHome: Boolean, val machineId: String?)
+
 @Composable
 internal fun InkDrawerPages(
     open: Boolean,
@@ -265,6 +267,15 @@ internal fun InkDrawerPages(
     var suppressTabSlide by remember { mutableStateOf(false) }
     LaunchedEffect(onHome, pageGrow.running) { if (!onHome || !pageGrow.running) suppressPopAnim = false }
     LaunchedEffect(currentTab) { if (currentTab == MainTab.Sessions) suppressTabSlide = false }
+    // Where the growing page should be showing; anywhere else, the user has moved on and the old picture must go.
+    val growPlace = remember { mutableStateOf<GrowPlace?>(null) }
+    fun place() = GrowPlace(selection.tab.value, nav.currentBackStackEntry?.destination?.hasRoute<HomeRoute>() ?: true, machine?.id)
+    SideEffect {
+        if (growPlace.value.let { it != null && it != place() }) {
+            growPlace.value = null
+            if (!pageGrow.cancelPending()) pageGrow.clear()
+        }
+    }
 
     InkPushDrawerHost(
         open = open,
@@ -280,13 +291,17 @@ internal fun InkDrawerPages(
                 tabNow == MainTab.Sessions &&
                 selection.sessionDir.value == dir &&
                 selection.sessionTab.value == nextSessionTab
-            if (!unchanged) {
+            if (unchanged) {
+                pageGrow.cancelPending()
+            } else {
                 pageGrow.start(at) {
+                    growPlace.value = GrowPlace(MainTab.Sessions, atHome = true, machineId = machine?.id)
                     if (!atHome) suppressPopAnim = true
                     if (tabNow != MainTab.Sessions) suppressTabSlide = true
                     selection.openSessionDir(dir)
                     if (!atHome) nav.popBackStack(HomeRoute, inclusive = false)
                 }
+                if (pageGrow.waiting) growPlace.value = place()
             }
         },
         onScanPairAt = onScanPairAt,
@@ -331,7 +346,6 @@ private fun InkPairMorphHost(
         )[PairViewModel::class.java]
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    val knownHost = (state as? PairUiState.Known)?.host
     PairMorphPanel(
         state = state,
         onScanned = vm::onScanned,
@@ -342,7 +356,7 @@ private fun InkPairMorphHost(
         onClosing = vm::leave,
         onSuccessWhileClosing = vm::reportSuccessWhileClosing,
         onDone = {
-            if (knownHost != null) container.notice("$knownHost 上的目标机已经都在列表里")
+            vm.reportSuccessWhileClosing()
             onPairedDone()
         },
     )
@@ -425,8 +439,6 @@ private fun ClaudercPages(
     instantPop: () -> Boolean = { false },
     instantTabSwap: () -> Boolean = { false },
 ) {
-    val scope = rememberCoroutineScope()
-
     // The machine page is always the first page; scanning starts from its 「添加」.
     ClaudercNavHost(nav, startDestination = HomeRoute, instantPop = instantPop) {
         composable<PairRoute> {
@@ -443,10 +455,9 @@ private fun ClaudercPages(
             }
             val state by vm.state.collectAsStateWithLifecycle()
             LaunchedEffect(state) {
-                when (val s = state) {
-                    PairUiState.Paired -> nav.popBackStack(HomeRoute, inclusive = false)
-                    is PairUiState.Known -> {
-                        container.notice("${s.host} 上的目标机已经都在列表里")
+                when (state) {
+                    PairUiState.Paired, is PairUiState.Known -> {
+                        vm.reportSuccessWhileClosing()
                         nav.popBackStack(HomeRoute, inclusive = false)
                     }
                     else -> Unit
@@ -461,7 +472,6 @@ private fun ClaudercPages(
                 haze,
                 instantTabSwap = instantTabSwap,
                 onAdd = { nav.navigate(PairRoute) { launchSingleTop = true } },
-                onClearAll = { scope.launch { container.credentials.clear() } },
             )
         }
         composable<CreateRoute> { entry ->
@@ -472,7 +482,7 @@ private fun ClaudercPages(
                 vm.created.collect { id -> nav.navigateWhenResumed(entry, ChatRoute(r.machineId, id)) { popUpTo<CreateRoute> { inclusive = true } } }
             }
             CreateSessionScreen(
-                state, { nav.popFrom(entry) }, vm::submit, vm::setDir, vm::pickDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+                state, { vm.leave(); nav.popFrom(entry) }, vm::submit, vm::setDir, vm::pickDir, vm::showAllDirs, vm::setName, vm::setPrompt,
                 onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
                 onPreset = vm::pickPreset, onUrl = vm::setUrl, onKey = vm::setKey, onToggleKey = vm::toggleKey,
                 onToggleModels = vm::toggleModels, onModel = vm::setModel, onDismissNote = vm::dismissNote,
@@ -565,7 +575,6 @@ private fun HomeScreen(
     haze: HazeState,
     instantTabSwap: () -> Boolean = { false },
     onAdd: () -> Unit,
-    onClearAll: () -> Unit,
 ) {
     val links by container.connection.links.collectAsStateWithLifecycle()
     val machinesFailed by container.fleet.machinesFailed.collectAsStateWithLifecycle()
@@ -607,7 +616,7 @@ private fun HomeScreen(
             } else {
                 GitTab(container, machineId, nav)
             }
-            MainTab.Settings -> SettingsTab(container, nav, onPair = onAdd, onClearAll = onClearAll)
+            MainTab.Settings -> SettingsTab(container, nav, onPair = onAdd)
         }
     }
 }
@@ -768,7 +777,7 @@ internal fun HomeNavBarContent(
 
 /** 设置: the pick is saved on this phone and the whole app retints from it. */
 @Composable
-private fun SettingsTab(container: AppContainer, nav: NavHostController, onPair: () -> Unit, onClearAll: () -> Unit) {
+private fun SettingsTab(container: AppContainer, nav: NavHostController, onPair: () -> Unit) {
     val home = LocalLifecycleOwner.current
     val look = LocalAppearance.current
     val store = container.theme
@@ -799,7 +808,7 @@ private fun SettingsTab(container: AppContainer, nav: NavHostController, onPair:
         onPlateNav = { navStyle -> container.scope.launch { store.setPlateNav(navStyle) } },
         relays = relays,
         onPair = onPair,
-        onClearAll = onClearAll,
+        onClearAll = { container.scope.launch { container.credentials.clear() } },
         pendingCount = pending.size,
         onOpenPending = {
             pending.firstOrNull()?.let { next ->
@@ -825,7 +834,17 @@ private fun SettingsTab(container: AppContainer, nav: NavHostController, onPair:
 private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHostController, onPair: () -> Unit) {
     // The home page's entry: a tap that opens a page counts only while home is resumed.
     val home = LocalLifecycleOwner.current
-    val vm = viewModel(key = "sessions:$machineId") { SessionsViewModel(machineId, container.fleet, container.connection, container.profileNames, container.drafts) }
+    val vm = viewModel(key = "sessions:$machineId") {
+        SessionsViewModel(machineId, container.fleet, container.connection, container.profileNames, container.drafts, appScope = container.scope, onNotice = container::notice)
+    }
+    DisposableEffect(vm, home) {
+        vm.setPageVisibility { container.isOperationPageVisible(nav, MainTab.Sessions, machineId) }
+        onDispose {
+            vm.setPageVisibility { false }
+            // A rotation keeps the question; another machine taking over drops it.
+            if (container.selection.effectiveMachine(container.fleet.machines.value) != machineId) vm.dismissSwitch()
+        }
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     val machines by container.fleet.machines.collectAsStateWithLifecycle()
     val allSessions by container.fleet.sessions.collectAsStateWithLifecycle()
@@ -875,8 +894,13 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
         onCreateAt = inkShell?.let { shell -> { rect -> shell.openCreate(machineId, rect) } },
         onPairAt = inkShell?.let { shell -> { rect -> shell.openPair(rect, true) } },
         relays = relays,
+        currentMachineId = machineId,
     )
 }
+
+private fun AppContainer.isOperationPageVisible(nav: NavHostController, tab: MainTab, machineId: String) =
+    nav.currentBackStackEntry?.destination?.hasRoute<HomeRoute>() == true &&
+        selection.tab.value == tab && selection.effectiveMachine(fleet.machines.value) == machineId
 
 private fun agentRoute(machineId: String, sessionId: String, a: Subagent) =
     AgentRoute(machineId, sessionId, a.id.orEmpty(), a.description, a.type, a.startedAt.toEpochMilli().coerceAtLeast(0))
@@ -922,7 +946,14 @@ private fun GitTab(container: AppContainer, machineId: String, nav: NavHostContr
     val pending = collectPendingOnline(machines, allSessions, machineId)
     val wanted = dirs[machineId]
     val vm = viewModel(key = "git:$machineId") {
-        GitViewModel(machineId, wanted, container.connection, container.fleet, onDirChosen = { container.selection.setGitDir(machineId, it) })
+        GitViewModel(
+            machineId, wanted, container.connection, container.fleet,
+            onDirChosen = { container.selection.setGitDir(machineId, it) }, appScope = container.scope, onNotice = container::notice,
+        )
+    }
+    DisposableEffect(vm, home) {
+        vm.setPageVisibility { container.isOperationPageVisible(nav, MainTab.Git, machineId) }
+        onDispose { vm.setPageVisibility { false } }
     }
     val state by vm.state.collectAsStateWithLifecycle()
     // The chat page may point the git tab at another directory.

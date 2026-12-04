@@ -6,7 +6,11 @@ import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
 import clauderc.app.data.ProfileNameStore
 import clauderc.app.git.GitOp
+import clauderc.app.git.UnknownGitResult
+import clauderc.app.git.busyTitle
 import clauderc.app.git.failureOf
+import clauderc.app.git.gitMachineOnline
+import clauderc.app.git.gitResultUnknown
 import clauderc.app.net.Relay
 import clauderc.app.net.RemoteException
 import clauderc.app.net.call
@@ -30,6 +34,8 @@ import clauderc.app.ui.baseName
 import clauderc.app.ui.needsReply
 import clauderc.app.ui.profileTitle
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +46,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -277,7 +284,17 @@ class SessionsViewModel(
     private val names: ProfileNameStore,
     /** The drafts the rows show in place of their second line; null shows none. */
     drafts: DraftStore? = null,
+    private val appScope: CoroutineScope? = null,
+    private val onNotice: (String) -> Unit = {},
 ) : ViewModel() {
+    private var cleared = false
+    private var pageVisible: () -> Boolean = { true }
+    private val onPage get() = !cleared && pageVisible()
+
+    internal fun setPageVisibility(visible: () -> Boolean) { pageVisible = visible }
+
+    override fun onCleared() { cleared = true }
+
     private val refreshing = MutableStateFlow(false)
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
@@ -401,7 +418,7 @@ class SessionsViewModel(
     /** Switches the directory to [branch] with git.switch, asking first when a session is working there or dir.busy fails, as the git page does. */
     fun switchBranch(dir: DirGroup, branch: String) {
         if (!switching.compareAndSet(false, true)) return
-        viewModelScope.launch {
+        (appScope ?: viewModelScope).launch(Dispatchers.Main.immediate) {
             // Null when the check failed, the phone's own request timeout included.
             val busy = try {
                 relay.call(Method.DIR_BUSY, machineId, DirRequest(dir.cwd), DirRequest.serializer(), DirBusyResponse.serializer()).busy
@@ -422,17 +439,14 @@ class SessionsViewModel(
                 // The agent counts only the sessions in the checkout itself; one in a worktree is not in the way.
                 val name = dir.sessions.firstOrNull { it.state == SessionState.Working && it.worktree == null }?.let(::display)
                 switchAsk.value = BranchSwitch(dir.cwd, dir.title, branch, name, unsure = busy == null)
+                if (!onPage) onNotice("还没切换分支：${dir.title}，${busyTitle(busy == null)}")
             }
         }
     }
 
-    fun confirmSwitch() {
+    fun confirmSwitch(ask: BranchSwitch? = switchAsk.value) {
+        if (ask == null || switchAsk.value !== ask) return
         if (!switching.compareAndSet(false, true)) return
-        val ask = switchAsk.value
-        if (ask == null) {
-            switching.value = false
-            return
-        }
         switchAsk.value = null
         runSwitch(ask.dir, ask.branch)
     }
@@ -442,21 +456,29 @@ class SessionsViewModel(
     }
 
     private fun runSwitch(dir: String, branch: String) {
-        viewModelScope.launch {
+        (appScope ?: viewModelScope).launch(Dispatchers.Main.immediate) {
+            var unknown = false
             try {
                 relay.call(Method.GIT_SWITCH, machineId, GitSwitchRequest(dir, branch), GitSwitchRequest.serializer(), Empty.serializer())
-                _messages.send("已切换到 $branch")
-            } catch (e: RemoteException) {
-                val f = failureOf(GitOp.Switch(branch), e.code, e.message.orEmpty())
-                _messages.send(e.message?.lineSequence()?.firstOrNull { it.isNotBlank() }?.let { "${f.title}：${it.trim()}" } ?: f.title)
-            } catch (e: CancellationException) {
-                throw e
+                report("已切换到 $branch", "已切换到 $branch：${baseName(dir)}")
             } catch (e: Exception) {
-                _messages.send("切换分支失败：${e.message}")
+                val name = baseName(dir)
+                if (gitResultUnknown(e)) {
+                    unknown = true
+                    report(UnknownGitResult, "切换分支：$name，$UnknownGitResult")
+                } else {
+                    if (e is CancellationException) throw e
+                    val failure = failureOf(GitOp.Switch(branch), (e as? RemoteException)?.code.orEmpty(), e.message.orEmpty())
+                    val reason = failure.output.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+                    report(reason?.let { "${failure.title}：$it" } ?: failure.title, "${failure.title}：$name${reason?.let { "，$it" }.orEmpty()}")
+                }
             } finally {
                 switching.value = false
             }
-            loadBranches(dir)
+            if (!cleared) viewModelScope.launch {
+                if (unknown) gitMachineOnline(relay, fleet, machineId).first { it }
+                loadBranches(dir)
+            }
         }
     }
 
@@ -500,7 +522,18 @@ class SessionsViewModel(
     }
 
     fun rename(profileId: String, name: String?) {
-        viewModelScope.launch { names.rename(machineId, profileId, name) }
+        (appScope ?: viewModelScope).launch(Dispatchers.Main.immediate) {
+            try {
+                names.rename(machineId, profileId, name)
+                if (!onPage) onNotice("已修改档位名：${name?.trim()?.takeIf { it.isNotEmpty() } ?: profileId}")
+            } catch (e: java.io.IOException) {
+                report("修改档位名失败", "修改档位名失败：$profileId")
+            }
+        }
+    }
+
+    private fun report(message: String, afterLeaving: String) {
+        if (onPage) _messages.trySend(message) else onNotice(afterLeaving)
     }
 
     fun stop(session: Session) = act(Method.SESSION_STOP, session, SessionState.Stopped, "已停止「${display(session)}」")
@@ -544,33 +577,35 @@ class SessionsViewModel(
      */
     private fun act(method: String, session: Session, shown: SessionState?, done: String?) {
         val isStop = method == Method.SESSION_STOP
-        if (isStop) stopping.update { it + session.id }
-        pendingActs.update { it + (session.id to shown) }
-        viewModelScope.launch {
+        val id = session.id
+        val name = display(session)
+        if (isStop) stopping.update { it + id }
+        val before = pendingActs.getAndUpdate { if (!isStop && id in it && it[id] == null) it else it + (id to shown) }
+        if (!isStop && id in before && before[id] == null) return
+        (if (isStop) viewModelScope else appScope ?: viewModelScope).launch(Dispatchers.Main.immediate) {
             val ok = try {
                 try {
-                    relay.call(method, machineId, SessionIdRequest(session.id), SessionIdRequest.serializer(), Empty.serializer())
+                    relay.call(method, machineId, SessionIdRequest(id), SessionIdRequest.serializer(), Empty.serializer())
                 } finally {
-                    if (isStop) stopping.update { it - session.id }
+                    if (isStop) stopping.update { it - id }
                 }
                 fleet.refresh(machineId)
                 done?.let { _messages.send(it) }
+                if (!isStop && !onPage) onNotice("已移出「$name」")
                 true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: RemoteException) {
-                _messages.send(e.message ?: "操作失败")
-                false
             } catch (e: Exception) {
-                _messages.send("操作失败：${e.message}")
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                val reason = if (e is RemoteException) e.message ?: "操作失败" else "操作失败：${e.message}"
+                if (isStop) _messages.send(reason) else report(reason, "移出失败：$name，$reason")
                 false
             }
+            if (cleared) return@launch
             if (ok && shown == null) {
                 withTimeoutOrNull(REMOVED_HOLD_MILLIS) {
                     fleet.sessions.first { lists -> lists[machineId]?.sessions?.none { it.id == session.id } ?: true }
                 }
             }
-            pendingActs.update { it - session.id }
+            pendingActs.update { it - id }
             if (!ok && shown == null) removeFailed.update { it + 1 }
         }
     }
