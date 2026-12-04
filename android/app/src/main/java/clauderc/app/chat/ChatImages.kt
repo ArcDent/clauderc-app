@@ -34,9 +34,6 @@ class ImageCache(
 
     companion object {
         val shared = ImageCache()
-
-        /** Whole pictures for the viewer: a few, each scaled down to fit a texture. */
-        val whole = ImageCache(capacity = 4, decode = ::decodeFitting)
     }
 }
 

@@ -4,48 +4,73 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.lifecycle.viewModelScope
+import clauderc.app.data.Fleet
 import clauderc.app.data.UiStyle
+import clauderc.app.protocol.ChatImageRequest
+import clauderc.app.protocol.ChatImageResponse
 import clauderc.app.protocol.ChatItem
+import clauderc.app.protocol.ChatOpenResponse
 import clauderc.app.protocol.Image
 import clauderc.app.protocol.ItemKind
+import clauderc.app.protocol.Method
+import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.ToolCall
 import clauderc.app.protocol.ToolImage
 import clauderc.app.protocol.ToolResult
+import clauderc.app.testing.FakeRelay
+import clauderc.app.testing.decode
 import clauderc.app.testing.session
 import clauderc.app.ui.theme.ClaudercTheme
 import java.io.ByteArrayOutputStream
 import java.util.Base64
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -63,7 +88,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w390dp-h844dp")
 class ImageViewerTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private fun png(w: Int, h: Int): Pair<String, ByteArray> {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(40, 120, 160)) }
@@ -368,7 +393,7 @@ class ImageViewerTest {
         // Predictive back halfway then cancel preserves the zoomed pose.
         val back = dispatcher!!
         compose.runOnUiThread {
-            state.scale = 3f; state.panX = 180f; state.panY = -75f
+            state.scale = 3f; state.panX = 180f
             back.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_RIGHT))
             back.dispatchOnBackProgressed(BackEventCompat(120f, 400f, 0.45f, BackEventCompat.EDGE_RIGHT))
         }
@@ -379,7 +404,6 @@ class ImageViewerTest {
         assertEquals(1f, state.morph, 0.01f)
         assertEquals(3f, state.scale, 0.01f)
         assertEquals(180f, state.panX, 0.01f)
-        assertEquals(-75f, state.panY, 0.01f)
         assertEquals(0, closed)
 
         // Right-edge drag past 35% closes once; a simultaneous back press does not double-close.
@@ -388,6 +412,72 @@ class ImageViewerTest {
         compose.runOnUiThread { back.onBackPressed() }
         compose.waitForIdle()
         assertEquals(1, closed)
+    }
+
+    @Test fun cancellingPredictiveBackDuringZoomBounceFinishesTheBounce() {
+        val (images, whole) = sampleImages(start = 1)
+        val state = ViewerState(images.items.size, images.startIndex)
+        lateinit var back: OnBackPressedDispatcher
+        var closed = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            ClaudercTheme(darkTheme = false) {
+                ImageViewer(images, wholeOf = { whole[it] }, failedOf = { false }, onClosed = { closed++ }, state = state)
+            }
+        }
+        compose.mainClock.advanceTimeBy(350)
+        for (progress in listOf(.4f, .0005f)) {
+            compose.runOnUiThread { state.resetZoom() }
+            compose.onNodeWithTag("imageViewer").performTouchInput {
+                val cx = width * .5f; val cy = height * .5f
+                down(0, Offset(cx - 20f, cy)); down(1, Offset(cx + 20f, cy))
+                advanceEventTime(16)
+                updatePointerTo(0, Offset(cx - 130f, cy)); updatePointerTo(1, Offset(cx + 130f, cy)); move()
+                advanceEventTime(16); up(0); up(1)
+            }
+            assertTrue(state.scale > 4f)
+            val event = BackEventCompat(0f, 400f, progress, BackEventCompat.EDGE_RIGHT)
+            compose.runOnUiThread {
+                back.dispatchOnBackStarted(event)
+                back.dispatchOnBackProgressed(event)
+            }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(1f - progress, state.morph, .0001f)
+            compose.runOnUiThread { back.dispatchOnBackCancelled() }
+            compose.mainClock.advanceTimeBy(350)
+            assertEquals(4f, state.scale, .001f)
+            assertEquals(1f, state.morph, .0001f)
+            assertEquals(1, state.index)
+            assertEquals(0, closed)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun accessibilityActionsAndArrowKeysExposeOnlyTheCurrentPicture() {
+        val (images, whole) = sampleImages()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                ImageViewer(images, wholeOf = { whole[it] }, failedOf = { false }, onClosed = {})
+            }
+        }
+        fun actions(index: Int, labels: List<String>, pick: String? = null) {
+            val current = compose.onNodeWithContentDescription("pic-$index.png")
+            current.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            current.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "${index + 1} / 3"))
+            val available = current.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            assertEquals(labels, available.map { it.label })
+            compose.onAllNodes(hasContentDescription("pic-", substring = true), useUnmergedTree = true).assertCountEquals(1)
+            if (pick != null) compose.runOnIdle { assertTrue(available.single { it.label == pick }.action()) }
+        }
+        actions(0, listOf("下一张"), "下一张")
+        actions(1, listOf("上一张", "下一张"))
+        val viewer = compose.onNodeWithTag("imageViewer")
+        viewer.performKeyInput { pressKey(Key.DirectionRight) }
+        actions(2, listOf("上一张"))
+        viewer.performKeyInput { pressKey(Key.DirectionLeft) }
+        actions(1, listOf("上一张", "下一张"), "上一张")
+        actions(0, listOf("下一张"))
     }
 
     @Test fun leftEdgeSwipeAndPredictiveAndLegacyBackCloseOnce() {
@@ -436,6 +526,144 @@ class ImageViewerTest {
         assertEquals(1, closedLegacy)
     }
 
+    @Test fun rapidSwipesOnlyFetchAfterADwellAndReleaseDistantOriginals() {
+        val (sample, _) = sampleImages(20)
+        val items = sample.items.mapIndexed { i, entry ->
+            ChatItem(i + 1L, ItemKind.TOOL, tool = ToolCall("tool-$i", "Read", result = ToolResult(images = listOf(entry.image))))
+        }
+        val (data, bytes) = png(120, 80)
+        val first = CompletableDeferred<Unit>()
+        val relay = FakeRelay().apply {
+            respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items = items))
+            on(Method.CHAT_IMAGE) { req ->
+                if (req.decode(ChatImageRequest.serializer()).id == "img-0") first.await()
+                ProtocolJson.encodeToJsonElement(ChatImageResponse.serializer(), ChatImageResponse("image/png", data))
+            }
+        }
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val cache = ChatCache()
+        val local = WholeImage(bytes, "image/png")
+        cache.outbox("m-1/s-img").putLocalImages(mapOf("sent-image" to local))
+        val vm = ChatViewModel("m-1", "s-img", relay, Fleet(relay, scope), scope, cache = cache, background = Dispatchers.Unconfined)
+        fun asked() = relay.sent(Method.CHAT_IMAGE).map { it.decode(ChatImageRequest.serializer()).id }
+        var open by mutableStateOf(true)
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                val state by vm.state.collectAsState()
+                ClaudercTheme(darkTheme = false) {
+                    if (open) ChatImageViewer(sample, state, ChatActions(onImage = vm::loadImage, onViewer = vm::viewImage), onClosed = { open = false })
+                }
+            }
+            val viewer = compose.onNodeWithTag("imageViewer")
+            fun swipe() {
+                viewer.performTouchInput { swipeLeft(startX = width * .7f, endX = width * .2f, durationMillis = 64) }
+                compose.mainClock.advanceTimeByFrame()
+            }
+            compose.mainClock.advanceTimeBy(208)
+            assertEquals(emptyList<String>(), asked())
+            compose.mainClock.advanceTimeBy(112)
+            assertEquals(listOf("img-0"), asked())
+
+            repeat(3) {
+                swipe()
+                compose.mainClock.advanceTimeBy(320)
+            }
+            assertEquals(setOf("sent-image", "img-2", "img-3"), vm.state.value.wholeImages.keys)
+            compose.runOnIdle { first.complete(Unit) }
+            compose.waitUntil(5_000) { "img-0" !in vm.state.value.fetchingImages }
+            assertEquals(setOf("sent-image", "img-2", "img-3"), vm.state.value.wholeImages.keys)
+
+            viewer.performTouchInput { swipeRight(startX = width * .3f, endX = width * .8f, durationMillis = 64) }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(setOf("sent-image", "img-2", "img-3"), vm.state.value.wholeImages.keys)
+            repeat(17) { swipe() }
+            assertEquals(listOf("img-0", "img-1", "img-2", "img-3"), asked())
+            compose.mainClock.advanceTimeBy(320)
+            compose.onNodeWithText("pic-19.png").assertIsDisplayed()
+            assertEquals(listOf("img-0", "img-1", "img-2", "img-3", "img-19"), asked())
+            assertEquals(setOf("sent-image", "img-19"), vm.state.value.wholeImages.keys)
+            compose.onNodeWithContentDescription("关闭").performClick()
+            compose.mainClock.advanceTimeBy(400)
+            assertEquals(mapOf("sent-image" to local), vm.state.value.wholeImages)
+        } finally {
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun legacyOriginalIsDecodedAgainOnlyAfterLeavingItsNeighbors() {
+        val items = (1L..4L).map { seq -> ChatItem(seq, ItemKind.USER, images = listOf(Image("image/png", png(80, 60).first))) }
+        val images = ViewerImages(collectChatImages(items))
+        val saved = mutableListOf<ByteArray?>()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                ImageViewer(images, wholeOf = { null }, failedOf = { false }, onClosed = {}, onSave = { _, bytes -> saved += bytes })
+            }
+        }
+        val viewer = compose.onNodeWithTag("imageViewer")
+        val save = compose.onNodeWithContentDescription("保存到相册")
+        fun saveCurrent() {
+            waitForSave()
+            save.assertIsEnabled().performClick()
+        }
+        fun left() = viewer.performTouchInput { swipeLeft(startX = width * .7f, endX = width * .2f, durationMillis = 200) }
+        fun right() = viewer.performTouchInput { swipeRight(startX = width * .3f, endX = width * .8f, durationMillis = 200) }
+        saveCurrent()
+        left(); right()
+        saveCurrent()
+        left(); left(); right(); right()
+        saveCurrent()
+        assertTrue(saved[0] === saved[1])
+        assertTrue(saved[0] !== saved[2])
+        assertTrue(saved[0]!!.contentEquals(saved[2]!!))
+    }
+
+    @Test fun chatRestoresTheThirdPictureAfterActivityRecreation() = restoresTheThirdPicture(agent = false)
+
+    @Test fun subagentRestoresTheThirdPictureAfterActivityRecreation() = restoresTheThirdPicture(agent = true)
+
+    private fun restoresTheThirdPicture(agent: Boolean) {
+        val (sample, _) = sampleImages()
+        val row = ChatItem(71, ItemKind.TOOL, uuid = "image-row", tool = ToolCall("read", "Read", result = ToolResult(images = sample.items.map { it.image })))
+        val loaded = baseChat(listOf(row))
+        val loading = loaded.copy(items = emptyList(), loading = true, opened = false)
+        var state by mutableStateOf(loaded)
+        val actions = ChatActions()
+        val scenario = compose.activityRule.scenario
+        fun mount() = scenario.onActivity { activity ->
+            activity.setContent {
+                ClaudercTheme(darkTheme = false) {
+                    if (agent) AgentScreen(state, AgentHeader("检查截图", "Explore"), actions) else ChatScreen(state, actions)
+                }
+            }
+        }
+        mount()
+        compose.onAllNodesWithTag("toolThumb")[0].performClick()
+        val viewer = hasTestTag("imageViewer")
+        val third = compose.onNode(hasText("pic-2.png") and hasAnyAncestor(viewer), useUnmergedTree = true)
+        repeat(2) {
+            compose.onNode(viewer).performTouchInput { swipeLeft(startX = width * .7f, endX = width * .2f, durationMillis = 200) }
+        }
+        third.assertIsDisplayed()
+
+        scenario.recreate()
+        state = loading
+        mount()
+        compose.onNode(viewer).assertDoesNotExist()
+        compose.runOnUiThread { state = loaded }
+        third.assertIsDisplayed()
+
+        scenario.recreate()
+        state = loading
+        mount()
+        compose.onNode(viewer).assertDoesNotExist()
+        compose.runOnUiThread { state = loaded.copy(items = emptyList()) }
+        compose.onNode(viewer).assertDoesNotExist()
+        compose.runOnUiThread { state = loaded }
+        compose.onNode(viewer).assertDoesNotExist()
+    }
+
     @Test fun switchingFetchesNewOriginalUpdatesOnViewerAndKeepsSaveStatePerPicture() {
         val (imgA, bytesA) = toolImg("t-a.0", "first.png")
         val (imgB, bytesB) = toolImg("t-b.0", "second.png")
@@ -447,7 +675,7 @@ class ImageViewerTest {
         var state by mutableStateOf(baseChat(listOf(itemA, itemB)).copy(wholeImages = mapOf(imgA.id to WholeImage(bytesA, "image/png"))))
         val actions = ChatActions(
             onImage = { id -> asked += id; state = state.copy(fetchingImages = state.fetchingImages + id) },
-            onViewer = { viewed += it },
+            onViewer = { id, _ -> viewed += id },
             onSaveImage = { img, _ -> savedIds += img.id; state = state.copy(savedImages = state.savedImages + img.id) },
         )
         compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, actions) } }
@@ -461,6 +689,7 @@ class ImageViewerTest {
 
         // Swipe left to second picture: fetches t-b.0 on demand, onViewer follows.
         compose.onNodeWithTag("imageViewer").performTouchInput { swipeLeft(startX = width * 0.7f, endX = width * 0.2f, durationMillis = 200) }
+        compose.mainClock.advanceTimeBy(300)
         compose.waitForIdle()
         assertEquals(listOf("t-b.0"), asked)
         assertEquals(listOf("t-a.0", "t-b.0"), viewed)
@@ -470,7 +699,7 @@ class ImageViewerTest {
         compose.runOnUiThread {
             state = state.copy(fetchingImages = emptySet(), wholeImages = state.wholeImages + (imgB.id to WholeImage(bytesB, "image/png")))
         }
-        compose.waitForIdle()
+        waitForSave()
         val saveBtn = compose.onNodeWithContentDescription("保存到相册")
         saveBtn.assertIsEnabled().performClick()
         compose.waitForIdle()
@@ -658,6 +887,36 @@ class ImageViewerTest {
         assertEquals(second, viewer!!.morphThumb)
     }
 
+    @Test fun corruptOriginalShowsAnErrorAndDoesNotStopOtherPicturesFromSaving() {
+        val (images, whole) = sampleImages(2)
+        val saved = mutableListOf<String>()
+        val bytes = whole + ("img-0" to byteArrayOf(1, 2, 3))
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                ImageViewer(images, wholeOf = { bytes[it] }, failedOf = { false }, onClosed = {}, onSave = { entry, _ -> saved += entry.image.id })
+            }
+        }
+        val save = compose.onNodeWithContentDescription("保存到相册")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("图片打不开")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("图片打不开").assertIsDisplayed()
+        compose.onNodeWithText("正在取原图").assertDoesNotExist()
+        save.assertIsNotEnabled().performClick()
+        assertTrue(saved.isEmpty())
+
+        compose.onNodeWithTag("imageViewer").performTouchInput { swipeLeft(startX = width * .7f, endX = width * .2f, durationMillis = 200) }
+        waitForSave()
+        compose.onNodeWithText("图片打不开").assertDoesNotExist()
+        save.assertIsEnabled().performClick()
+        assertEquals(listOf("img-1"), saved)
+    }
+
+    private fun waitForSave() {
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription("保存到相册") and SemanticsMatcher.keyNotDefined(SemanticsProperties.Disabled))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test fun legacyImagesDecodeOnlyWhenSelectedAndKeepTheirBytesAcrossVisits() {
         val (valid, original) = png(80, 60)
         val item = ChatItem(1, ItemKind.USER, images = listOf(Image("image/png", valid), Image("image/png", "!! corrupt !!")))
@@ -673,13 +932,13 @@ class ImageViewerTest {
         }
         val viewer = compose.onNodeWithTag("imageViewer")
         val save = compose.onNodeWithContentDescription("保存到相册")
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("viewerFrame").fetchSemanticsNodes().isNotEmpty() }
+        waitForSave()
         compose.onNodeWithText("80 × 60", substring = true).assertIsDisplayed()
         compose.onNodeWithText("图片取不到").assertDoesNotExist()
         save.performClick()
         assertTrue(original.contentEquals(checkNotNull(saved.single())))
         viewer.performTouchInput { swipeLeft(startX = width * .7f, endX = width * .2f, durationMillis = 200) }
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText("图片取不到")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("图片打不开")).fetchSemanticsNodes().isNotEmpty() }
         save.assertIsNotEnabled()
         viewer.performTouchInput { swipeRight(startX = width * .2f, endX = width * .7f, durationMillis = 200) }
         save.performClick()

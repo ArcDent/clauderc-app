@@ -43,6 +43,8 @@ class ProtocolSamplesTest {
         "chat.answer.res" to Empty.serializer(),
         "chat.interrupt.req" to SessionIdRequest.serializer(),
         "chat.interrupt.res" to ChatInterruptResponse.serializer(),
+        "chat.handback.req" to ChatHandbackRequest.serializer(),
+        "chat.handback.res" to ChatHandbackResponse.serializer(),
         "chat.models.req" to SessionIdRequest.serializer(),
         "chat.models.res" to ChatModelsResponse.serializer(),
         "chat.setModel.req" to ChatSetModelRequest.serializer(),

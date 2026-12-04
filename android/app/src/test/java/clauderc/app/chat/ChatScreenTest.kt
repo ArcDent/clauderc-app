@@ -1,5 +1,9 @@
 package clauderc.app.chat
 
+import androidx.compose.ui.test.onFirst
+import clauderc.app.protocol.RewindRestore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -17,10 +21,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewModelScope
 import clauderc.app.data.Fleet
 import clauderc.app.protocol.ChatImageResponse
+import clauderc.app.protocol.ChatModelsResponse
 import clauderc.app.protocol.ChatOpenResponse
+import clauderc.app.protocol.ChatSetPermissionModeRequest
 import clauderc.app.protocol.Image
 import clauderc.app.protocol.MachinesListResponse
 import clauderc.app.protocol.Method
+import clauderc.app.protocol.ModelOption
 import clauderc.app.protocol.SessionList
 import clauderc.app.testing.FakeRelay
 import clauderc.app.testing.decode
@@ -28,6 +35,7 @@ import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
 import clauderc.app.ui.components.SnackState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -52,7 +60,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -92,6 +100,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.protocol.Answer
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.Command
+import clauderc.app.protocol.ErrorCode
 import clauderc.app.protocol.Hunk
 import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.Option
@@ -122,7 +131,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w390dp-h844dp")
 class ChatScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val bash = ToolCall(
         "toolu_01A", "Bash", "运行 go test ./internal/protocol/...",
@@ -819,6 +828,180 @@ class ChatScreenTest {
         assertEquals(0, sent)
     }
 
+    @Test fun confirmedInkModelPickerSendsOnceWhenActivityRecreatesDuringClose() {
+        val selected = mutableListOf<String>()
+        val state = baseState().copy(models = listOf(ModelOption("sonnet", "Sonnet")))
+        val actions = ChatActions(onSetModel = { selected += it.id })
+        show(state, actions)
+        fun openPicker() {
+            compose.onNodeWithTag("composer").performTextInput("/mo")
+            compose.onNodeWithText("切换模型").performClick()
+            compose.onNodeWithText("Sonnet").assertIsDisplayed()
+        }
+        openPicker()
+        compose.onNodeWithTag("morphScrim").performClick()
+        compose.onNodeWithText("Sonnet").assertDoesNotExist()
+        assertTrue(selected.isEmpty())
+
+        openPicker()
+        val scenario = compose.activityRule.scenario
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("Sonnet").performClick()
+            compose.mainClock.advanceTimeBy(100)
+            assertTrue(selected.isEmpty())
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                activity.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, actions) } }
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("sonnet"), selected)
+    }
+
+    @Test fun confirmedInkRewindIsAskedForOnceWhenActivityRecreatesDuringClose() {
+        val modes = mutableListOf<String>()
+        val item = ChatItem(1, ItemKind.USER, text = "原话")
+        fun page(activity: ComponentActivity) = activity.setContent {
+            ClaudercTheme(darkTheme = false) { RewindSheet(item, emptyList(), onDismiss = {}, onRewind = { modes += it }) }
+        }
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity(::page)
+        compose.onNodeWithText("回溯").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("回溯").performClick()
+            compose.mainClock.advanceTimeBy(100)
+            assertTrue(modes.isEmpty())
+            scenario.recreate()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(RewindRestore.CONVERSATION), modes)
+    }
+
+    @Test fun theModeBeingSwitchedShowsARingInsteadOfTheNewName() {
+        var style by mutableStateOf(UiStyle.Tile)
+        var state by mutableStateOf(baseState().copy(permissionMode = "default", models = emptyList()))
+        compose.setContent { ClaudercTheme(darkTheme = false, style = style) { androidx.compose.runtime.key(style) { ChatScreen(state, ChatActions()) } } }
+        val ring = hasTestTag("busyRing")
+        for (s in UiStyle.entries) {
+            style = s
+            state = state.copy(permissionMode = "default", switchingMode = false)
+            compose.waitForIdle()
+            compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
+            state = state.copy(switchingMode = true)
+            compose.waitForIdle()
+            // 浮墨 and 印版 name the mode in the control panel only.
+            val inBar = if (s == UiStyle.Tile || s == UiStyle.Clear) 1 else 0
+            compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(inBar)
+            if (s != UiStyle.Tile) {
+                compose.onNodeWithTag(mapOf(UiStyle.Ink to "inkChatCtlPill", UiStyle.Clear to "clearChatCtl", UiStyle.Plate to "plateChatCtl").getValue(s)).performClick()
+                compose.waitForIdle()
+                compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(inBar + 1)
+            }
+            state = state.copy(permissionMode = "acceptEdits", switchingMode = false)
+            compose.waitForIdle()
+            compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
+            compose.onAllNodes(hasText(permissionModeLabel("acceptEdits")), useUnmergedTree = true).onFirst().assertExists()
+        }
+    }
+
+    @Test fun confirmedInkForkSendsOnceWhenActivityRecreatesDuringClose() {
+        val forks = mutableListOf<String>()
+        val state = baseState()
+        val actions = ChatActions(onFork = { forks += it; true })
+        show(state, actions)
+        fun openFork() {
+            compose.onNodeWithTag("inkChatCtlPill").performClick()
+            compose.onNodeWithText("Fork 新会话").performClick()
+            compose.onNodeWithText("Fork 这个会话").assertIsDisplayed()
+        }
+        openFork()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("Fork 这个会话").assertDoesNotExist()
+        assertTrue(forks.isEmpty())
+
+        openFork()
+        compose.onNodeWithTag("forkInstruction").performTextInput("先跑测试")
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("Fork").performClick()
+            compose.mainClock.advanceTimeBy(100)
+            val scenario = compose.activityRule.scenario
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                activity.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, actions) } }
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("先跑测试"), forks)
+    }
+
+    @Test fun pendingPermissionModeSwitchFinishesOnTheRecreatedActivity() {
+        val reply = CompletableDeferred<Unit>()
+        val relay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac-mini"))))
+            respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
+            respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(permissionMode = "default"))
+            respond(Method.CHAT_MODELS, ChatModelsResponse.serializer(), ChatModelsResponse(emptyList()))
+            on(Method.CHAT_SET_PERMISSION_MODE) { reply.await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
+        }
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val scenario = compose.activityRule.scenario
+        val factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, background = Dispatchers.Unconfined) as T
+        }
+        fun bindChat(): ChatViewModel {
+            lateinit var vm: ChatViewModel
+            scenario.onActivity { activity ->
+                val page = androidx.lifecycle.ViewModelProvider(activity, factory)[ChatViewModel::class.java]
+                vm = page
+                activity.setContent {
+                    val state by page.state.collectAsState()
+                    ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                        ChatScreen(state, ChatActions(onLoadModels = page::loadModels, onSetMode = page::setPermissionMode))
+                    }
+                }
+            }
+            return vm
+        }
+        try {
+            val vm = bindChat()
+            compose.waitUntil(5_000) { !vm.state.value.loading }
+            compose.onNodeWithTag("inkChatCtlPill").performClick()
+            compose.onNodeWithText("自动接受编辑").assertIsDisplayed()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithText("自动接受编辑").performClick()
+            compose.mainClock.advanceTimeBy(100)
+            assertTrue(vm.state.value.switchingMode)
+            assertEquals("default", vm.state.value.permissionMode)
+            scenario.recreate()
+            val recreated = bindChat()
+            assertTrue(vm === recreated)
+            assertTrue(recreated.state.value.switchingMode)
+            reply.complete(Unit)
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil(5_000) { !recreated.state.value.switchingMode }
+            assertEquals("acceptEdits", recreated.state.value.permissionMode)
+            if (compose.onAllNodesWithTag("inkChatCtlPanel").fetchSemanticsNodes().isEmpty()) {
+                compose.onNodeWithTag("inkChatCtlPill").performClick()
+            }
+            compose.onNodeWithText("自动接受编辑").assertIsDisplayed().performClick()
+            assertEquals(ChatSetPermissionModeRequest("s-need", "acceptEdits"), relay.sent(Method.CHAT_SET_PERMISSION_MODE).single().decode(ChatSetPermissionModeRequest.serializer()))
+        } finally {
+            compose.mainClock.autoAdvance = true
+            scope.cancel()
+        }
+    }
+
     @Test fun slashCommandsAreTheUsersBubbleWithTheOutputFolded() {
         val compact = ToolCall("command-12", "/compact", "/compact", buildJsonObject { put("args", "") }, ToolResult("Compacted\n摘要已保存"))
         val skill = ToolCall("command-13", "/todolist-workflow", "/todolist-workflow 先用这个", buildJsonObject { put("args", "先用这个") })
@@ -875,6 +1058,54 @@ class ChatScreenTest {
         compose.onNodeWithText("默认询问").performClick()
         compose.onNodeWithText("自动接受编辑").performClick()
         assertEquals(listOf("acceptEdits"), modes)
+    }
+
+    @Test fun modelListFailureShowsTheComputerReasonAndLeavesModeAvailableInEveryStyle() {
+        val reason = "电脑上的输入框里有还没发出去的字，清空以后再切模型"
+        val relay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac-mini"))))
+            respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
+            respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(model = "claude-opus-5-5", permissionMode = "default"))
+            fail(Method.CHAT_MODELS, ErrorCode.INVALID_PARAMS, reason)
+        }
+        val modes = mutableListOf<String>()
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val vm = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, background = Dispatchers.Unconfined)
+        var style by mutableStateOf(UiStyle.Ink)
+        try {
+            compose.setContent {
+                val state by vm.state.collectAsState()
+                androidx.compose.runtime.key(style) {
+                    ClaudercTheme(darkTheme = false, style = style) {
+                        ChatScreen(state, ChatActions(onLoadModels = vm::loadModels, onSetMode = { modes += it }))
+                    }
+                }
+            }
+            compose.waitUntil(5_000) { !vm.state.value.loading }
+            for (look in UiStyle.entries) {
+                compose.runOnIdle { style = look }
+                when (look) {
+                    UiStyle.Ink -> compose.onNodeWithTag("inkChatCtlPill").performClick()
+                    UiStyle.Plate -> compose.onNodeWithTag("plateChatCtl").performClick()
+                    UiStyle.Clear -> compose.onNodeWithTag("clearChatCtl").performClick()
+                    UiStyle.Tile -> compose.onNodeWithText("Opus 5.5").performClick()
+                }
+                compose.onNodeWithText(reason).assertIsDisplayed()
+                compose.onNodeWithContentDescription("加载中").assertDoesNotExist()
+                if (look == UiStyle.Tile) {
+                    compose.onNodeWithTag("tileScrim").performClick()
+                    compose.onNodeWithTag("chatModeButton").performClick()
+                }
+                compose.onNodeWithText("自动接受编辑").assertIsEnabled().performClick()
+            }
+            assertEquals(List(4) { "acceptEdits" }, modes)
+            assertEquals(4, relay.sent(Method.CHAT_MODELS).size)
+            assertTrue(relay.sent(Method.CHAT_SEND).isEmpty())
+            assertTrue(relay.sent(Method.CHAT_SET_MODEL).isEmpty())
+        } finally {
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
     }
 
     @Test fun inkChatHasThreePieceTopBarUnifiedControlPanelAndBottomIsland() {
@@ -1159,7 +1390,7 @@ class ChatScreenTest {
         compose.onNodeWithTag("toolThumb").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("imageViewer").assertIsDisplayed()
-        compose.onNodeWithText("正在取原图").assertDoesNotExist()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("正在取原图").fetchSemanticsNodes().isEmpty() }
         assertEquals("the same picture again sends nothing", 1, asked.size)
     }
 
@@ -1192,6 +1423,11 @@ class ChatScreenTest {
 
     private val saveButton get() = compose.onNodeWithContentDescription("保存到相册")
 
+    /** A picture is decoded off the main thread; only then can it be saved. */
+    private fun waitForSave() = compose.waitUntil(5_000) {
+        compose.onAllNodes(hasContentDescription("保存到相册") and SemanticsMatcher.keyNotDefined(SemanticsProperties.Disabled)).fetchSemanticsNodes().isNotEmpty()
+    }
+
     private fun openShot() {
         compose.onNodeWithTag("toolThumb").performClick()
         compose.waitForIdle()
@@ -1208,8 +1444,8 @@ class ChatScreenTest {
 
         val whole = java.util.Base64.getDecoder().decode(pngThumb(720, 1560))
         compose.runOnUiThread { state = state.copy(fetchingImages = emptySet(), wholeImages = mapOf(shot.id to WholeImage(whole, "image/png"))) }
-        compose.waitForIdle()
-        saveButton.assertIsEnabled().performClick()
+        waitForSave()
+        saveButton.performClick()
         val (img, local) = saves.single()
         assertEquals(shot.id, img.id)
         assertEquals("named after the file it was read from", "chat.png", img.name)
@@ -1256,7 +1492,8 @@ class ChatScreenTest {
             respond(Method.CHAT_IMAGE, ChatImageResponse.serializer(), ChatImageResponse("image/png", png))
         }
         openShot()
-        saveButton.assertIsEnabled()
+        waitForSave()
+        compose.waitForIdle()
         val ready = saveButton.captureToImage().asAndroidBitmap()
         saveButton.performClick()
         compose.waitForIdle()
@@ -1266,7 +1503,9 @@ class ChatScreenTest {
         compose.onNodeWithContentDescription("关闭").performClick()
         compose.waitForIdle()
         openShot()
-        saveButton.assertIsEnabled().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        waitForSave()
+        compose.waitForIdle()
+        saveButton.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         assertTrue("opened again, it is the download icon", saveButton.captureToImage().asAndroidBitmap().sameAs(ready))
         assertEquals(1, writes.size)
         assertTrue(writes.single().contentEquals(java.util.Base64.getDecoder().decode(png)))
@@ -1305,21 +1544,20 @@ class ChatScreenTest {
         assertEquals(Color(0xFFE6E6E6), px)
     }
 
-    @Test fun bytesThatCannotBeDecodedStillEndTheWaitAndCanBeSaved() {
+    @Test fun bytesThatCannotBeDecodedEndTheWaitAndCannotBeSaved() {
         val saves = mutableListOf<String>()
-        // An id of its own: the decoded pictures are kept app-wide, and another test decoded shot's.
-        val broken = shot.copy(id = "toolu_D.0")
-        var state by mutableStateOf(baseState().copy(items = listOf(readImage(broken)), hasMore = false))
+        var state by mutableStateOf(baseState().copy(items = listOf(readImage()), hasMore = false))
         val actions = ChatActions(
             onImage = { state = state.copy(wholeImages = mapOf(it to WholeImage(byteArrayOf(1, 2, 3), "image/png"))) },
             onSaveImage = { img, _ -> saves += img.id },
         )
         compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, actions) } }
         openShot()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("图片打不开").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("正在取原图").assertDoesNotExist()
         compose.onNodeWithText("图片取不到").assertDoesNotExist()
-        saveButton.assertIsEnabled().performClick()
-        assertEquals(listOf(broken.id), saves)
+        saveButton.assertIsNotEnabled().performClick()
+        assertTrue(saves.isEmpty())
     }
 
     @Test fun aPictureInTheUsersMessageOpensAndSavesFromThePhone() {
@@ -1338,7 +1576,8 @@ class ChatScreenTest {
         compose.onNode(hasText("PNG") and hasAnyAncestor(hasTestTag("imageViewer")), useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("300 × 200 · ${byteSize(bytes.size.toLong())}").assertIsDisplayed()
         compose.onNodeWithText("正在取原图").assertDoesNotExist()
-        saveButton.assertIsEnabled().performClick()
+        waitForSave()
+        saveButton.performClick()
         compose.waitForIdle()
         val (saved, name, type) = writes.single()
         assertTrue(saved.contentEquals(bytes))
@@ -1597,7 +1836,8 @@ class ChatScreenTest {
         val req = live.relay.sent(Method.CHAT_IMAGE).single().decode(clauderc.app.protocol.ChatImageRequest.serializer())
         assertEquals("usr-remote.0", req.id)
 
-        saveButton.assertIsEnabled().performClick()
+        waitForSave()
+        saveButton.performClick()
         compose.waitForIdle()
         val (saved, _, type) = writes.single()
         assertTrue("viewer saved original bytes, not thumbnail", saved.contentEquals(originalBytes))
@@ -1633,7 +1873,8 @@ class ChatScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("imageViewer").assertIsDisplayed()
         assertTrue("no chat.image sent for picture still held locally", live.relay.sent(Method.CHAT_IMAGE).isEmpty())
-        saveButton.assertIsEnabled().performClick()
+        waitForSave()
+        saveButton.performClick()
         compose.waitForIdle()
         val (saved, _, _) = writes.single()
         assertTrue("saved local original bytes", saved.contentEquals(originalBytes))

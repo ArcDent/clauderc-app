@@ -1,8 +1,19 @@
 package clauderc.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -17,12 +28,14 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
+import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.PressIndication
 import clauderc.app.ui.theme.PressRow
 import clauderc.app.ui.theme.Symbols
@@ -110,9 +124,12 @@ fun RowScope.BarTitle(
     }
 }
 
-/** A .bar-sub button: small grey text with a chevron, e.g. the model switch. */
+/**
+ * A .bar-sub button: small grey text with a chevron, e.g. the model switch. [busy], where given, sets the
+ * text back with a [BusyRing] after it, and a new text fades in.
+ */
 @Composable
-fun BarSubButton(text: String, onClick: () -> Unit, enabled: Boolean = true, mono: Boolean = false, modifier: Modifier = Modifier) {
+fun BarSubButton(text: String, onClick: () -> Unit, enabled: Boolean = true, mono: Boolean = false, busy: Boolean? = null, modifier: Modifier = Modifier) {
     val c = Clauderc.colors
     val press = remember { MutableInteractionSource() }
     Row(
@@ -120,15 +137,32 @@ fun BarSubButton(text: String, onClick: () -> Unit, enabled: Boolean = true, mon
             .clickable(press, PressIndication(row = PressRow.Title), enabled = enabled, role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text,
-            fontSize = if (mono) 11.sp else Clauderc.fontSizes.caption,
-            fontFamily = if (mono) MonoFamily else null,
-            color = if (enabled) c.fg2 else c.fg2.copy(alpha = 0.4f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
+        val name: @Composable (String) -> Unit = { shown ->
+            Text(
+                shown,
+                fontSize = if (mono) 11.sp else Clauderc.fontSizes.caption,
+                fontFamily = if (mono) MonoFamily else null,
+                color = if (enabled) c.fg2 else c.fg2.copy(alpha = 0.4f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (busy == null) {
+            Box(Modifier.weight(1f, fill = false)) { name(text) }
+        } else {
+            val animated = Motion.animationsEnabled()
+            val faint by animateFloatAsState(if (busy) 0.46f else 1f, if (animated) tween(Clauderc.motion.durS) else snap(), label = "busyName")
+            AnimatedContent(
+                targetState = text,
+                modifier = Modifier.weight(1f, fill = false).graphicsLayer { alpha = faint },
+                transitionSpec = {
+                    if (animated) (fadeIn(tween(120, delayMillis = 120)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false) { _, _ -> snap(120) })
+                    else EnterTransition.None togetherWith ExitTransition.None
+                },
+                label = "busyNameSwap",
+            ) { name(it) }
+            BusyRing(busy, 14.dp, 5.dp, c.accent)
+        }
         Icon(Symbols.ExpandMore, contentDescription = null, tint = if (enabled) c.fg3 else c.fg3.copy(alpha = 0.4f), modifier = Modifier.size(16.dp))
     }
 }

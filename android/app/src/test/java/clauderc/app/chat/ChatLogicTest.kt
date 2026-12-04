@@ -99,8 +99,8 @@ class ChatLogicTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(cache: ChatCache = ChatCache(), saver: ImageSaver? = null) =
-        ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, cache = cache, background = dispatcher, saver = saver)
+    private fun viewModel(cache: ChatCache = ChatCache(), saver: ImageSaver? = null, onNotice: (String) -> Unit = {}) =
+        ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, cache = cache, background = dispatcher, saver = saver, onNotice = onNotice)
 
     /** Keeps [method] outstanding until the returned gate opens; [result] then answers it. */
     private fun hold(method: String, result: () -> kotlinx.serialization.json.JsonElement = { kotlinx.serialization.json.JsonObject(emptyMap()) }): CompletableDeferred<Unit> {
@@ -223,10 +223,10 @@ class ChatLogicTest {
     }
 
     /** A view model kept in [store], so clearing the store closes the page as navigation does. */
-    private fun pageIn(store: androidx.lifecycle.ViewModelStore, cache: ChatCache, saver: ImageSaver? = null) =
+    private fun pageIn(store: androidx.lifecycle.ViewModelStore, cache: ChatCache, saver: ImageSaver? = null, onNotice: (String) -> Unit = {}) =
         androidx.lifecycle.ViewModelProvider(store, object : androidx.lifecycle.ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = viewModel(cache, saver) as T
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = viewModel(cache, saver, onNotice) as T
         })[ChatViewModel::class.java]
 
     @Test fun aMessageSentJustBeforeLeavingStillShowsOnReturn() = runTest(dispatcher) {
@@ -598,6 +598,24 @@ class ChatLogicTest {
         assertTrue(vm.state.value.modelsError!!.contains("还不支持"))
     }
 
+    @Test fun switchingModelAndModeContinuesAfterLeavingAndReportsFailuresOnce() = runTest(dispatcher) {
+        val notices = mutableListOf<String>()
+        val store = androidx.lifecycle.ViewModelStore()
+        val vm = pageIn(store, ChatCache(), onNotice = { notices += it })
+        val model = hold(Method.CHAT_SET_MODEL) { throw clauderc.app.net.RemoteException("internal", "没切过去") }
+        val mode = hold(Method.CHAT_SET_PERMISSION_MODE) { throw clauderc.app.net.RemoteException("internal", "按键没有生效") }
+
+        vm.setModel(ModelOption("claude-sonnet-5-5", "Sonnet 5.5"))
+        vm.setPermissionMode("acceptEdits")
+        store.clear()
+        model.complete(Unit)
+        mode.complete(Unit)
+
+        assertEquals(ChatSetModelRequest("s-need", "claude-sonnet-5-5"), relay.sent(Method.CHAT_SET_MODEL).single().decode(ChatSetModelRequest.serializer()))
+        assertEquals(ChatSetPermissionModeRequest("s-need", "acceptEdits"), relay.sent(Method.CHAT_SET_PERMISSION_MODE).single().decode(ChatSetPermissionModeRequest.serializer()))
+        assertEquals(listOf("切换模型失败：没切过去", "切换权限模式失败：按键没有生效"), notices)
+    }
+
     @Test fun offlineMachineMakesThePageReadOnly() = runTest(dispatcher) {
         val vm = viewModel()
         relay.event(Method.MACHINE_STATUS, null, Machine.serializer(), machine("m-1", "mac-mini", online = false))
@@ -798,10 +816,11 @@ class ChatLogicTest {
         assertEquals(1, saver.writes.size)
         assertTrue(saver.writes.single().bytes.contentEquals(byteArrayOf(1, 2, 3)))
         assertEquals("chat.png", saver.writes.single().name)
-        // Closed and opened again, it can be saved again.
+        // Closed and opened again, it is fetched again and can be saved again.
         vm.viewImage(null)
-        assertTrue(vm.state.value.savedImages.isEmpty())
+        assertTrue(vm.state.value.savedImages.isEmpty() && vm.state.value.wholeImages.isEmpty())
         vm.viewImage(shot.id)
+        vm.loadImage(shot.id)
         vm.saveImage(shot)
         assertEquals(2, saver.writes.size)
         // With the viewer on it, the tick is all that says so.
@@ -1100,12 +1119,13 @@ class ChatLogicTest {
 
         val vm2 = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, cache = cache, background = dispatcher, drafts = drafts)
         assertTrue(vm2.send("第二条消息"))
+        eventually { while (gates.size < 2) kotlinx.coroutines.yield() }
         assertEquals(2, gates.size)
 
         // Both fail concurrently while vm2 is open.
         gates[0].complete(Unit)
         gates[1].complete(Unit)
-        assertEquals("第一条消息\n第二条消息", vm2.state.value.restore?.text)
+        assertEquals("第一条消息\n第二条消息", eventually { vm2.state.first { it.restore?.text == "第一条消息\n第二条消息" } }.restore?.text)
         assertEquals("第一条消息\n第二条消息", eventually { drafts.draft("m-1", "s-need").first { it.contains("第一条消息") && it.contains("第二条消息") } })
         storeScope.cancel()
     }
@@ -1307,22 +1327,68 @@ class ChatLogicTest {
     @Test fun permissionModeWaitsForReplyIgnoresSecondTapAndKeepsLatestStateOnFailure() = runTest(dispatcher) {
         val vm = viewModel()
         val first = hold(Method.CHAT_SET_PERMISSION_MODE)
+        assertFalse(vm.state.value.switchingMode)
         vm.setPermissionMode("plan")
+        assertTrue(vm.state.value.switchingMode)
         assertEquals("default", vm.state.value.permissionMode)
+        advanceTimeBy(5_000)
         vm.setPermissionMode("acceptEdits")
         assertEquals("second tap while first is in flight sends nothing", 1, relay.sent(Method.CHAT_SET_PERMISSION_MODE).size)
+        assertTrue(vm.state.value.switchingMode)
+        assertEquals("default", vm.state.value.permissionMode)
         first.complete(Unit)
         assertEquals("plan", vm.state.value.permissionMode)
+        assertFalse(vm.state.value.switchingMode)
 
         val second = hold(Method.CHAT_SET_PERMISSION_MODE) { throw clauderc.app.net.RemoteException("internal", "切不过去") }
         vm.setPermissionMode("auto")
         assertEquals(2, relay.sent(Method.CHAT_SET_PERMISSION_MODE).size)
         assertEquals("plan", vm.state.value.permissionMode)
-        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", SessionState.Idle, "claude-opus-5-5", "bypassPermissions"))
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", SessionState.Idle, "claude-opus-5-5", "bypassPermissions", rev = 1))
         assertEquals("bypassPermissions", vm.state.value.permissionMode)
         second.complete(Unit)
         assertEquals("failure keeps latest chat.state mode", "bypassPermissions", vm.state.value.permissionMode)
+        assertFalse(vm.state.value.switchingMode)
         assertEquals("切换权限模式失败：切不过去", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun aLatePermissionModeSuccessDoesNotReplaceTheModeReportedByTheComputer() = runTest(dispatcher) {
+        val vm = viewModel()
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", permissionMode = "default", rev = 10))
+        val change = hold(Method.CHAT_SET_PERMISSION_MODE)
+        vm.setPermissionMode("acceptEdits")
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", permissionMode = "plan", rev = 11))
+        change.complete(Unit)
+
+        assertEquals("plan", vm.state.value.permissionMode)
+        assertFalse(vm.state.value.switchingMode)
+    }
+
+    @Test fun aLatePermissionModeSuccessDoesNotReplaceTheModeReportedAfterReconnect() = runTest(dispatcher) {
+        relay.respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac-mini", connId = "g-1"))))
+        val vm = viewModel()
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", permissionMode = "default", rev = 1))
+        val change = hold(Method.CHAT_SET_PERMISSION_MODE)
+        vm.setPermissionMode("acceptEdits")
+        relay.event(Method.MACHINE_STATUS, "m-1", Machine.serializer(), machine("m-1", "mac-mini", connId = "g-2"))
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", permissionMode = "auto", rev = 1))
+        assertEquals("auto", vm.state.value.permissionMode)
+        change.complete(Unit)
+
+        assertEquals("auto", vm.state.value.permissionMode)
+        assertFalse(vm.state.value.switchingMode)
+    }
+
+    @Test fun aFailedModeSwitchWithoutAVisibleModeWaitsForTheNextStateReport() = runTest(dispatcher) {
+        val vm = viewModel()
+        val reason = "会话弹出了待确认，这次操作没有做完，请先处理它"
+        relay.fail(Method.CHAT_SET_PERMISSION_MODE, "internal", reason)
+        vm.setPermissionMode("plan")
+        assertEquals("切换权限模式失败：$reason", withTimeout(1_000) { vm.messages.first() })
+        assertEquals("default", vm.state.value.permissionMode)
+
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", permissionMode = "acceptEdits", rev = 1))
+        assertEquals("acceptEdits", vm.state.value.permissionMode)
     }
 
     @Test fun interruptRestoredClearsNoticeAndKeepsTypedDraftAndRestore() = runTest(dispatcher) {
@@ -1346,7 +1412,7 @@ class ChatLogicTest {
             assertEquals("帮我看看这个报错", drafts.draft("m-1", "s-need").first())
 
             // Composer already has typed text: restored text appends without dropping it.
-            vm.restored(r1.id)
+            r1.applyDraft!!.invoke { it.text }
             vm.typed("先补充一句")
             relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse("再看看这个日志"))
             vm.interrupt()
@@ -1368,6 +1434,25 @@ class ChatLogicTest {
             assertTrue(r3.append)
             assertFalse(r3.replace)
             assertEquals("先补充一句\n再看看这个日志\n第三句", drafts.draft("m-1", "s-need").first())
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    @Test fun typingBeforeTheComposerAppliesAnInterruptKeepsBothTextsOnDisk() = runTest(dispatcher) {
+        val storeScope = CoroutineScope(Dispatchers.IO + Job())
+        try {
+            val drafts = clauderc.app.data.DraftStore(
+                androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = storeScope, produceFile = { java.io.File(tmp.root, "typing-restore.preferences_pb") }),
+            )
+            val vm = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, background = dispatcher, drafts = drafts)
+            vm.typed("甲")
+            relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse("原话"))
+            vm.interrupt()
+            eventually { vm.state.first { it.restore?.text == "原话" } }
+            vm.typed("甲乙")
+            advanceTimeBy(DRAFT_SAVE_MILLIS + 1)
+            assertEquals("甲乙\n原话", eventually { drafts.draft("m-1", "s-need").first { it.startsWith("甲乙") } })
         } finally {
             storeScope.cancel()
         }

@@ -1,13 +1,22 @@
 package clauderc.app.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +26,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -24,6 +34,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import clauderc.app.data.UiStyle
@@ -106,7 +117,7 @@ fun Spinner(modifier: Modifier = Modifier, size: Dp = 16.dp, color: Color = Loca
 }
 
 @Composable
-private fun SpinningRing(modifier: Modifier, color: Color, stroke: Dp = 1.5.dp) {
+internal fun SpinningRing(modifier: Modifier, color: Color, stroke: Dp = 1.5.dp) {
     val clock = LocalLoopClock.current
     clock.Use()
     Canvas(modifier.graphicsLayer { rotationZ = (clock.millis % Motion.SPIN_MILLIS) * 360f / Motion.SPIN_MILLIS }) {
@@ -121,6 +132,36 @@ private fun SpinningRing(modifier: Modifier, color: Color, stroke: Dp = 1.5.dp) 
             size = box,
             style = Stroke(w),
         )
+    }
+}
+
+/**
+ * A ring that grows in after a name while that name is being changed, and shrinks away once it is
+ * (demo.html `.mode-spin`).
+ */
+@Composable
+fun BusyRing(on: Boolean, size: Dp, gap: Dp, color: Color) {
+    val m = Clauderc.motion
+    val animated = Motion.animationsEnabled()
+    val ease = if (Clauderc.style == UiStyle.Plate) Motion.plateEasePress else m.easeEmph
+    val grow by animateFloatAsState(if (on) 1f else 0f, if (animated) tween(m.durM, easing = ease) else snap(), label = "busyGrow")
+    val fade by animateFloatAsState(if (on) 1f else 0f, if (animated) tween(m.durS, easing = ease) else snap(), label = "busyFade")
+    if (grow <= 0.01f && !on) return
+    val shown = grow.coerceIn(0f, 1f)
+    Box(
+        Modifier
+            .padding(start = gap * shown)
+            .width(size * shown)
+            .height(size)
+            .graphicsLayer {
+                alpha = fade
+                scaleX = 0.5f + 0.5f * shown
+                scaleY = scaleX
+            }
+            .then(if (on) Modifier.semantics { contentDescription = "正在切换" }.testTag("busyRing") else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        SpinningRing(Modifier.requiredSize(size), color, 1.75.dp)
     }
 }
 
@@ -167,13 +208,14 @@ private fun CliGlyph(glyph: Glyph, modifier: Modifier) {
 }
 
 @Composable
-private fun CliSpinner(modifier: Modifier, color: Color) {
+internal fun CliSpinner(modifier: Modifier, color: Color, fontSize: TextUnit = 14.sp) {
     val clock = LocalLoopClock.current
     clock.Use()
     val measurer = rememberTextMeasurer()
-    val style = TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-    val layouts = remember(measurer) { CliGlyphs.BRAILLE.associateWith { measurer.measure(it, style) } }
-    Canvas(modifier.size(14.dp, 16.dp)) {
+    val style = TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Medium, fontSize = fontSize)
+    val layouts = remember(measurer, style) { CliGlyphs.BRAILLE.associateWith { measurer.measure(it, style) } }
+    val scale = fontSize.value / 14f
+    Canvas(modifier.size(14.dp * scale, 16.dp * scale)) {
         val layout = layouts.getValue(CliGlyphs.braille(clock.millis))
         drawText(layout, color = color, topLeft = Offset((size.width - layout.size.width) / 2, (size.height - layout.size.height) / 2))
     }

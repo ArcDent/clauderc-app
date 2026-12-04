@@ -218,6 +218,8 @@ data class ChatOpenResponse(
     val tasks: List<ChatTask>? = null,
     val rev: Long? = null,
     val subId: String? = null,
+    /** Sent only for the main session, not for a subagent. */
+    val handbacks: List<Handback>? = null,
 )
 
 /** Where a task of Claude Code's task list stands. */
@@ -277,9 +279,43 @@ data class ChatRewindRequest(val sessionId: String, val uuid: String, val restor
 @Serializable
 data class ChatRewindResponse(val notice: String? = null)
 
-/** Answers chat.interrupt; [restored] is the message put back in the input box when interrupted before a reply. */
 @Serializable
-data class ChatInterruptResponse(val restored: String? = null)
+data class ChatInterruptResponse(
+    /** Only set by v1.3.8 agents. */
+    val restored: String? = null,
+    val handback: Handback? = null,
+    val notice: String? = null,
+)
+
+@Serializable
+data class Handback(
+    val id: String = "",
+    val text: String = "",
+    val images: List<HandbackImage>? = null,
+)
+
+/** Pass [id] to chat.image to fetch the original picture. */
+@Serializable
+data class HandbackImage(val id: String = "", val mediaType: String = "")
+
+@Serializable
+data class ChatHandbackRequest(
+    val sessionId: String = "",
+    val id: String = "",
+    val claim: String = "",
+    /** Queries the result without clearing the computer's input box. */
+    val query: Boolean? = null,
+)
+
+@Serializable
+data class ChatHandbackResponse(val result: String = "", val notice: String? = null)
+
+object HandbackResult {
+    const val TAKEN = "taken"
+    const val VOID = "void"
+    const val PENDING = "pending"
+    const val UNKNOWN = "unknown"
+}
 
 @Serializable
 data class ChatSendRequest(

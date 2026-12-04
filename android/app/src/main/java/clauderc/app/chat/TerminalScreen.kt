@@ -66,9 +66,9 @@ import clauderc.app.protocol.TermScreen
 import clauderc.app.sessions.display
 import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.BarTitle
+import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
-import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.components.swapIn
@@ -143,7 +143,7 @@ fun TerminalScreen(state: TermUiState, onBack: () -> Unit, onKey: (String) -> Un
                     if (screen != null) {
                         TermText(screen, Modifier.fillMaxSize().swapIn(loadReveal))
                     } else if (state.loading) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PageSpinner() }
                     }
                 }
                 Lift(visible = state.ended) {

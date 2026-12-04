@@ -6,6 +6,7 @@ import clauderc.app.net.RemoteException
 import clauderc.app.protocol.Envelope
 import clauderc.app.protocol.Kind
 import clauderc.app.protocol.ProtocolJson
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +22,7 @@ class FakeRelay(initial: ConnectionState = ConnectionState.Connected) : RelayLin
     override val events = MutableSharedFlow<Envelope>(extraBufferCapacity = 64)
 
     val requests = CopyOnWriteArrayList<Sent>()
-    private val handlers = mutableMapOf<String, suspend (Sent) -> JsonElement>()
+    private val handlers = ConcurrentHashMap<String, suspend (Sent) -> JsonElement>()
 
     /** Answers [method] with [handler], which may suspend to keep the request outstanding. */
     fun on(method: String, handler: suspend (Sent) -> JsonElement) {

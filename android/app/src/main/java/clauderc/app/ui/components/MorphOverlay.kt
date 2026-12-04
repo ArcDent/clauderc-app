@@ -62,7 +62,9 @@ import androidx.compose.ui.window.DialogWindowProvider
 import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.Motion
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** Holds the last window-space bounds of a clickable trigger for 浮墨's morph-from-trigger overlays. */
@@ -98,6 +100,26 @@ internal fun inkMorphClose(): (((() -> Unit)?) -> Unit)? =
 @Composable
 internal fun inkMorphConfirm(): ((() -> Unit) -> Unit)? =
     if (Clauderc.style == UiStyle.Ink) LocalMorphConfirm.current else null
+
+/** Commit and rename also wait for the panel to close in the other three styles. */
+@Composable
+internal fun panelConfirm(): ((() -> Unit) -> Unit)? {
+    inkMorphConfirm()?.let { return it }
+    val close = LocalMorphClose.current ?: return null
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun finish() {
+        val action = pending
+        pending = null
+        action?.invoke()
+    }
+    DisposableEffect(Unit) { onDispose { finish() } }
+    return { action ->
+        if (pending == null) {
+            pending = action
+            close { finish() }
+        }
+    }
+}
 
 /**
  * 浮墨's signature floating panel (demo.html `morph()`):
@@ -137,7 +159,9 @@ fun MorphOverlay(
     val bleedPx = with(density) { bleedDp.toPx() }
     val panelRadiusPx = with(density) { 30.dp.toPx() }
 
+    var opening by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(Unit) {
+        opening = coroutineContext.job
         launch { scrimAlpha.animateTo(1f, tween(240)) }
         launch { progress.animateTo(1f, tween(Motion.INK_MORPH_OPEN_MS, easing = Motion.inkGoo)) }
         launch {
@@ -162,6 +186,7 @@ fun MorphOverlay(
                 closing = true
                 if (confirmed) pendingConfirm = after
                 latestClosing()
+                opening?.cancel()
                 scope.launch {
                     launch { bodyAlpha.animateTo(0f, tween(110)) }
                     launch { scrimAlpha.animateTo(0f, tween(220)) }
