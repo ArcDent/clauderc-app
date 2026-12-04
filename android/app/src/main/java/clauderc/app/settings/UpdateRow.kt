@@ -21,11 +21,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,10 +38,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,8 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,6 +67,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -65,6 +75,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -100,6 +111,23 @@ import kotlin.math.roundToInt
 
 private enum class UpdateSlot { Action, Progress, Verifying }
 
+/** Every button's tappable square, however small the shape drawn inside it. */
+private val TapTarget = 48.dp
+
+/** From here up a row's text no longer fits beside its buttons, so they are stacked. */
+private const val STACKED_FONT_SCALE = 1.5f
+
+@Composable
+private fun stackedForFont() = LocalDensity.current.fontScale >= STACKED_FONT_SCALE
+
+/** The least height of one settings row (demo.html `.sitem`). */
+@Composable
+internal fun settingsRowMinHeight(): Dp = when (Clauderc.style) {
+    UiStyle.Tile, UiStyle.Clear -> 56.dp
+    UiStyle.Ink -> 58.dp
+    UiStyle.Plate -> 54.dp
+}
+
 /** The 「检查更新」 row directly below 「clauderc」 in all four styles (demo.html `.upd-wrap`). */
 @Composable
 internal fun UpdateRow(
@@ -114,7 +142,6 @@ internal fun UpdateRow(
     val ui = Clauderc.style
     val animated = Motion.animationsEnabled()
     val ease = if (ui == UiStyle.Plate) Motion.plateEasePress else m.easeEmph
-    val pct = (state.progress * 100f).roundToInt().coerceIn(0, 100)
 
     val wrapModifier = if (ui == UiStyle.Plate) {
         Modifier.fillMaxWidth().padding(horizontal = 18.dp).drawBehind {
@@ -132,9 +159,9 @@ internal fun UpdateRow(
     }
     val rowStateText = when (state.phase) {
         UpdatePhase.Checking -> "正在检查更新"
-        UpdatePhase.Downloading -> "正在下载 $pct%"
-        UpdatePhase.Verifying -> "正在校验"
-        UpdatePhase.Interrupted -> "下载中断 $pct%"
+        UpdatePhase.Downloading -> "正在下载"
+        UpdatePhase.Verifying -> if (state.release == null) "正在校验" else null
+        UpdatePhase.Interrupted -> "下载中断"
         UpdatePhase.Available, UpdatePhase.BadHash, UpdatePhase.BadSig -> state.release?.let { "有新版本 ${it.version}" }
         UpdatePhase.Idle -> null
     }
@@ -144,6 +171,7 @@ internal fun UpdateRow(
             Modifier
                 .fillMaxWidth()
                 .listRowPress(if (ui == UiStyle.Ink) PressRow.Panel else PressRow.Page, enabled = !state.isBusy, role = Role.Button, onClick = onCheck)
+                .heightIn(min = settingsRowMinHeight())
                 .then(rowPadding)
                 .semantics { if (rowStateText != null) stateDescription = rowStateText }
                 .testTag("settingsUpdateRow"),
@@ -179,13 +207,19 @@ internal fun UpdateRow(
             enter = if (animated) expandVertically(tween(m.durM, easing = ease), expandFrom = Alignment.Top) + fadeIn(tween(m.durS, easing = ease)) else EnterTransition.None,
             exit = if (animated) shrinkVertically(tween(m.durM, easing = ease), shrinkTowards = Alignment.Top) + fadeOut(tween(m.durS, easing = ease)) else ExitTransition.None,
         ) {
+            val stacked = stackedForFont()
             val bodyPadding = when (ui) {
-                UiStyle.Tile -> Modifier.padding(start = 52.dp, end = 16.dp, top = 2.dp, bottom = 14.dp)
-                UiStyle.Ink -> Modifier.padding(start = 54.dp, end = 16.dp, top = 2.dp, bottom = 14.dp)
-                UiStyle.Clear -> Modifier.padding(start = 62.dp, end = 20.dp, top = 2.dp, bottom = 12.dp)
-                UiStyle.Plate -> Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 14.dp)
+                UiStyle.Tile -> Modifier.padding(start = if (stacked) 16.dp else 52.dp, end = if (stacked) 12.dp else 10.dp, top = 2.dp, bottom = 10.dp)
+                UiStyle.Ink -> Modifier.padding(start = if (stacked) 18.dp else 54.dp, end = if (stacked) 12.dp else 10.dp, top = 2.dp, bottom = 10.dp)
+                UiStyle.Clear -> Modifier.padding(start = if (stacked) 24.dp else 62.dp, end = if (stacked) 16.dp else 14.dp, top = 2.dp, bottom = 10.dp)
+                UiStyle.Plate -> Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 12.dp)
             }
-            Row(Modifier.fillMaxWidth().then(bodyPadding), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.fillMaxWidth().then(bodyPadding),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (stacked) 8.dp else 6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     shownVersion,
                     fontFamily = MonoFamily,
@@ -194,7 +228,8 @@ internal fun UpdateRow(
                     color = c.fg,
                     maxLines = 1,
                 )
-                Box(Modifier.weight(1f).heightIn(min = 36.dp), contentAlignment = Alignment.CenterEnd) {
+                val slotWidth = if (stacked && shownSlot == UpdateSlot.Progress) Modifier.fillMaxWidth() else Modifier.weight(1f).widthIn(min = 180.dp)
+                Box(slotWidth.heightIn(min = TapTarget), contentAlignment = Alignment.CenterEnd) {
                     AnimatedContent(
                         targetState = shownSlot,
                         transitionSpec = {
@@ -217,7 +252,10 @@ internal fun UpdateRow(
                             )
                             UpdateSlot.Progress -> UpdateProgressSlot(state.progress, state.phase == UpdatePhase.Interrupted, animated, onCancel, onRetry)
                             UpdateSlot.Verifying -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Spinner(size = 16.dp, color = if (ui == UiStyle.Plate) c.fg else c.fg2)
+                                Spinner(
+                                    modifier = Modifier.semantics { hideFromAccessibility() },
+                                    size = 16.dp, color = if (ui == UiStyle.Plate) c.fg else c.fg2,
+                                )
                                 Text("正在校验", fontSize = 13.sp, color = c.fg2)
                             }
                         }
@@ -279,33 +317,41 @@ private fun UpdateProgressSlot(
     val trackShape = if (ui == UiStyle.Plate) RectangleShape else RoundedCornerShape(2.dp)
     val trackBg = when (ui) { UiStyle.Tile -> c.surface; UiStyle.Ink, UiStyle.Clear -> c.surface2; UiStyle.Plate -> c.bg }
 
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    val stacked = stackedForFont()
+    val track: @Composable (Modifier) -> Unit = { modifier ->
         Box(
-            Modifier
-                .weight(1f)
+            modifier
                 .height(trackHeight)
                 .clip(trackShape)
                 .background(trackBg)
                 .then(if (ui == UiStyle.Plate) Modifier.border(1.5.dp, c.fg, RectangleShape) else Modifier)
-                .semantics { progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f) },
+                .semantics { progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f) }
+                .testTag("updateProgress"),
         ) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(clamped).background(fillColor))
         }
-        Text(
-            "$pct%",
-            modifier = Modifier.widthIn(min = 34.dp),
-            fontFamily = MonoFamily,
-            fontSize = 12.sp,
-            color = pctColor,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
-        if (interrupted) {
-            UpdatePrimaryButton("重试", compact = true, modifier = Modifier.testTag("updateRetry"), onClick = onRetry)
-        } else {
-            UpdateCloseIconButton(30.dp, "取消下载", filled = true, modifier = Modifier.testTag("updateCancel"), onClick = onCancel)
+    }
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            if (!stacked) track(Modifier.weight(1f))
+            Text(
+                "$pct%",
+                modifier = Modifier.widthIn(min = 34.dp).semantics { hideFromAccessibility() },
+                fontFamily = MonoFamily,
+                fontSize = 12.sp,
+                color = pctColor,
+                textAlign = if (stacked) TextAlign.Start else TextAlign.End,
+                maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            if (stacked) Spacer(Modifier.weight(1f))
+            if (interrupted) {
+                UpdatePrimaryButton("重试", compact = true, modifier = Modifier.testTag("updateRetry"), onClick = onRetry)
+            } else {
+                UpdateCloseIconButton("取消下载", filled = true, modifier = Modifier.testTag("updateCancel"), onClick = onCancel)
+            }
         }
+        if (stacked) track(Modifier.fillMaxWidth())
     }
 }
 
@@ -319,25 +365,33 @@ private fun UpdatePrimaryButton(label: String, compact: Boolean, modifier: Modif
 
     Box(
         modifier
-            .pressShrink(press, if (ui == UiStyle.Plate) PressKind.Stamp else PressKind.Button)
-            .height(if (compact) 30.dp else 34.dp)
-            .then(surface)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(PressKind.Button, PressTone.Primary, corner = 100.dp), role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (compact) 11.dp else 14.dp),
+            .sizeIn(minWidth = TapTarget, minHeight = TapTarget)
+            .clickable(press, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            color = primaryFg(ui, c),
-            fontSize = if (compact) 12.5.sp else 13.sp,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        Box(
+            Modifier
+                .then(if (ui == UiStyle.Plate) Modifier.padding(end = 4.dp, bottom = 4.dp) else Modifier)
+                .pressShrink(press, if (ui == UiStyle.Plate) PressKind.Stamp else PressKind.Button)
+                .then(surface)
+                .then(if (ui == UiStyle.Plate) Modifier else Modifier.indication(press, controlPress(PressKind.Button, PressTone.Primary, corner = 100.dp)))
+                .heightIn(min = if (compact) 30.dp else 34.dp)
+                .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 5.dp else 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                color = primaryFg(ui, c),
+                fontSize = if (compact) 12.5.sp else 13.sp,
+                fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
 @Composable
-private fun UpdateCloseIconButton(size: Dp, label: String, filled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun UpdateCloseIconButton(label: String, filled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Clauderc.colors
     val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
@@ -360,26 +414,37 @@ private fun UpdateCloseIconButton(size: Dp, label: String, filled: Boolean, modi
 
     Box(
         modifier
-            .pressShrink(press, PressKind.Icon)
-            .size(size)
-            .clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape)
-            .background(bg)
-            .then(if (filled && ui == UiStyle.Plate) Modifier.border(1.5.dp, c.fg, RectangleShape) else Modifier)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(PressKind.Icon, fill = hit, corner = 100.dp), role = Role.Button, onClick = onClick)
+            .size(TapTarget)
+            .clickable(press, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Symbols.Close, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp))
+        Box(
+            Modifier
+                .pressShrink(press, PressKind.Icon)
+                .size(30.dp)
+                .clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape)
+                .background(bg)
+                .then(if (filled && ui == UiStyle.Plate) Modifier.border(1.5.dp, c.fg, RectangleShape) else Modifier)
+                .then(if (ui == UiStyle.Plate) Modifier else Modifier.indication(press, controlPress(PressKind.Icon, fill = hit, corner = 100.dp))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Symbols.Close, contentDescription = null, tint = fg, modifier = Modifier.size(if (filled) 17.dp else 18.dp))
+        }
     }
 }
 
-/** Floating error card sliding out from under the top bar; re-emitting the same message nudges sideways. */
+/**
+ * Floating error card sliding out from under the top bar; re-emitting the same message nudges sideways.
+ * It is as wide as its text asks for and never reaches below [bottomClearance]: longer text scrolls inside.
+ */
 @Composable
 internal fun UpdateBannerOverlay(
     banner: UpdateBanner?,
     onAction: () -> Unit,
     onDismiss: () -> Unit,
     topBarHeight: Dp,
+    bottomClearance: Dp,
     modifier: Modifier = Modifier,
     haze: HazeState? = null,
 ) {
@@ -405,10 +470,14 @@ internal fun UpdateBannerOverlay(
 
     val extraPx = with(LocalDensity.current) { 18.dp.roundToPx() }
     val hPad = if (ui == UiStyle.Plate) 18.dp else 14.dp
+    val stacked = stackedForFont()
 
     // The card slides out from under the bar, so only its top is clipped; its shadow spreads on the other sides.
     val underBar = Modifier.drawWithContent { clipRect(-size.width, 0f, size.width * 2f, size.height * 2f) { this@drawWithContent.drawContent() } }
-    Box(modifier.fillMaxWidth().statusBarsPadding().padding(top = topBarHeight).then(underBar)) {
+    Box(
+        modifier.fillMaxWidth().statusBarsPadding().padding(top = topBarHeight, bottom = bottomClearance).then(underBar),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         AnimatedVisibility(
             visible = banner != null,
             enter = if (animated) slideInVertically(tween(m.durM, easing = ease)) { -it - extraPx } + fadeIn(tween(m.durS, easing = ease)) else EnterTransition.None,
@@ -422,22 +491,40 @@ internal fun UpdateBannerOverlay(
                 UiStyle.Plate -> Modifier.plateHardShadow(c.fg, 4.dp).plateBox(c.bg, c.fg, 2.dp)
             }
 
-            Row(
-                Modifier
-                    .padding(start = hPad, end = hPad, top = 4.dp, bottom = 16.dp)
-                    .offset(x = Motion.nudgeDp(shake.value).dp)
-                    .fillMaxWidth()
-                    .then(surface)
-                    .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp)
-                    .semantics { liveRegion = LiveRegionMode.Assertive }
-                    .testTag("updateBanner"),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Symbols.Error, contentDescription = null, tint = c.danger, modifier = Modifier.size(20.dp))
-                Text(current.message, modifier = Modifier.weight(1f), fontSize = 13.sp, lineHeight = 1.45.em, color = c.fg)
+            val message: @Composable (Modifier) -> Unit = { modifier ->
+                Row(
+                    modifier.verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 4.dp, end = if (stacked) 6.dp else 0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = if (stacked) Alignment.Top else Alignment.CenterVertically,
+                ) {
+                    Icon(Symbols.Error, contentDescription = null, tint = c.danger, modifier = Modifier.padding(top = if (stacked) 6.dp else 0.dp).size(20.dp))
+                    Text(
+                        current.message,
+                        modifier = Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Assertive },
+                        fontSize = 13.sp, lineHeight = 1.45.em, color = c.fg,
+                    )
+                }
+            }
+            val buttons: @Composable () -> Unit = {
                 UpdateBannerActionButton(current.action.label, onAction)
-                UpdateCloseIconButton(28.dp, "关闭", filled = false, onClick = onDismiss)
+                UpdateCloseIconButton("关闭", filled = false, onClick = onDismiss)
+            }
+            val card = Modifier
+                .padding(start = hPad, end = hPad, top = 4.dp, bottom = if (stacked) 10.dp else 16.dp)
+                .offset(x = Motion.nudgeDp(shake.value).dp)
+                .then(surface)
+                .pointerInput(Unit) { detectTapGestures {} }
+                .testTag("updateBanner")
+            if (stacked) {
+                Column(card.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 4.dp).width(IntrinsicSize.Max), Arrangement.spacedBy(4.dp)) {
+                    message(Modifier.weight(1f, fill = false))
+                    FlowRow(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) { buttons() }
+                }
+            } else {
+                Row(card.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    message(Modifier.weight(1f, fill = false))
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) { buttons() }
+                }
             }
         }
     }
@@ -454,14 +541,28 @@ private fun UpdateBannerActionButton(label: String, onClick: () -> Unit) {
 
     Box(
         Modifier
-            .pressShrink(press, PressKind.Plain)
-            .clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape)
-            .then(if (ui == UiStyle.Plate) Modifier.background(lerp(Color.Transparent, c.fg, p)).border(1.5.dp, c.fg, RectangleShape) else Modifier)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(PressKind.Plain, fill = hit, corner = 100.dp), role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .sizeIn(minWidth = TapTarget, minHeight = TapTarget)
+            .clickable(press, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 2.dp)
+            .testTag("updateBannerAction"),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = fg, fontSize = 12.5.sp, fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold, maxLines = 1)
+        Box(
+            Modifier
+                .pressShrink(press, PressKind.Plain)
+                .clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape)
+                .then(
+                    if (ui == UiStyle.Plate) {
+                        Modifier.background(lerp(Color.Transparent, c.fg, p)).border(1.5.dp, c.fg, RectangleShape)
+                    } else {
+                        Modifier.indication(press, controlPress(PressKind.Plain, fill = hit, corner = 100.dp))
+                    },
+                )
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = fg, fontSize = 12.5.sp, fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }
     }
 }
 

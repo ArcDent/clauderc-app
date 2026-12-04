@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -433,18 +434,21 @@ private fun TileSettingsContent(
                     }
                 }
                 HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 1.dp, color = c.line)
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Symbols.Contrast, contentDescription = null, tint = c.fg2, modifier = Modifier.size(21.dp))
-                    Text("深浅色", modifier = Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Symbols.Contrast, contentDescription = null, tint = c.fg2, modifier = Modifier.size(21.dp))
+                        Text("深浅色", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                    }
                     ModeSegmentRow(look.mode, onMode, compact = true)
                 }
                 HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 1.dp, color = c.line)
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+                    Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -537,6 +541,7 @@ private fun TileSettingsContent(
             onAction = updateHandlers.onBannerAction,
             onDismiss = updateHandlers.onDismissBanner,
             topBarHeight = 52.dp,
+            bottomClearance = bottomClearance,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
@@ -618,6 +623,7 @@ private fun TileSettingsRow(
         Modifier
             .fillMaxWidth()
             .listRowPress(if (danger) PressRow.Danger else PressRow.Page, onClick = onClick)
+            .heightIn(min = settingsRowMinHeight())
             .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
             .testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -698,18 +704,21 @@ private fun ClearSettingsContent(
                 }
             }
             // Single-row 深浅色 with right-aligned capsule segmented control
-            Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 24.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Symbols.Contrast, contentDescription = null, tint = c.fg2, modifier = Modifier.size(21.dp))
-                Text("深浅色", modifier = Modifier.weight(1f), fontSize = 15.5.sp, color = c.fg)
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Symbols.Contrast, contentDescription = null, tint = c.fg2, modifier = Modifier.size(21.dp))
+                    Text("深浅色", fontSize = 15.5.sp, color = c.fg)
+                }
                 ModeSegmentRow(look.mode, onMode, compact = true)
             }
             // 主题色 row + compact circular swatches
             Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
+                Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 24.dp, end = 20.dp, top = 6.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -786,6 +795,7 @@ private fun ClearSettingsContent(
             onAction = updateHandlers.onBannerAction,
             onDismiss = updateHandlers.onDismissBanner,
             topBarHeight = 48.dp,
+            bottomClearance = bottomClearance,
             haze = haze,
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -826,6 +836,7 @@ private fun ClearSettingsRow(
         Modifier
             .fillMaxWidth()
             .listRowPress(if (danger) PressRow.Danger else PressRow.Page, onClick = onClick)
+            .heightIn(min = settingsRowMinHeight())
             .padding(start = 24.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)
             .testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -911,6 +922,7 @@ private fun PlateSettingsContent(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(min = settingsRowMinHeight())
                     .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -982,6 +994,7 @@ private fun PlateSettingsContent(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(min = settingsRowMinHeight())
                     .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1051,6 +1064,7 @@ private fun PlateSettingsContent(
             onAction = updateHandlers.onBannerAction,
             onDismiss = updateHandlers.onDismissBanner,
             topBarHeight = 52.dp,
+            bottomClearance = bottomClearance,
             modifier = Modifier.align(Alignment.TopCenter),
         )
     }
@@ -1186,6 +1200,7 @@ private fun PlateSettingsRow(
                 },
             )
             .listRowPress(if (danger) PressRow.Danger else PressRow.Page, onClick = onClick)
+            .heightIn(min = settingsRowMinHeight())
             .padding(horizontal = 4.dp, vertical = 12.dp)
             .testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1267,19 +1282,22 @@ private fun InkSettingsContent(
                 }
                 HorizontalDivider(thickness = 1.dp, color = c.edge)
                 // Single-row 深浅色 with right-aligned capsule segmented pill
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Symbols.Contrast, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-                    Text("深浅色", modifier = Modifier.weight(1f), fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Symbols.Contrast, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
+                        Text("深浅色", fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                    }
                     ModeSegmentRow(look.mode, onMode, compact = true)
                 }
                 HorizontalDivider(thickness = 1.dp, color = c.edge)
                 // Compact 点缀色 swatches
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
+                    Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 18.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1320,6 +1338,7 @@ private fun InkSettingsContent(
                         .fillMaxWidth()
                         .captureAnchor(relayAnchor)
                         .listRowPress(PressRow.Panel) { onOpenRelay(relayAnchor.rect) }
+                        .heightIn(min = settingsRowMinHeight())
                         .padding(horizontal = 18.dp, vertical = 10.dp)
                         .testTag("settingsRelayRow"),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1349,6 +1368,7 @@ private fun InkSettingsContent(
                         .fillMaxWidth()
                         .captureAnchor(pairAnchor)
                         .listRowPress(PressRow.Panel) { onPairAt(pairAnchor.rect) }
+                        .heightIn(min = settingsRowMinHeight())
                         .padding(horizontal = 18.dp, vertical = 10.dp)
                         .testTag("settingsPairRow"),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1367,6 +1387,7 @@ private fun InkSettingsContent(
                             .fillMaxWidth()
                             .captureAnchor(clearAnchor)
                             .listRowPress(PressRow.Danger) { onRequestClear(clearAnchor.rect) }
+                            .heightIn(min = settingsRowMinHeight())
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                             .testTag("settingsClearPairingsRow"),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1391,6 +1412,7 @@ private fun InkSettingsContent(
                         .fillMaxWidth()
                         .captureAnchor(aboutAnchor)
                         .listRowPress(PressRow.Panel) { onOpenAbout(aboutAnchor.rect) }
+                        .heightIn(min = settingsRowMinHeight())
                         .padding(horizontal = 18.dp, vertical = 10.dp)
                         .testTag("settingsAboutRow"),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1415,7 +1437,8 @@ private fun InkSettingsContent(
             banner = updateState.banner,
             onAction = updateHandlers.onBannerAction,
             onDismiss = updateHandlers.onDismissBanner,
-            topBarHeight = 62.dp,
+            topBarHeight = 66.dp,
+            bottomClearance = bottomClearance,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
