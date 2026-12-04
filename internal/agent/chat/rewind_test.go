@@ -25,7 +25,7 @@ const (
 	rewindTwoUUID = "6cbceb2c-343c-432b-b686-a0cbb8482651"
 	openRewind    = "\x15\x1b[200~/rewind\x1b[201~\r"
 	up, down, esc = "\x1b[A", "\x1b[B", "\x1b"
-	clearLine     = "\x15\x7f"
+	clearLine     = "\x03"
 )
 
 var (
@@ -119,15 +119,67 @@ func TestRewindWithSuggestion(t *testing.T) {
 		return strings.Replace(strings.Replace(list, "  ❯ (current)", "    (current)", 1), "\n    "+text, "\n  ❯ "+text, 1)
 	}
 	wrapped := strings.Replace(suggestionScreen, " FOUR", "\r\x1b[1B FOUR", 1)
-	filled := strings.Replace(inputScreen, "❯ ", "❯ "+rewindTwo, 1)
-	opts := keyScreens(t, wrapped, `"$(printf '\r')"|A|"$(printf '\177')") n=$((${n:-0}+1)); cat "$d/$n" ;;`,
+	filled := strings.Replace(inputScreen, "❯ ", "❯ "+rewindTwo+"\n  two\n  three\n  four\n  five\n  six\n  seven", 1)
+	opts := keyScreens(t, wrapped, `"$(printf '\r')"|A|"$(printf '\003')") n=$((${n:-0}+1)); cat "$d/$n" ;;`,
 		list, at("只回复 THREE"), at(rewindTwo), read("rewind-options"), filled, suggestionScreen)
 	f := rewindFixture(t, setup{opts: opts})
 	if body := f.ok(t, "c1", protocol.MethodChatRewind, protocol.ChatRewindRequest{SessionID: shortID, UUID: rewindTwoUUID, Restore: protocol.RewindBoth}); string(body) != "{}" {
 		t.Errorf("rewind response = %s, want no notice", body)
 	}
-	if got := strings.ReplaceAll(f.keyLog(), "\f", ""); got != openRewind+up+up+"\r\r"+clearLine {
+	if got := strings.ReplaceAll(f.keyLog(), "\f", ""); got != openRewind+up+up+"\r\r\x03" {
 		t.Errorf("keys %q, want the full rewind and clear", got)
+	}
+}
+
+func TestRewindWhenTheComputerPicked(t *testing.T) {
+	t.Parallel()
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "attach", "testdata", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	list := read("rewind-list")
+	at := func(text string) string {
+		return strings.Replace(strings.Replace(list, "  ❯ (current)", "    (current)", 1), "\n    "+text, "\n  ❯ "+text, 1)
+	}
+	picked := read("rewind-options-picked")
+	filled := strings.Replace(inputScreen, "❯ ", "❯ "+rewindTwo, 1)
+	const start = openRewind + up + up + "\r"
+	const cannotClear = "已经回溯，但没能清空电脑上的输入框，原消息还留在那里"
+	for _, c := range []struct {
+		name, keys, notice, options, transitions string
+		restore                                  protocol.RewindRestore
+	}{
+		{"same item", start + "\x03", "", picked, `if [ "$n" = 4 ]; then (sleep 2; cat "$d/6") & fi`, protocol.RewindConversation},
+		{"same item during movement, cannot clear", start + down + "\x03\x15\x15\x15", cannotClear, read("rewind-options"), `:`, protocol.RewindConversation},
+		{"different item", start + esc + esc, "", picked, `:`, protocol.RewindBoth},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			opts := keyScreens(t, inputScreen, `"$(printf '\r')"|A) n=$((${n:-0}+1)); [ "$n" -le 4 ] && cat "$d/$n"; `+c.transitions+` ;;
+				B) sticky=1; cat "$d/5"; (sleep 0.2; cat "$d/6") & ;;
+				"$(printf '\003')") [ -z "$sticky" ] && cat "$d/0" ;;
+				"$(printf '\033')") if [ "${n:-0}" -ge 4 ]; then n=$((n+1)); if [ "$n" = 5 ]; then cat "$d/1"; else cat "$d/0"; fi; fi ;;`,
+				list, at("只回复 THREE"), at(rewindTwo), c.options, picked, filled)
+			f := rewindFixture(t, setup{opts: opts})
+			r := f.call(t, "c1", protocol.MethodChatRewind, protocol.ChatRewindRequest{SessionID: shortID, UUID: rewindTwoUUID, Restore: c.restore})
+			if c.restore == protocol.RewindBoth {
+				if r.Error == nil || r.Error.Code != protocol.CodeRewindFailed {
+					t.Errorf("error = %+v, want rewindFailed", r.Error)
+				}
+			} else {
+				var res protocol.ChatRewindResponse
+				if r.Error != nil || json.Unmarshal(r.Body, &res) != nil || res.Notice != c.notice {
+					t.Errorf("error = %+v, response = %s, want notice %q", r.Error, r.Body, c.notice)
+				}
+			}
+			if got := f.keyLog(); got != c.keys {
+				t.Errorf("keys %q, want %q", got, c.keys)
+			}
+		})
 	}
 }
 
@@ -410,7 +462,7 @@ func TestRewindAfterTheLastEnter(t *testing.T) {
 	}{
 		// Restoring files first, Claude Code fills the input box 4 s later.
 		{"slow to fill", []string{fakeattach.RewindDelayEnv(4 * time.Second)}, "", true, openRewind + up + up + "\r" + "\r" + clearLine},
-		{"cannot clear", []string{fakeattach.RewindStickyEnv()}, "没能清空电脑上的输入框", true, openRewind + up + up + "\r" + "\r" + clearLine},
+		{"cannot clear", []string{fakeattach.RewindStickyEnv()}, "没能清空电脑上的输入框", true, openRewind + up + up + "\r\r\x03\x15\x15\x15"},
 		// Nothing in the input box tells the conversation went back.
 		{"never filled", []string{fakeattach.RewindDelayEnv(time.Minute)}, "没把这条消息放回电脑上的输入框", false, openRewind + up + up + "\r" + "\r"},
 	}

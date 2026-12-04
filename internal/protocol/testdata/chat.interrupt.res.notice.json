@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-081",
+  "method": "chat.interrupt",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {"notice": "电脑输入框的首行被遮住，原话还留在那里"}
+}

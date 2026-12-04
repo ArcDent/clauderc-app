@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-083",
+  "method": "chat.handback",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {"sessionId": "a1b2c3", "id": "hb-2a8f-1", "claim": "sample-claim"}
+}

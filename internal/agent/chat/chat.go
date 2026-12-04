@@ -134,6 +134,7 @@ type Handler struct {
 	subSeq atomic.Int64
 	// sendDedup deduplicates chat.send requests carrying ClientReqID within 10 minutes.
 	sendDedup *agent.Dedup[protocol.ChatSendResponse]
+	handbacks handbacks
 
 	mu      sync.Mutex
 	chats   map[string]*session   // by short session id
@@ -214,6 +215,7 @@ func New(opts Options) *Handler {
 	wake.Linger = wakeLinger
 	h := &Handler{opts: opts, pool: attach.NewPool(opts.Attach), wakes: attach.NewPool(wake),
 		sendDedup: agent.NewDedup[protocol.ChatSendResponse](agent.DefaultDedupTTL, opts.Now),
+		handbacks: newHandbacks(),
 		chats:     map[string]*session{}, agents: map[string]*agentChat{}, terms: map[string]*termView{},
 		opening: map[*openAttempt]struct{}{}, sending: map[string]chan struct{}{}, autoResuming: map[string]chan struct{}{}, driving: map[string]int{}}
 	h.resumes = loadResumes(opts.ResumeFile)
@@ -231,6 +233,7 @@ func (h *Handler) Methods() []protocol.Method {
 		protocol.MethodChatSend,
 		protocol.MethodChatAnswer,
 		protocol.MethodChatInterrupt,
+		protocol.MethodChatHandback,
 		protocol.MethodChatModels,
 		protocol.MethodChatSetModel,
 		protocol.MethodChatSetPermissionMode,
@@ -267,6 +270,8 @@ func (h *Handler) Handle(ctx context.Context, req protocol.Envelope) protocol.En
 		return h.answer(ctx, req)
 	case protocol.MethodChatInterrupt:
 		return h.interrupt(ctx, req)
+	case protocol.MethodChatHandback:
+		return h.claimHandback(ctx, req)
 	case protocol.MethodChatModels:
 		return h.models(ctx, req)
 	case protocol.MethodChatSetModel:
@@ -365,7 +370,9 @@ func (h *Handler) open(ctx context.Context, req protocol.Envelope) protocol.Enve
 	s.mu.Unlock()
 	h.mu.Unlock()
 
-	return agent.Reply(req, s.snapshot(subID))
+	res := s.snapshot(subID)
+	res.Handbacks = h.handbacks.list(target.ID)
+	return agent.Reply(req, res)
 }
 
 // leave drops client from the chat of session id when subID matches (or is
@@ -761,7 +768,7 @@ func (s *session) pollScreen(ctx context.Context) {
 	}
 	// A mode changed on the session itself, such as by /plan, shows in
 	// its status line.
-	if mode, ok := attach.ParseMode(strings.Join(lines, "\n")); ok {
+	if mode, ok := readScreenMode(v); ok {
 		s.mu.Lock()
 		s.screenMode = mode
 		s.mu.Unlock()
@@ -1018,14 +1025,21 @@ func (s *session) pollDialog() {
 
 // hasInputBox reports whether the screen shows Claude Code's input box.
 func hasInputBox(screen string) bool {
-	_, ok := inputLine(screen)
+	_, ok := inputBox(screen)
 	return ok
 }
 
 // inputShown requires the input box on the current frame, even if the
 // terminal cursor is visible elsewhere.
 func inputShown(v attach.View) bool {
-	return !v.Unreliable && hasInputBox(strings.Join(v.Lines, "\n"))
+	return !v.Unreliable && hasInputBox(v.Text())
+}
+
+// screenWorking reports whether Ctrl+C could interrupt a turn. Other footer
+// hints, as in shell mode, can take the place of "esc to interrupt".
+func screenWorking(screen string) bool {
+	i, _ := statusLine(strings.Split(screen, "\n"))
+	return i >= 0 || strings.Contains(screen, "esc to interrupt")
 }
 
 // awayFromInput reports whether the session is off its input: no input
@@ -1034,7 +1048,7 @@ func inputShown(v attach.View) bool {
 // screen the emulator drew wrong, such as the 2.1.323 recording, from
 // counting as off the input.
 func awayFromInput(v attach.View) bool {
-	return v.Unreliable || !v.Cursor && !hasInputBox(strings.Join(v.Lines, "\n"))
+	return v.Unreliable || !v.Cursor && !hasInputBox(v.Text())
 }
 
 // offInput reports whether the session is off its input and the screen

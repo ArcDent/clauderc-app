@@ -47,9 +47,13 @@ func TestSendRefusesSmallAlternateScreen(t *testing.T) {
 		if v := s.View(); v.Unreliable || v.Width != size[0] || v.Height != size[1] || strings.TrimSpace(s.Text()) != "" {
 			t.Fatalf("after clear: %d×%d, unreliable=%v", v.Width, v.Height, v.Unreliable)
 		}
-		term := Term{c: &Conn{screen: s}, ctx: context.Background()}
+		term := Term{c: &Conn{screen: s, writeSem: make(chan struct{}, 1)}, ctx: context.Background()}
 		if err := term.Send(AllowKeys()); !errors.Is(err, ErrScreenTooSmall) {
 			t.Errorf("Send on %v: %v, want ErrScreenTooSmall", size, err)
+		}
+		sent, err := term.SendIf(func(View) bool { return true }, AllowKeys()[0])
+		if sent || !errors.Is(err, ErrScreenTooSmall) {
+			t.Errorf("SendIf on %v: %v, %v, want false, ErrScreenTooSmall", size, sent, err)
 		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +43,8 @@ const (
 	envRewB  = "FAKE_ATTACH_REWIND_BROKEN"
 	envRewK  = "FAKE_ATTACH_REWIND_STICKY"
 	envPerm  = "FAKE_ATTACH_PERMISSION"
+	envInput = "FAKE_ATTACH_INPUT"
+	envBusy  = "FAKE_ATTACH_BUSY"
 )
 
 // Command is the argv of a fake attach to session id: the running test
@@ -144,6 +147,12 @@ func PermissionEnv() string {
 	return envPerm + "=1"
 }
 
+// InputEnv starts with a draft. A leading ! puts the fake in bash mode.
+func InputEnv(text string) string { return envInput + "=" + text }
+
+// BusyEnv shows the working hint until the turn is interrupted.
+func BusyEnv() string { return envBusy + "=1" }
+
 // Gone reports whether no process with pid exists.
 func Gone(pid int) bool {
 	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
@@ -194,6 +203,10 @@ func run() error {
 		in.rows, in.options = cfg.Rows, cfg.Options
 	}
 	in.prompt = os.Getenv(envPerm) == "1"
+	in.text, in.bash = strings.CutPrefix(os.Getenv(envInput), "!")
+	if os.Getenv(envBusy) == "1" {
+		in.status = "✻ Working… (esc to interrupt)"
+	}
 	in.render()
 	buf := make([]byte, 4096)
 	for {
@@ -202,8 +215,8 @@ func run() error {
 			if _, werr := log.Write(buf[:n]); werr != nil {
 				return werr
 			}
-			if werr := in.feed(buf[:n]); werr != nil {
-				return werr
+			if err, done := in.feed(buf[:n]); err != nil || done {
+				return err
 			}
 		}
 		if err != nil {
@@ -218,7 +231,7 @@ type input struct {
 	mu      sync.Mutex
 	out     *os.File
 	pending []byte
-	pastes  []string
+	images  int
 	modes   []string
 	mode    int
 	picker  bool
@@ -227,9 +240,10 @@ type input struct {
 	// prompt is true while the permission prompt of PermissionEnv shows.
 	prompt bool
 	// status is the status line drawn above the input box, "" for none.
-	status string
-	// text is what the input box shows, which only the rewind panel puts there.
-	text string
+	status  string
+	text    string
+	bash    bool
+	ctrlCAt time.Time
 	// rows and options make up the rewind panel; rewind is 1 while its list
 	// shows, 2 while the ways back for row show; row and option are the
 	// cursors.
@@ -348,7 +362,16 @@ func (in *input) render() {
 		if in.status != "" {
 			b.WriteString(in.status + "\r\n")
 		}
-		b.WriteString(rule + "\r\n❯\u00a0" + in.text + "\r\n" + rule + "\x1b[40;1H  " + footers[in.modes[in.mode]])
+		lines := strings.Split(in.text, "\n")
+		if hidden := len(lines) - 14; hidden > 0 {
+			fmt.Fprintf(&b, "─── ↑ %d more %s\r\n  ", hidden, rule)
+			lines = lines[hidden:]
+		} else if in.bash {
+			b.WriteString(rule + "\r\n!\u00a0")
+		} else {
+			b.WriteString(rule + "\r\n❯\u00a0")
+		}
+		b.WriteString(strings.Join(lines, "\r\n  ") + "\r\n" + rule + "\x1b[40;1H  " + footers[in.modes[in.mode]])
 	}
 	_, _ = in.out.WriteString(b.String())
 }
@@ -373,6 +396,8 @@ func (in *input) key(k string) bool {
 		in.cursor = (in.cursor + 1) % len(pickerItems)
 	case k == "\x1b" && in.picker:
 		in.picker = false
+	case k == "\x1b" && in.status != "":
+		in.status = ""
 	case k == "\x1b" && in.rows != nil && !in.confirm && in.text == "":
 		if time.Since(in.escAt) < time.Second {
 			in.rewind, in.row, in.top, in.escAt = 1, len(in.rows), len(in.rows), time.Time{}
@@ -384,11 +409,11 @@ func (in *input) key(k string) bool {
 		in.confirm = os.Getenv(envConf) == "1"
 	case k == "\r" && in.confirm:
 		in.confirm = false
-	case k == "\r" && len(in.pastes) > 0 && in.pastes[len(in.pastes)-1] == "/model":
-		in.pastes = nil
+	case k == "\r" && in.text == "/model":
+		in.text, in.images = "", 0
 		in.picker, in.cursor = true, pickerCurrent
-	case k == "\r" && len(in.pastes) > 0 && in.pastes[len(in.pastes)-1] == "/rewind" && in.rows != nil:
-		in.pastes = nil
+	case k == "\r" && in.text == "/rewind" && in.rows != nil:
+		in.text, in.images = "", 0
 		in.rewind, in.row, in.top = 1, len(in.rows), len(in.rows)
 	default:
 		return false
@@ -458,7 +483,7 @@ var (
 	pasteEnd   = []byte("\x1b[201~")
 )
 
-func (in *input) feed(b []byte) error {
+func (in *input) feed(b []byte) (error, bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.pending = append(in.pending, b...)
@@ -468,14 +493,25 @@ func (in *input) feed(b []byte) error {
 		case bytes.HasPrefix(d, pasteStart):
 			end := bytes.Index(d, pasteEnd)
 			if end < 0 {
-				return nil
+				return nil, false
 			}
-			in.pastes = append(in.pastes, string(d[len(pasteStart):end]))
+			text := string(d[len(pasteStart):end])
+			if ext := filepath.Ext(text); filepath.IsAbs(text) && (ext == ".png" || ext == ".jpg") {
+				if _, err := os.Stat(text); err == nil {
+					in.images++
+					if in.text != "" {
+						in.text += " "
+					}
+					text = fmt.Sprintf("[Image #%d]", in.images)
+				}
+			}
+			in.text += text
 			in.pending = d[end+len(pasteEnd):]
+			in.render()
 		case d[0] == 0x1b:
 			n := escapeLen(d)
 			if n == 0 {
-				return nil
+				return nil, false
 			}
 			in.pending = d[n:]
 			in.key(string(d[:n]))
@@ -485,23 +521,48 @@ func (in *input) feed(b []byte) error {
 				continue
 			}
 			if err := in.enter(); err != nil {
-				return err
+				return err, false
 			}
 		case d[0] == 0x0c || d[0] == 's':
 			in.pending = d[1:]
 			in.key(string(d[:1]))
-		case d[0] == 0x15:
+		case d[0] == 0x03:
 			in.pending = d[1:]
-			in.pastes = nil
-			if in.text != "" && os.Getenv(envRewK) != "1" {
-				in.text = ""
+			if time.Since(in.ctrlCAt) < 3*time.Second {
+				return nil, true
+			}
+			in.ctrlCAt = time.Now()
+			if in.status != "" {
+				in.status = ""
+			} else if os.Getenv(envRewK) != "1" {
+				in.text, in.images = "", 0
+			}
+			in.render()
+		case d[0] == 0x15:
+			in.pending = bytes.TrimLeft(d, "\x15")
+			if os.Getenv(envRewK) != "1" && in.text != "" {
+				text := in.text
+				end := strings.LastIndexByte(text, '\n') + 1
+				if end == len(text) {
+					end--
+				}
+				in.text = text[:end]
+				if in.text == "" {
+					in.images = 0
+				}
+				in.render()
+			}
+		case d[0] == 0x7f:
+			in.pending = d[1:]
+			if in.bash && in.text == "" {
+				in.bash = false
 				in.render()
 			}
 		default:
 			in.pending = d[1:]
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // escapeLen is the length of the escape sequence at the start of d, or 0
@@ -524,17 +585,17 @@ func escapeLen(d []byte) int {
 	return 0
 }
 
-// enter submits the pasted text: earlier pastes are image paths.
+// enter submits the visible input.
 func (in *input) enter() error {
-	pastes := in.pastes
-	in.pastes = nil
+	text := strings.TrimSpace(in.text)
+	in.text, in.images = "", 0
 	path := os.Getenv(envTrans)
-	if path == "" || len(pastes) == 0 {
-		return nil
+	if in.bash {
+		text = "!" + text
 	}
-	text := strings.TrimSpace(pastes[len(pastes)-1])
-	for i := len(pastes) - 2; i >= 0; i-- {
-		text = fmt.Sprintf("[Image #%d] ", i+1) + text
+	in.render()
+	if path == "" || text == "" {
+		return nil
 	}
 	var rec any
 	switch os.Getenv(envDeliv) {

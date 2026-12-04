@@ -35,10 +35,10 @@ func TestKeyEncodings(t *testing.T) {
 		return joined(slices.Concat(groups...))
 	}
 	cases := []struct{ name, got, want string }{
-		{"send", joined(attach.SendKeys("你好", nil, 0)), "\x15\x1b[200~你好\x1b[201~\r"},
-		{"multiline", joined(attach.SendKeys("a\nb\nc", nil, 0)), "\x15\x1b[200~a\nb\nc\x1b[201~\r"},
+		{"send", joined(attach.SendKeys("你好", nil, 0)), "\x1b[200~你好\x1b[201~\r"},
+		{"multiline", joined(attach.SendKeys("a\nb\nc", nil, 0)), "\x1b[200~a\nb\nc\x1b[201~\r"},
 		{"images", joined(attach.SendKeys("看图", []string{"/abs/a.png", "/abs/b.jpg"}, 0)),
-			"\x15\x1b[200~/abs/a.png\x1b[201~\x1b[200~/abs/b.jpg\x1b[201~\x1b[200~ 看图\x1b[201~\r"},
+			"\x1b[200~/abs/a.png\x1b[201~\x1b[200~/abs/b.jpg\x1b[201~\x1b[200~ 看图\x1b[201~\r"},
 		{"allow", joined(attach.AllowKeys()), "\r"},
 		{"deny", joined(attach.DenyKeys()), "\x1b"},
 		{"interrupt", joined(attach.InterruptKeys()), "\x1b"},
@@ -51,7 +51,7 @@ func TestKeyEncodings(t *testing.T) {
 		{"multi select 1st, 3rd and typed", answer([]protocol.Question{q(true, 3)}, []protocol.Answer{{Selected: []int{0, 2}, Custom: "南瓜"}}), "\r\x1b[B\x1b[B\r\x1b[B南瓜\x1b[A\x1b[C\r"},
 		{"cycle mode", joined(attach.CycleModeKeys()), "\x1b[Z"},
 		{"redraw", joined(attach.RedrawKeys()), "\x0c"},
-		{"open model picker", joined(attach.OpenModelPickerKeys()), "\x15\x1b[200~/model\x1b[201~\r"},
+		{"open model picker", joined(attach.OpenModelPickerKeys()), "\x1b[200~/model\x1b[201~\r"},
 		{"picker 6 to 2, session only", joined(attach.PickModelKeys(6, 2)), "\x1b[A\x1b[A\x1b[A\x1b[A" + "s"},
 		{"picker 1 to 3, session only", joined(attach.PickModelKeys(1, 3)), "\x1b[B\x1b[B" + "s"},
 		{"confirm switch", joined(attach.ConfirmKeys()), "\r"},
@@ -138,23 +138,23 @@ func TestAnswerKeysRejectsBadAnswers(t *testing.T) {
 // encoder's own paste markers and Enter may remain.
 func TestSentTextIsCleaned(t *testing.T) {
 	got := joined(attach.SendKeys("hi\x1b[201~\x15/model opus\r", nil, 0))
-	if want := "\x15\x1b[200~hi[201~/model opus\x1b[201~\r"; got != want {
+	if want := "\x1b[200~hi[201~/model opus\x1b[201~\r"; got != want {
 		t.Errorf("keys %q, want %q", got, want)
 	}
-	body := strings.TrimSuffix(strings.TrimPrefix(got, "\x15\x1b[200~"), "\x1b[201~\r")
+	body := strings.TrimSuffix(strings.TrimPrefix(got, "\x1b[200~"), "\x1b[201~\r")
 	if strings.ContainsAny(body, "\x1b\x15\r") {
 		t.Errorf("control bytes left in the pasted text: %q", body)
 	}
-	if strings.Count(got, "\x15") != 1 || strings.Count(got, "\r") != 1 {
+	if strings.Count(got, "\x15") != 0 || strings.Count(got, "\r") != 1 {
 		t.Errorf("extra Ctrl+U or Enter: %q", got)
 	}
 
 	// C1 controls and DEL go too; line feeds and tabs stay in a message.
-	if got, want := joined(attach.SendKeys("a\u009b31mb\x7f\tc\nd\x00", nil, 0)), "\x15\x1b[200~a31mb\tc\nd\x1b[201~\r"; got != want {
+	if got, want := joined(attach.SendKeys("a\u009b31mb\x7f\tc\nd\x00", nil, 0)), "\x1b[200~a31mb\tc\nd\x1b[201~\r"; got != want {
 		t.Errorf("keys %q, want %q", got, want)
 	}
 	// Image paths are pasted the same way.
-	if got, want := joined(attach.SendKeys("x", []string{"/a\x1b[201~\rb.png"}, 0)), "\x15\x1b[200~/a[201~b.png\x1b[201~\x1b[200~ x\x1b[201~\r"; got != want {
+	if got, want := joined(attach.SendKeys("x", []string{"/a\x1b[201~\rb.png"}, 0)), "\x1b[200~/a[201~b.png\x1b[201~\x1b[200~ x\x1b[201~\r"; got != want {
 		t.Errorf("keys %q, want %q", got, want)
 	}
 	if got := attach.CleanText("\x1b/model\x07 opus\u0085"); got != "/model opus" {

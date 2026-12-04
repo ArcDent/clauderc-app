@@ -108,7 +108,7 @@ func TestAnswerQuestions(t *testing.T) {
 // prompt it would close or deny something else.
 func TestInterrupt(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, setup{status: "busy", state: "working"})
+	f := newFixture(t, setup{status: "busy", state: "working", attachEnv: []string{fakeattach.BusyEnv()}})
 	f.ok(t, "c1", protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: shortID})
 	if got := f.keyLog(); got != "\x1b" {
 		t.Fatalf("working session: keys %q", got)
@@ -152,12 +152,12 @@ func TestEnterAllowedOnPromptScreen(t *testing.T) {
 	if res.Error == nil || res.Error.Code != protocol.CodeNotDelivered {
 		t.Errorf("send: error %+v, want notDelivered after typing", res.Error)
 	}
-	if got, want := f.keyLog(), "\x15\x1b[200~你好\x1b[201~\r"; got != want {
+	if got, want := f.keyLog(), "\x1b[200~你好\x1b[201~\r"; got != want {
 		t.Fatalf("keys %q, want %q", got, want)
 	}
 }
 
-const openPicker = "\x15\x1b[200~/model\x1b[201~\r"
+const openPicker = "\x1b[200~/model\x1b[201~\r"
 
 func TestModels(t *testing.T) {
 	t.Parallel()
@@ -186,6 +186,50 @@ func TestModels(t *testing.T) {
 	}
 	if got := f.keyLog(); got != openPicker+"\x1b" {
 		t.Fatalf("keys %q, want the picker opened and left with Esc", got)
+	}
+}
+
+func TestModelOpsLeaveComputerDraftAlone(t *testing.T) {
+	t.Parallel()
+	const want = "电脑上的输入框里有还没发出去的字，清空以后再切模型"
+	for _, c := range []struct{ name, text string }{
+		{"one line", "电脑草稿"},
+		{"two lines", "电脑草稿\n第二行"},
+		{"30 lines", strings.Repeat("电脑草稿\n", 29) + "第30行"},
+		{"bash", "! ls -la"},
+	} {
+		for _, op := range []struct {
+			method protocol.Method
+			body   any
+		}{
+			{protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID}},
+			{protocol.MethodChatSetModel, protocol.ChatSetModelRequest{SessionID: shortID, Model: "Opus 5.5"}},
+		} {
+			t.Run(c.name+"/"+string(op.method), func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t, setup{attachEnv: []string{fakeattach.InputEnv(c.text)}})
+				r := f.call(t, "c1", op.method, op.body)
+				if got := f.keyLog(); r.Error == nil || r.Error.Code != protocol.CodeRewindFailed || r.Error.Message != want || got != "" {
+					t.Errorf("error = %+v, keys = %q; want draft error and no keys", r.Error, got)
+				}
+			})
+		}
+	}
+}
+
+func TestModelsAllowsOnlyASuggestion(t *testing.T) {
+	t.Parallel()
+	picker := "   Select model\n\n   ❯ 1. Opus 5.5\n\n   Enter to set as default · s to use this session only · Esc to cancel"
+	f := newFixture(t, setup{opts: keyScreens(t, suggestionScreen, `"$(printf '\r')") cat "$d/1" ;;`, picker)})
+	var res protocol.ChatModelsResponse
+	if err := json.Unmarshal(f.ok(t, "c1", protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID}), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Models) != 1 || res.Models[0].ID != "Opus 5.5" {
+		t.Errorf("models = %+v, want Opus 5.5", res.Models)
+	}
+	if got := f.keyLog(); got != openPicker+"\x1b" {
+		t.Errorf("keys %q, want the picker opened and closed without clearing input", got)
 	}
 }
 
@@ -449,6 +493,7 @@ func TestMethodsListsAllChatMethods(t *testing.T) {
 	want := map[protocol.Method]bool{
 		protocol.MethodChatOpen: true, protocol.MethodChatClose: true, protocol.MethodChatSend: true,
 		protocol.MethodChatAnswer: true, protocol.MethodChatInterrupt: true, protocol.MethodChatModels: true,
+		protocol.MethodChatHandback: true,
 		protocol.MethodChatSetModel: true, protocol.MethodChatSetPermissionMode: true, protocol.MethodChatCommands: true,
 		protocol.MethodChatToolOutput: true, protocol.MethodChatImage: true, protocol.MethodChatAutoResume: true, protocol.MethodChatRewind: true,
 		protocol.MethodTermOpen: true, protocol.MethodTermKey: true, protocol.MethodTermClose: true,
@@ -538,7 +583,7 @@ func TestModelsStopsWhenAPromptComesUp(t *testing.T) {
 	t.Parallel()
 	prompt := `\033[2J\033[H\033[?25l Bash command\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No`
 	s := running()
-	s.opts = shellAttach(`printf '────────\r\n❯\302\240'; n=0; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "~" ]; then n=$((n+1)); [ $n -eq 2 ] && printf '` + prompt + `'; fi; done`)
+	s.opts = shellAttach(`printf '────────\r\n❯\302\240\r\n────────\033[2;3H'; n=0; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "~" ]; then n=$((n+1)); [ $n -eq 2 ] && printf '` + prompt + `'; fi; done`)
 	f := newFixture(t, s)
 	res := f.call(t, "c1", protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID})
 	if res.Error == nil || res.Error.Message != "会话弹出了待确认，这次操作没有做完，请先处理它" {
@@ -554,19 +599,17 @@ func TestModelsStopsWhenAPromptComesUp(t *testing.T) {
 func TestModelsClosesThePickerWhenGivenUp(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, setup{})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	go func() {
-		// The log as it is now: keyLog waits for it to settle.
-		for b, _ := os.ReadFile(f.keys); !strings.Contains(string(b), openPicker); b, _ = os.ReadFile(f.keys) {
-			time.Sleep(10 * time.Millisecond)
+		if waitLoggedKey(ctx, f.keys, openPicker) {
+			time.Sleep(150 * time.Millisecond)
+			cancel()
 		}
-		time.Sleep(150 * time.Millisecond)
-		cancel()
 	}()
-	f.h.Handle(ctx, req("r-models", "c1", protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID}))
-	deadline := time.Now().Add(3 * time.Second)
-	for f.keyLog() != openPicker+"\x1b" && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	res := f.h.Handle(ctx, req("r-models", "c1", protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID}))
+	if res.Error == nil || res.Error.Message != "操作已取消" {
+		t.Errorf("error = %+v, want the cancellation reported", res.Error)
 	}
 	if got := f.keyLog(); got != openPicker+"\x1b" {
 		t.Fatalf("keys %q, want the picker opened and closed with Esc", got)
@@ -614,15 +657,17 @@ func TestInterruptLooksAtTheScreenWithTheTerminal(t *testing.T) {
 	prompt := `\033[2J\033[H\033[?25l Bash command\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No`
 	s := running()
 	// The prompt comes up as the paste of a message ends, on its second ~.
-	s.opts = shellAttach(`printf '────────\r\n❯\302\240'; n=0; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "~" ]; then n=$((n+1)); [ $n -eq 2 ] && printf '` + prompt + `'; fi; done`)
+	s.opts = shellAttach(`printf '────────\r\n❯\302\240\r\n────────\033[2;3H'; n=0; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "~" ]; then n=$((n+1)); [ $n -eq 2 ] && printf '` + prompt + `'; fi; done`)
 	f := newFixture(t, s)
 	sent := make(chan protocol.Envelope, 1)
 	go func() {
 		sent <- f.h.Handle(context.Background(), req("r-send", "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "hi"}))
 	}()
-	// The message holds the terminal from its Ctrl+U on.
-	for b, _ := os.ReadFile(f.keys); !strings.Contains(string(b), "\x15"); b, _ = os.ReadFile(f.keys) {
-		time.Sleep(10 * time.Millisecond)
+	// The message holds the terminal while its pasted text is drawn.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if !waitLoggedKey(ctx, f.keys, "\x1b[200~") {
+		t.Fatal("send did not start pasting")
 	}
 	res := f.call(t, "c1", protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: shortID})
 	if res.Error == nil || res.Error.Message != "会话弹出了待确认，这次操作没有做完，请先处理它" {
@@ -631,7 +676,7 @@ func TestInterruptLooksAtTheScreenWithTheTerminal(t *testing.T) {
 	if res := <-sent; res.Error == nil || res.Error.Message != "会话弹出了待确认，消息没有发出" {
 		t.Errorf("send: error %+v", res.Error)
 	}
-	if got := f.keyLog(); got != "\x15\x1b[200~hi\x1b[201~" {
+	if got := f.keyLog(); got != "\x1b[200~hi\x1b[201~" {
 		t.Fatalf("keys %q, want the message typed and no Esc", got)
 	}
 }

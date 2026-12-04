@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"clauderc/internal/agent/chat"
+	"clauderc/internal/agent/fakeattach"
 	"clauderc/internal/protocol"
 )
 
@@ -113,7 +114,10 @@ func TestLimitInChatStatus(t *testing.T) {
 func TestAutoResumeSendsOnce(t *testing.T) {
 	t.Parallel()
 	c := newClock(limitHit.Add(time.Minute))
-	f := newFixture(t, setup{opts: resumeOpts(c, filepath.Join(t.TempDir(), "resume.json"), nil)})
+	f := newFixture(t, setup{
+		opts:      resumeOpts(c, filepath.Join(t.TempDir(), "resume.json"), nil),
+		attachEnv: []string{fakeattach.InputEnv("电脑上的草稿")},
+	})
 	f.appendTranscript(t, limitLine(denverLimit))
 	l := f.setResume(t, true, "继续")
 	if l == nil || l.AutoResume == nil || l.AutoResume.Text != "继续" || !l.AutoResume.At.Equal(limitResets.Add(time.Minute)) {
@@ -128,7 +132,7 @@ func TestAutoResumeSendsOnce(t *testing.T) {
 		t.Fatal("sent before its time")
 	}
 	c.set(limitResets.Add(time.Minute))
-	f.waitKeys(t, "\x1b[200~继续\x1b[201~\r")
+	f.waitKeys(t, "\x03\x1b[200~继续\x1b[201~\r")
 	time.Sleep(500 * time.Millisecond)
 	if n := strings.Count(f.keyLog(), "继续"); n != 1 {
 		t.Fatalf("sent %d times, want once", n)

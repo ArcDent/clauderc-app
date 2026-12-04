@@ -181,7 +181,7 @@ func TestTermStopsPushing(t *testing.T) {
 // echoAttach draws a rule and the input box, echoes what is typed into it,
 // and on Enter runs onEnter.
 func echoAttach(onEnter string) func(*chat.Options) {
-	return shellAttach(`printf '────────\r\n❯\302\240'; cr=$(printf '\r'); while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "$cr" ]; then ` + onEnter + `; continue; fi; printf '%s' "$c"; done`)
+	return shellAttach(`printf '────────\r\n❯\302\240\r\n────────\033[2;3H'; cr=$(printf '\r'); while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "$cr" ]; then ` + onEnter + `; continue; fi; printf '%s' "$c"; done`)
 }
 
 func TestSendPanelCommand(t *testing.T) {
@@ -215,7 +215,7 @@ func TestSendPanelCommandNotDelivered(t *testing.T) {
 
 	// The command never shows in the input: Enter is not pressed.
 	s = running()
-	s.opts = shellAttach(`printf '────────\r\n❯\302\240'; exec cat > "$FAKE_ATTACH_LOG"`)
+	s.opts = shellAttach(`printf '────────\r\n❯\302\240\r\n────────\033[2;3H'; exec cat > "$FAKE_ATTACH_LOG"`)
 	f = newFixture(t, s)
 	res = f.call(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "/help"})
 	if res.Error == nil || res.Error.Code != protocol.CodeNotDelivered {
@@ -235,7 +235,7 @@ func TestSendLooksAtTheScreenBeforeEnter(t *testing.T) {
 	prompt := `\033[2J\033[H\033[?25l Bash command\r\n\r\n   rm -rf build\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No`
 	s := running()
 	// The prompt comes up as the paste ends, on its second ~.
-	s.opts = shellAttach(`printf '────────\r\n❯\302\240'; n=0; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "~" ]; then n=$((n+1)); [ $n -eq 2 ] && printf '` + prompt + `'; fi; done`)
+	s.opts = shellAttach(`printf '────────\r\n❯\302\240\r\n────────\033[2;3H'; n=0; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "~" ]; then n=$((n+1)); [ $n -eq 2 ] && printf '` + prompt + `'; fi; done`)
 	f := newFixture(t, s)
 	res := f.call(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: text})
 	if res.Error == nil || res.Error.Code != protocol.CodeInvalidParams || res.Error.Message != "会话弹出了待确认，消息没有发出" {

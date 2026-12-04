@@ -69,6 +69,12 @@ type RewindOption struct {
 	Cursor bool
 }
 
+// RewindOptions is the second screen. Picked is the label marked ✔, if any.
+type RewindOptions struct {
+	Options []RewindOption
+	Picked  string
+}
+
 // RewindList is the list screen as it shows: Rows are the rows on screen,
 // Above and Below count those scrolled out of sight above and below them,
 // "(current)" being one of those below while it does not show.
@@ -142,12 +148,12 @@ func ParseRewindList(screen string) (RewindList, bool) {
 }
 
 // ParseRewindOptions reads the ways back on the panel's second screen.
-func ParseRewindOptions(screen string) ([]RewindOption, bool) {
+func ParseRewindOptions(screen string) (RewindOptions, bool) {
+	var opts RewindOptions
 	lines := rewindPanel(screen)
 	if !strings.Contains(strings.Join(lines, "\n"), "Restore to the point before") {
-		return nil, false
+		return opts, false
 	}
-	var opts []RewindOption
 	for _, l := range lines {
 		if m := rewindOption.FindStringSubmatch(l); m != nil {
 			n := 0
@@ -155,10 +161,13 @@ func ParseRewindOptions(screen string) ([]RewindOption, bool) {
 				n = n*10 + int(d-'0')
 			}
 			label, picked := strings.CutSuffix(m[3], " ✔")
-			opts = append(opts, RewindOption{Number: n, Label: label, Cursor: picked || m[1] == "❯ "})
+			if picked {
+				opts.Picked = label
+			}
+			opts.Options = append(opts.Options, RewindOption{Number: n, Label: label, Cursor: m[1] == "❯ "})
 		}
 	}
-	return opts, len(opts) > 0
+	return opts, len(opts.Options) > 0
 }
 
 // RewindShown reports whether the panel shows, by its title under the
@@ -202,13 +211,6 @@ func OpenRewindKeys() []Step {
 func UpKeys() []Step    { return []Step{{Keys: keyUp}} }
 func DownKeys() []Step  { return []Step{{Keys: keyDown}} }
 func EnterKeys() []Step { return []Step{{Keys: keyEnter}} }
-
-// ClearLineKeys deletes the input's last line and the line break before
-// it (Ctrl+U, then Backspace); pressed until the input is empty, it
-// clears a message of several lines.
-func ClearLineKeys() []Step {
-	return []Step{{Keys: keyCtrlU, Wait: clearWait}, {Keys: []byte{0x7f}, Wait: clearWait}}
-}
 
 // RewindQuote is the message the panel's second screen shows the ways
 // back for, its first line as the panel quotes it, or "".

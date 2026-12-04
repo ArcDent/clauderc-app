@@ -28,6 +28,7 @@ const (
 	MethodChatSend              Method = "chat.send"
 	MethodChatAnswer            Method = "chat.answer"
 	MethodChatInterrupt         Method = "chat.interrupt"
+	MethodChatHandback          Method = "chat.handback"
 	MethodChatModels            Method = "chat.models"
 	MethodChatSetModel          Method = "chat.setModel"
 	MethodChatSetPermissionMode Method = "chat.setPermissionMode"

@@ -12,7 +12,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -225,6 +224,7 @@ type writeReq struct {
 	done      chan error
 	state     *atomic.Int32
 	pasteTail bool // send pasteEnd if caller cancels before this write completes
+	ctrlC     bool
 }
 
 // Conn is one attach process.
@@ -239,9 +239,10 @@ type Conn struct {
 	writeSem chan struct{} // 1-slot semaphore serializing multi-chunk writes
 	writes   chan writeReq // serialized PTY writes, allowing ctx cancellation while blocked
 
-	mu      sync.Mutex
-	screen  *Screen
-	lastOut time.Time
+	mu        sync.Mutex
+	screen    *Screen
+	lastOut   time.Time
+	lastCtrlC atomic.Pointer[time.Time]
 
 	closeOnce sync.Once
 }
@@ -328,7 +329,7 @@ func (c *Conn) answerCursor() {
 		case <-c.done:
 			return
 		case <-c.replies:
-			_ = c.write(context.Background(), cursorReply)
+			_, _ = c.writeIf(context.Background(), cursorReply, false, nil)
 		}
 	}
 }
@@ -342,7 +343,14 @@ func (c *Conn) writeLoop() {
 		case <-c.done:
 			return
 		case req := <-c.writes:
-			_, err := c.ptmx.Write(req.data)
+			if req.done == nil {
+				continue // a writer waiting for the previous write to drain
+			}
+			n, err := c.ptmx.Write(req.data)
+			if req.ctrlC && bytes.Contains(req.data[:n], keyCtrlC) {
+				now := time.Now()
+				c.lastCtrlC.Store(&now)
+			}
 			if req.state != nil && !req.state.CompareAndSwap(0, 1) {
 				if err == nil && req.pasteTail {
 					_, _ = c.ptmx.Write(pasteEnd)
@@ -393,13 +401,52 @@ func (c *Conn) sendPasteEnd() {
 	}
 }
 
-// write writes b in chunks, checking ctx before and during each write. A paste
-// cut short is still ended with pasteEnd so the input does not stay in paste mode.
-func (c *Conn) write(ctx context.Context, b []byte) error {
+// writeIf takes the writer before checking the screen. The screen lock
+// must be released before writing: a blocked write still needs pump to run.
+func (c *Conn) writeIf(ctx context.Context, b []byte, checkScreen bool, cond func(View) bool) (bool, error) {
 	if err := c.lockWrite(ctx); err != nil {
-		return err
+		return false, err
 	}
 	defer c.unlockWrite()
+	if checkScreen {
+		if _, err := c.canWrite(nil); err != nil {
+			return false, err
+		}
+	}
+	if cond != nil {
+		// A canceled caller releases writeSem before its PTY write returns.
+		select {
+		case c.writes <- writeReq{}:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-c.done:
+			return false, ErrClosed
+		}
+		ok, err := c.canWrite(cond)
+		if !ok || err != nil {
+			return false, err
+		}
+	}
+	err := c.writeLocked(ctx, b)
+	return err == nil, err
+}
+
+func (c *Conn) canWrite(cond func(View) bool) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.screen.expireFrame(time.Now())
+	if c.screen.unreliable() {
+		return false, ErrUnreliableScreen
+	}
+	if width, height := c.screen.size(); width < MinCols || height < MinRows {
+		return false, ErrScreenTooSmall
+	}
+	return cond == nil || cond(c.screen.currentView()), nil
+}
+
+// writeLocked writes in chunks. A paste cut short is still ended with
+// pasteEnd so the input does not stay in paste mode.
+func (c *Conn) writeLocked(ctx context.Context, b []byte) error {
 	isPaste := bytes.HasPrefix(b, pasteStart)
 	for off := 0; off < len(b); off += writeChunk {
 		if c.ended() {
@@ -415,7 +462,7 @@ func (c *Conn) write(ctx context.Context, b []byte) error {
 		chunk := b[off:end]
 		moreAfter := end < len(b)
 		var state atomic.Int32
-		req := writeReq{data: chunk, done: make(chan error, 1), state: &state, pasteTail: isPaste && moreAfter}
+		req := writeReq{data: chunk, done: make(chan error, 1), state: &state, pasteTail: isPaste && moreAfter, ctrlC: !isPaste}
 		select {
 		case c.writes <- req:
 		case <-ctx.Done():
@@ -476,36 +523,25 @@ func (c *Conn) Send(ctx context.Context, steps []Step) error {
 
 func (c *Conn) send(ctx context.Context, steps []Step, checkScreen bool) error {
 	for _, st := range steps {
-		if err := ctx.Err(); err != nil {
+		if _, err := c.sendStep(ctx, st, checkScreen, nil); err != nil {
 			return err
-		}
-		if checkScreen {
-			c.mu.Lock()
-			c.screen.expireFrame(time.Now())
-			unsafe := c.screen.unreliable()
-			width, height := c.screen.size()
-			c.mu.Unlock()
-			if unsafe {
-				return ErrUnreliableScreen
-			}
-			if width < MinCols || height < MinRows {
-				return ErrScreenTooSmall
-			}
-		}
-		if err := c.write(ctx, st.Keys); err != nil {
-			return err
-		}
-		if st.Wait > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-c.done:
-				return ErrClosed
-			case <-time.After(st.Wait):
-			}
 		}
 	}
 	return nil
+}
+
+func (c *Conn) sendStep(ctx context.Context, st Step, checkScreen bool, cond func(View) bool) (bool, error) {
+	sent, err := c.writeIf(ctx, st.Keys, checkScreen, cond)
+	if sent && st.Wait > 0 {
+		select {
+		case <-ctx.Done():
+			return true, ctx.Err()
+		case <-c.done:
+			return true, ErrClosed
+		case <-time.After(st.Wait):
+		}
+	}
+	return sent, err
 }
 
 // Screen returns the current screen text without waiting for an
@@ -574,6 +610,26 @@ type Term struct {
 // Send types automatic steps only while the screen is reliable and large enough.
 func (t *Term) Send(steps []Step) error { return t.c.send(t.ctx, steps, true) }
 
+// SendIf checks cond on the latest reliable view before typing one step.
+// cond runs under the screen lock and must not call back into the terminal.
+func (t *Term) SendIf(cond func(View) bool, step Step) (bool, error) {
+	return t.c.sendStep(t.ctx, step, true, cond)
+}
+
+// LastCtrlC is the last Ctrl+C written to this attach, including manual keys.
+func (t *Term) LastCtrlC() time.Time {
+	if at := t.c.lastCtrlC.Load(); at != nil {
+		return *at
+	}
+	return time.Time{}
+}
+
+// WithDeadline bounds part of an operation without dropping cancellation.
+func (t *Term) WithDeadline(deadline time.Time) (*Term, context.CancelFunc) {
+	ctx, cancel := context.WithDeadline(t.ctx, deadline)
+	return &Term{c: t.c, ctx: ctx}, cancel
+}
+
 // Detached is the attach as the steps that close a panel see it: they go
 // on when the request is given up, so the panel is not left open on the
 // computer, for at most d.
@@ -608,12 +664,19 @@ func (t *Term) WaitFor(cond func(screen string) bool, timeout time.Duration) boo
 	deadline := time.Now().Add(timeout)
 	for {
 		v := t.View()
-		if !v.Unreliable && cond(strings.Join(v.Lines, "\n")) {
+		if !v.Unreliable && cond(v.Text()) {
 			return true
 		}
-		if time.Now().After(deadline) || t.ctx.Err() != nil || t.c.ended() {
+		left := time.Until(deadline)
+		if left <= 0 {
 			return false
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-t.ctx.Done():
+			return false
+		case <-t.c.done:
+			return false
+		case <-time.After(min(left, 50*time.Millisecond)):
+		}
 	}
 }

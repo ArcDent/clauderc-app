@@ -2,6 +2,13 @@ package chat
 
 import "time"
 
+// SetHandbackClock sets the clock used for keeping original images.
+func SetHandbackClock(h *Handler, now func() time.Time) {
+	h.handbacks.mu.Lock()
+	defer h.handbacks.mu.Unlock()
+	h.handbacks.now = now
+}
+
 // SetRewindTotal sets the time limit of a rewind up to its last Enter for
 // a test and returns what puts it back.
 func SetRewindTotal(d time.Duration) (restore func()) {

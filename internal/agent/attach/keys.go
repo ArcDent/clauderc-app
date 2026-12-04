@@ -20,6 +20,7 @@ type Step struct {
 
 // Key bytes, as measured in scripts/e2e-claude/RESULTS.md.
 var (
+	keyCtrlC    = []byte("\x03")
 	keyCtrlU    = []byte("\x15")
 	keyCtrlL    = []byte("\x0c")
 	keyEnter    = []byte("\r")
@@ -31,6 +32,12 @@ var (
 	pasteStart  = []byte("\x1b[200~")
 	pasteEnd    = []byte("\x1b[201~")
 )
+
+// ClearInputKeys clears all input while the session is idle.
+func ClearInputKeys() []Step { return []Step{{Keys: keyCtrlC}} }
+
+// ClearLineKeys clears one display line. Repeated presses need separate writes.
+func ClearLineKeys() []Step { return []Step{{Keys: keyCtrlU, Wait: 100 * time.Millisecond}} }
 
 // Pauses between writes, from the e2e script that measured the sequences.
 const (
@@ -72,12 +79,10 @@ func clean(s string, keep func(rune) bool) string {
 	}, s)
 }
 
-// SendKeys sends one user message (design D7): Ctrl+U clears the input,
-// each image path is pasted on its own followed by imageWait, then the
-// text is pasted (after a space when images precede it) and Enter sent.
-// The text and paths are cleaned with CleanText.
+// SendKeys pastes each image path, then the text, and presses Enter.
+// The caller clears the input before using these steps.
 func SendKeys(text string, imagePaths []string, imageWait time.Duration) []Step {
-	steps := []Step{{Keys: keyCtrlU, Wait: clearWait}}
+	steps := make([]Step, 0, len(imagePaths)+2)
 	for _, p := range imagePaths {
 		steps = append(steps, Step{Keys: paste(p), Wait: imageWait})
 	}
@@ -106,7 +111,7 @@ func RedrawKeys() []Step { return []Step{{Keys: keyCtrlL}} }
 // picker. /model <name> would save the model as the default for all new
 // sessions in ~/.claude/settings.json, so it is never sent.
 func OpenModelPickerKeys() []Step {
-	return []Step{{Keys: keyCtrlU, Wait: clearWait}, {Keys: paste("/model"), Wait: pasteWait}, {Keys: keyEnter}}
+	return []Step{{Keys: paste("/model"), Wait: pasteWait}, {Keys: keyEnter}}
 }
 
 // PickModelKeys moves the picker cursor from entry from to entry to and

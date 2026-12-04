@@ -131,7 +131,7 @@ func TestUnreliableScreenRefusesKeys(t *testing.T) {
 	t.Run("send", func(t *testing.T) {
 		f := newFixture(t, setup{screen: "────\n❯\u00a0\n────" + wrongSize})
 		res := f.call(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "hello"})
-		if res.Error == nil || res.Error.Code != protocol.CodeInvalidParams || f.keyLog() != "" {
+		if res.Error == nil || res.Error.Code != protocol.CodeNotDelivered || res.Error.Message != "暂时无法确认电脑上的画面，操作没有完成" || f.keyLog() != "" {
 			t.Fatalf("send: error = %+v, keys = %q", res.Error, f.keyLog())
 		}
 	})
