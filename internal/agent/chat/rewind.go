@@ -63,7 +63,10 @@ var rewinds sync.Map
 
 // rewindMark is a rewind to before the user message uuid, made while last
 // was the latest record of the transcript.
-type rewindMark struct{ uuid, last string }
+type rewindMark struct {
+	UUID string `json:"uuid"`
+	Last string `json:"last"`
+}
 
 // rewindKey names a session in rewinds by its Claude Code directory too.
 func rewindKey(claudeDir, sessionID string) string { return claudeDir + "\x00" + sessionID }
@@ -114,7 +117,7 @@ func (h *Handler) rewind(ctx context.Context, req protocol.Envelope) protocol.En
 		return failWith(req, err)
 	}
 	if restored {
-		h.rewound(target, rewindMark{body.UUID, f.Last()})
+		h.rewound(target, rewindMark{body.UUID, f.Last()}, false)
 	}
 	return agent.Reply(req, res)
 }
@@ -526,11 +529,10 @@ func inputEmpty(screen string) bool {
 
 // rewound notes that the session's conversation went back as m says, and
 // takes those items out of its open chat at once.
-func (h *Handler) rewound(target discovery.Target, m rewindMark, check ...handbackState) {
+func (h *Handler) rewound(target discovery.Target, m rewindMark, guarded bool) {
 	key := rewindKey(h.opts.Source.ClaudeDir, target.SessionID)
-	guarded := len(check) != 0
 	matches := func(f *transcript.Follower) bool {
-		return f != nil && (check[0] == handbackLeft && lastHandbackMessage(f, m.uuid) || check[0] == handbackPending && f.Last() == m.last)
+		return f != nil && f.Last() == m.Last
 	}
 	if !guarded {
 		rewinds.Store(key, m)
@@ -541,7 +543,6 @@ func (h *Handler) rewound(target discovery.Target, m rewindMark, check ...handba
 	if s == nil {
 		if guarded {
 			if f := openFollower(h.opts.Source.ClaudeDir, target.SessionID); matches(f) {
-				m.last = f.Last()
 				rewinds.Store(key, m)
 			}
 		}
@@ -561,15 +562,58 @@ func (h *Handler) rewound(target discovery.Target, m rewindMark, check ...handba
 		if !matches(latest) || !matches(f) {
 			return
 		}
-		m.last = latest.Last()
 		rewinds.Store(key, m)
 	}
-	if items := f.Rewind(m.uuid); len(items) > 0 {
+	if items := f.Rewind(m.UUID); len(items) > 0 {
 		s.mu.Lock()
 		s.rev++
 		rev := s.rev
 		s.mu.Unlock()
 		s.pushAll(protocol.EventChatItems, protocol.ChatItemsEvent{SessionID: s.id, Items: toProtocol(items), Rev: rev})
+	}
+}
+
+// removeHandback publishes only the user message removal, leaving later notifications alone.
+func (h *Handler) removeHandback(target discovery.Target, seq int64) {
+	h.mu.Lock()
+	s := h.chats[target.ID]
+	h.mu.Unlock()
+	if s == nil {
+		return
+	}
+	s.pushMu.Lock()
+	defer s.pushMu.Unlock()
+	s.mu.Lock()
+	if s.sessionID != target.SessionID {
+		s.mu.Unlock()
+		return
+	}
+	s.rev++
+	rev := s.rev
+	s.mu.Unlock()
+	s.pushAll(protocol.EventChatItems, protocol.ChatItemsEvent{SessionID: s.id, Rev: rev, Items: []protocol.ChatItem{{Seq: seq, Kind: protocol.ItemRemoved}}})
+}
+
+func (b *handbacks) visible(id string, items []transcript.Item) []transcript.Item {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, out := range b.Done {
+		if out.Removed != "" && out.Session == id {
+			items = slices.DeleteFunc(items, func(it transcript.Item) bool { return it.Kind == protocol.ItemUser && it.UUID == out.Removed })
+		}
+	}
+	return items
+}
+
+func (b *handbacks) page(id string, f *transcript.Follower, before int64) ([]transcript.Item, bool) {
+	for {
+		items, more := f.Page(before, protocol.ChatPageSize)
+		if more {
+			before = items[0].Seq
+		}
+		if shown := b.visible(id, items); len(shown) > 0 || !more {
+			return shown, more
+		}
 	}
 }
 
@@ -664,9 +708,9 @@ func (s *session) watchRewind(screen string) {
 	}
 	switch {
 	case len(match) == 1:
-		s.h.rewound(target, rewindMark{users[match[0]].UUID, f.Last()})
+		s.h.rewound(target, rewindMark{users[match[0]].UUID, f.Last()}, false)
 	case len(match) > 1 && slices.Contains(match, len(users)-w.ups):
-		s.h.rewound(target, rewindMark{users[len(users)-w.ups].UUID, f.Last()})
+		s.h.rewound(target, rewindMark{users[len(users)-w.ups].UUID, f.Last()}, false)
 	}
 }
 

@@ -62,6 +62,9 @@ func TestLoad(t *testing.T) {
 	if cfg.MachineID == "" {
 		t.Error("MachineID is empty")
 	}
+	if want := filepath.Join(filepath.Dir(path), "handbacks.json"); cfg.HandbacksFile != want {
+		t.Errorf("HandbacksFile = %q, want %q", cfg.HandbacksFile, want)
+	}
 	if want := filepath.Join(filepath.Dir(path), "profiles.json"); cfg.ProfilesFile != want {
 		t.Errorf("ProfilesFile = %q, want %q beside agent.toml", cfg.ProfilesFile, want)
 	}

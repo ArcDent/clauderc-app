@@ -65,6 +65,8 @@ type Options struct {
 	// ResumeFile keeps the messages waiting for a usage limit to be lifted
 	// (chat.autoResume) across restarts; empty keeps them in memory.
 	ResumeFile string
+	// HandbacksFile keeps offers and claim results across restarts; empty keeps them in memory.
+	HandbacksFile string
 	// ResumeInterval is how often due messages are looked for; it defaults
 	// to DefaultResumeInterval.
 	ResumeInterval time.Duration
@@ -134,7 +136,7 @@ type Handler struct {
 	subSeq atomic.Int64
 	// sendDedup deduplicates chat.send requests carrying ClientReqID within 10 minutes.
 	sendDedup *agent.Dedup[protocol.ChatSendResponse]
-	handbacks handbacks
+	handbacks *handbacks
 
 	mu      sync.Mutex
 	chats   map[string]*session   // by short session id
@@ -215,7 +217,7 @@ func New(opts Options) *Handler {
 	wake.Linger = wakeLinger
 	h := &Handler{opts: opts, pool: attach.NewPool(opts.Attach), wakes: attach.NewPool(wake),
 		sendDedup: agent.NewDedup[protocol.ChatSendResponse](agent.DefaultDedupTTL, opts.Now),
-		handbacks: newHandbacks(),
+		handbacks: loadHandbacks(opts.HandbacksFile, opts.Logger),
 		chats:     map[string]*session{}, agents: map[string]*agentChat{}, terms: map[string]*termView{},
 		opening: map[*openAttempt]struct{}{}, sending: map[string]chan struct{}{}, autoResuming: map[string]chan struct{}{}, driving: map[string]int{}}
 	h.resumes = loadResumes(opts.ResumeFile)
@@ -337,7 +339,7 @@ func (h *Handler) open(ctx context.Context, req protocol.Envelope) protocol.Enve
 		var items []transcript.Item
 		var more bool
 		if f := openFollower(h.opts.Source.ClaudeDir, target.SessionID); f != nil {
-			items, more = f.Page(body.Before, protocol.ChatPageSize)
+			items, more = h.handbacks.page(target.ID, f, body.Before)
 		}
 		return agent.Reply(req, protocol.ChatOpenResponse{Items: toProtocol(items), HasMore: more})
 	}
@@ -525,8 +527,8 @@ func openFollower(claudeDir, sessionID string) *transcript.Follower {
 	}
 	key := rewindKey(claudeDir, sessionID)
 	if v, ok := rewinds.Load(key); ok {
-		if m := v.(rewindMark); m.last == f.Last() {
-			f.Rewind(m.uuid)
+		if m := v.(rewindMark); m.Last == f.Last() {
+			f.Rewind(m.UUID)
 		} else {
 			rewinds.CompareAndDelete(key, v)
 		}
@@ -688,7 +690,7 @@ func (s *session) snapshot(subID string) protocol.ChatOpenResponse {
 	var items []transcript.Item
 	var more bool
 	if s.follower != nil {
-		items, more = s.follower.Page(0, protocol.ChatPageSize)
+		items, more = s.h.handbacks.page(s.id, s.follower, 0)
 	}
 	tasks := s.tasks.current()
 	s.mu.Unlock()
@@ -877,7 +879,7 @@ func (s *session) switchTranscriptLocked() bool {
 	nf := openFollower(s.h.opts.Source.ClaudeDir, targetSID)
 	var items []transcript.Item
 	if nf != nil {
-		items, _ = nf.Page(0, protocol.ChatPageSize)
+		items, _ = s.h.handbacks.page(s.id, nf, 0)
 	}
 	s.mu.Lock()
 	s.sessionID = targetSID
@@ -923,6 +925,9 @@ func (s *session) pollTranscript() {
 		if items, err = f.Poll(); err != nil {
 			return
 		}
+	}
+	if len(items) > 0 {
+		items = s.h.handbacks.visible(s.id, items)
 	}
 	if len(items) > 0 {
 		s.mu.Lock()

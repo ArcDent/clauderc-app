@@ -1,6 +1,15 @@
 package chat
 
-import "time"
+import (
+	"time"
+
+	"clauderc/internal/protocol"
+)
+
+// RecordHandbackClaim stops at the durable reservation, before the terminal write.
+func RecordHandbackClaim(h *Handler, session, id, claim string) bool {
+	return h.handbacks.setClaim(protocol.ChatHandbackRequest{SessionID: session, ID: id}, "", claim)
+}
 
 // SetHandbackClock sets the clock used for keeping original images.
 func SetHandbackClock(h *Handler, now func() time.Time) {

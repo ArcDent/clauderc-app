@@ -1263,8 +1263,7 @@ class ChatViewModel(
             outbox.handbackLock.withLock {
                 val records = outbox.draftLock.withLock { store.handbacks(machineId, sessionId) }
                 for (record in records) {
-                    if (sessionMissing) finishHandback(store, record, emptyList(), ChatHandbackResponse(HandbackResult.UNKNOWN))
-                    else confirmHandback(store, record)
+                    confirmHandback(store, record, sessionMissing)
                 }
             }
         }
@@ -1280,7 +1279,7 @@ class ChatViewModel(
             }
     }
 
-    private suspend fun confirmHandback(store: DraftStore, record: HandbackRecord) {
+    private suspend fun confirmHandback(store: DraftStore, record: HandbackRecord, sessionMissing: Boolean) {
         val local = outbox.draftLock.withLock {
             (outbox.sending[record.localSend] ?: outbox.outgoing.value.firstOrNull { it.clientReqId == record.localSend })?.attachments.orEmpty()
         }
@@ -1311,6 +1310,10 @@ class ChatViewModel(
         if (!reserved) return
         val query = images.size != record.images.size
         try {
+            if (sessionMissing) {
+                confirmMissingHandback(store, record, images)
+                return
+            }
             repeat(4) { attempt ->
                 val result = try {
                     requestHandback(record, query)
@@ -1328,14 +1331,30 @@ class ChatViewModel(
             }
             reportHandback("未确认交还，可重新打开会话核对")
         } catch (e: RemoteException) {
-            if (e.code == ErrorCode.UNKNOWN_METHOD || e.code == ErrorCode.SESSION_NOT_FOUND) {
-                finishHandback(store, record, images, ChatHandbackResponse(HandbackResult.UNKNOWN))
+            when (e.code) {
+                ErrorCode.SESSION_NOT_FOUND -> confirmMissingHandback(store, record, images)
+                ErrorCode.UNKNOWN_METHOD -> finishHandback(store, record, images, ChatHandbackResponse(HandbackResult.UNKNOWN))
             }
         } catch (_: TimeoutCancellationException) {
         } catch (_: IOException) {
         } finally {
             outbox.draftLock.withLock { outbox.reservedHandbackBytes = 0 }
         }
+    }
+
+    // The agent can still own the claim result after the session disappears.
+    private suspend fun confirmMissingHandback(store: DraftStore, record: HandbackRecord, images: List<Attachment>) {
+        val result = try {
+            requestHandback(record, query = false)
+        } catch (e: RemoteException) {
+            if (e.code != ErrorCode.SESSION_NOT_FOUND && e.code != ErrorCode.UNKNOWN_METHOD) return
+            ChatHandbackResponse(HandbackResult.UNKNOWN)
+        } catch (_: TimeoutCancellationException) {
+            return
+        } catch (_: IOException) {
+            return
+        }
+        finishHandback(store, record, images, result)
     }
 
     private suspend fun requestHandback(record: HandbackRecord, query: Boolean): ChatHandbackResponse = relay.call(

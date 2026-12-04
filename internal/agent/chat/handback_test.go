@@ -308,15 +308,43 @@ func TestHandbackUnrecognizedFrame(t *testing.T) {
 	}
 }
 
-func TestHandbackStoppedAfterNotification(t *testing.T) {
+const handbackNotification = `{"type":"user","uuid":"notice","parentUuid":"p1","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<status>completed</status>\n<summary>后台通知</summary>\n</task-notification>"}}` + "\n"
+
+func TestHandbackStoppedKeepsLaterItems(t *testing.T) {
 	t.Parallel()
-	f := handbackScreenFixture(t, "原话", inputScreen)
+	var opts chat.Options
+	f := newFixture(t, setup{status: "busy", state: "working", opts: func(o *chat.Options) {
+		keyScreens(t, inputScreen+workingFooter, `"$(printf '\033')") cat "$d/1" ;;`, handbackInput("原话"))(o)
+		o.HandbacksFile = filepath.Join(t.TempDir(), "handbacks.json")
+		opts = *o
+	}})
 	p := f.offer(t, "p1", "原话")
-	f.appendTranscript(t, assistantLine("后台通知"))
+	f.appendTranscript(t, handbackNotification)
+	before := f.openChat(t, "one", "")
+	items := before.Items
+	if len(items) < 2 || items[len(items)-2].UUID != "p1" || items[len(items)-1].Text != "后台通知" {
+		t.Fatalf("missing original or notice: %+v", items)
+	}
 	f.setAgents(t, "idle", "done", "null")
 	if got := f.handbackResult(t, p.ID, "one", false); got.Result != protocol.HandbackTaken {
 		t.Fatal(got)
 	}
+	ev := response[protocol.ChatItemsEvent](t, f.nextEvent(t, protocol.EventChatItems, 3*time.Second).Body)
+	if len(ev.Items) != 1 || ev.Items[0].Seq != items[len(items)-2].Seq || ev.Items[0].Kind != protocol.ItemRemoved {
+		t.Fatalf("removed = %+v", ev.Items)
+	}
+	f.ok(t, "one", protocol.MethodChatClose, protocol.ChatCloseRequest{SessionID: shortID, SubID: before.SubID})
+	checkChat := func() {
+		after := f.openChat(t, "two", "").Items
+		if len(after) == 0 || slices.ContainsFunc(after, func(it protocol.ChatItem) bool { return it.UUID == "p1" }) || after[len(after)-1].Text != "后台通知" {
+			t.Fatalf("reopened = %+v", after)
+		}
+	}
+	checkChat()
+	f.h.Close()
+	f.h = chat.New(opts)
+	t.Cleanup(f.h.Close)
+	checkChat()
 }
 
 func TestHandbackClearWriteOutlivesDeadline(t *testing.T) {
@@ -325,18 +353,10 @@ func TestHandbackClearWriteOutlivesDeadline(t *testing.T) {
 	}
 	t.Parallel()
 	gate := filepath.Join(t.TempDir(), "read")
-	// Darwin accepts 1022 raw input bytes before the next master write blocks.
 	f := newFixture(t, setup{status: "busy", state: "working", opts: keyScreens(t, inputScreen+workingFooter, `"$(printf '\033')") cat "$d/1";while [ ! -f '`+gate+`' ];do sleep 0.02;done;dd bs=1 count=1022 of=/dev/null 2>/dev/null ;; "$(printf '\003')") cat "$d/2" ;;`, handbackInput("原话"), inputScreen)})
 	p := f.offer(t, "p1", "原话")
 	f.openTerm(t, "term")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	key := req("key", "term", protocol.MethodTermKey, protocol.TermKeyRequest{SessionID: shortID, Key: "1"})
-	for range 1022 {
-		if r := f.h.Handle(ctx, key); r.Error != nil {
-			t.Fatal(r.Error)
-		}
-	}
+	fillHandbackInputQueue(t, f)
 	r := f.call(t, "one", protocol.MethodChatHandback, protocol.ChatHandbackRequest{SessionID: shortID, ID: p.ID, Claim: "one"})
 	if r.Error == nil || r.Error.Message != "操作超时，请稍后重试" {
 		t.Fatalf("write did not time out: %+v", r)
@@ -347,6 +367,49 @@ func TestHandbackClearWriteOutlivesDeadline(t *testing.T) {
 	f.waitTermLine(t, "❯ ")
 	if got := f.handbackResult(t, p.ID, "one", false); got.Result != protocol.HandbackTaken || strings.Count(f.keyLog(), "\x03") != 1 {
 		t.Fatalf("claim=%+v keys=%q", got, f.keyLog())
+	}
+}
+
+// Darwin accepts 1022 raw input bytes before the next master write blocks.
+func fillHandbackInputQueue(t *testing.T, f *fixture) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	key := req("key", "term", protocol.MethodTermKey, protocol.TermKeyRequest{SessionID: shortID, Key: "1"})
+	for range 1022 {
+		if r := f.h.Handle(ctx, key); r.Error != nil {
+			t.Fatal(r.Error)
+		}
+	}
+}
+
+func TestHandbackClosedWriteKeepsClaim(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("requires the Darwin raw PTY input queue size")
+	}
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "handbacks.json")
+	f := newFixture(t, setup{status: "busy", state: "working", opts: func(o *chat.Options) {
+		// Exit with Ctrl+C waiting on the full PTY input queue.
+		keyScreens(t, inputScreen+workingFooter, `"$(printf '\033')") cat "$d/1"; while ! grep -q '"clearClaim":"one"' '`+path+`'; do sleep 0.02; done; sleep 0.3; (trap '' HUP; sleep 1) & exit 0 ;;`, handbackInput("原话"))(o)
+		o.HandbacksFile = path
+	}})
+	p := f.offer(t, "p1", "原话")
+	f.openTerm(t, "term")
+	fillHandbackInputQueue(t, f)
+	r := f.call(t, "one", protocol.MethodChatHandback, protocol.ChatHandbackRequest{SessionID: shortID, ID: p.ID, Claim: "one"})
+	// Closing the slave wakes both the process waiter (ErrClosed) and the PTY writer.
+	// Either error can reach SendIf first; neither proves the key was not sent.
+	if r.Error == nil || r.Error.Code != protocol.CodeInternal || (r.Error.Message != "电脑上的会话接入断开了，请重试" && r.Error.Message != "目标机内部出错，请稍后重试") {
+		t.Fatalf("expected disconnect during write: %+v", r)
+	}
+	t.Logf("blocked write on disconnect: %v", r.Error)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"clearClaim":"one"`) {
+		t.Fatal("disconnected write released the claim")
 	}
 }
 
@@ -423,8 +486,12 @@ func TestHandbackChecksAfterCooldown(t *testing.T) {
 			if r.Error == nil {
 				t.Fatal("first clear unexpectedly succeeded")
 			}
-			if got := f.handbackResult(t, p.ID, "one", false); got.Result != protocol.HandbackVoid || strings.Count(f.keyLog(), "\x03") != 1 {
-				t.Fatalf("claim = %+v, keys = %q", got, f.keyLog())
+			want := protocol.ChatHandbackResponse{Result: protocol.HandbackVoid}
+			if name == "input" {
+				want = protocol.ChatHandbackResponse{Result: protocol.HandbackTaken, Notice: "没能清空电脑上的输入框"}
+			}
+			if got := f.handbackResult(t, p.ID, "one", false); got != want || strings.Count(f.keyLog(), "\x03") != 1 {
+				t.Fatalf("claim = %+v, want %+v, keys = %q", got, want, f.keyLog())
 			}
 		})
 	}
@@ -599,26 +666,144 @@ func TestHandbackClearOutcomes(t *testing.T) {
 	}
 }
 
-func TestHandbackOldHandlerIDIsUnknown(t *testing.T) {
+func TestHandbackMissingIDChecksPrefix(t *testing.T) {
 	t.Parallel()
 	var opts chat.Options
 	f := newFixture(t, setup{status: "busy", state: "working", opts: func(o *chat.Options) {
 		keyScreens(t, inputScreen+workingFooter, `"$(printf '\033')") cat "$d/1" ;;`, handbackInput("原话"))(o)
+		o.HandbacksFile = filepath.Join(t.TempDir(), "handbacks.json")
 		opts = *o
 	}})
 	p := f.offer(t, "p1", "原话")
 	f.h.Close()
 	h := chat.New(opts)
 	t.Cleanup(h.Close)
-	for _, query := range []bool{false, true} {
-		r := h.Handle(context.Background(), req("old-id", "one", protocol.MethodChatHandback,
-			protocol.ChatHandbackRequest{SessionID: shortID, ID: p.ID, Claim: "one", Query: query}))
-		if r.Error != nil || response[protocol.ChatHandbackResponse](t, r.Body).Result != protocol.HandbackUnknown {
-			t.Fatalf("new Handler got %s, error %+v", r.Body, r.Error)
+	for id, want := range map[string]protocol.HandbackResult{strings.TrimSuffix(p.ID, "1") + "0": protocol.HandbackVoid, "foreign-1": protocol.HandbackUnknown} {
+		for _, query := range []bool{false, true} {
+			r := h.Handle(context.Background(), req("old-id", "one", protocol.MethodChatHandback,
+				protocol.ChatHandbackRequest{SessionID: shortID, ID: id, Claim: "one", Query: query}))
+			if r.Error != nil || response[protocol.ChatHandbackResponse](t, r.Body).Result != want {
+				t.Fatalf("%s: new Handler got %s, error %+v", id, r.Body, r.Error)
+			}
 		}
 	}
 	if len(fakeclaude.Calls(t, f.claudeLog)) != 2 {
 		t.Fatal("old id should not require reading a session")
+	}
+}
+
+func TestHandbackRestart(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"pending", "reserved before key", "reserved and cleared", "write failure", "left after send", "missing session", "newer user"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			var opts chat.Options
+			path := filepath.Join(t.TempDir(), "handbacks.json")
+			keys := `"$(printf '\033')") cat "$d/1" ;; "$(printf '\003')") cat "$d/2" ;; "$(printf '\r')") printf '%s\n' '{"type":"user","uuid":"next","parentUuid":"p1","message":{"role":"user","content":"继续"}}' >> "$FAKE_ATTACH_TRANSCRIPT" ;;`
+			if mode == "left after send" {
+				// Capture exactly what a restart could read at the first clearing key.
+				keys = strings.Replace(keys, `cat "$d/2"`, `cp '`+path+`' '`+path+`.at-clear'; cat "$d/2"`, 1)
+			}
+			shown := "原话"
+			if mode == "pending" {
+				shown = "[Image #1] 原话"
+			}
+			f := newFixture(t, setup{status: "busy", state: "working", opts: func(o *chat.Options) {
+				keyScreens(t, inputScreen+workingFooter, keys, handbackInput(shown), inputScreen)(o)
+				o.HandbacksFile = path
+				opts = *o
+			}})
+			restart := func(screen string) {
+				f.h.Close()
+				keyScreens(t, screen, keys, handbackInput(shown), inputScreen)(&opts)
+				f.h = chat.New(opts)
+				t.Cleanup(f.h.Close)
+			}
+			var p protocol.Handback
+			if mode == "pending" {
+				f.appendTranscript(t, handbackImageRecord("p1", "原话", []byte("original PNG")))
+				p = f.offered(t)
+				data, err := os.ReadFile(path)
+				if err != nil || strings.Contains(string(data), base64.StdEncoding.EncodeToString([]byte("original PNG"))) {
+					t.Fatalf("image bytes saved or file unreadable: %v", err)
+				}
+				f.appendTranscript(t, handbackNotification)
+			} else {
+				p = f.offer(t, "p1", "原话")
+			}
+			screen := handbackInput(shown)
+			winner := "one"
+			switch mode {
+			case "reserved before key", "reserved and cleared":
+				if !chat.RecordHandbackClaim(f.h, shortID, p.ID, winner) {
+					t.Fatal("reservation failed")
+				}
+				if mode == "reserved and cleared" {
+					screen = inputScreen
+				}
+			case "write failure":
+				if err := os.Mkdir(path+".tmp", 0700); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.handbackResult(t, p.ID, winner, false); got.Result != protocol.HandbackPending || f.keyLog() != "\x1b" {
+					t.Fatalf("claim = %+v, keys = %q", got, f.keyLog())
+				}
+				if err := os.Remove(path + ".tmp"); err != nil {
+					t.Fatal(err)
+				}
+				winner = "two"
+			case "left after send":
+				f.ok(t, "two", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "继续"})
+				screen = inputScreen
+				opts.HandbacksFile = path + ".at-clear"
+			case "missing session":
+				f.writeAgents(t, "agents.json")
+			case "newer user":
+				f.appendTranscript(t, handbackUser("p2", "电脑重发"))
+			}
+			restart(screen)
+			if mode != "missing session" {
+				offers := f.openChat(t, "open", "").Handbacks
+				if len(offers) != 1 || offers[0].ID != p.ID || offers[0].Text != p.Text || !slices.Equal(offers[0].Images, p.Images) {
+					t.Fatalf("offers = %+v", offers)
+				}
+			}
+			if mode == "pending" {
+				im := response[protocol.ChatImageResponse](t, f.ok(t, "one", protocol.MethodChatImage, protocol.ChatImageRequest{SessionID: shortID, ID: p.Images[0].ID}))
+				if string(im.Data) != "original PNG" {
+					t.Fatal("original image not recovered from transcript")
+				}
+			}
+			if mode == "reserved before key" || mode == "reserved and cleared" {
+				for _, query := range []bool{true, false} {
+					if got := f.handbackResult(t, p.ID, "other", query); got.Result != protocol.HandbackVoid {
+						t.Fatalf("foreign claim after restart (query %t): %+v", query, got)
+					}
+				}
+			}
+			before := strings.Count(f.keyLog(), "\x03")
+			want := protocol.HandbackTaken
+			if mode == "newer user" {
+				want = protocol.HandbackVoid
+			}
+			if got := f.handbackResult(t, p.ID, winner, false); got.Result != want {
+				t.Fatal(got)
+			}
+			keysSent := 0
+			if mode == "pending" || mode == "reserved before key" || mode == "write failure" {
+				keysSent = 1
+			}
+			if strings.Count(f.keyLog(), "\x03") != before+keysSent {
+				t.Fatalf("keys = %q", f.keyLog())
+			}
+			restart(inputScreen)
+			if got := f.handbackResult(t, p.ID, winner, false); got.Result != want {
+				t.Fatal(got)
+			}
+			if got := f.handbackResult(t, p.ID, "other", false); got.Result != protocol.HandbackVoid {
+				t.Fatal(got)
+			}
+		})
 	}
 }
 
@@ -659,9 +844,14 @@ func TestHandbackSendClearsOriginalOrVoidsChangedInput(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, setup{status: "busy", state: "working", opts: keyScreens(t, inputScreen+workingFooter,
-				`"$(printf '\033')") cat "$d/1" ;; "$(printf '\003')") cat "$d/2" ;; 1) cat "$d/3" ;; `+enter,
-				handbackInput("原话"), c.clear, handbackInput("电脑编辑过"))})
+			var opts chat.Options
+			f := newFixture(t, setup{status: "busy", state: "working", opts: func(o *chat.Options) {
+				keyScreens(t, inputScreen+workingFooter,
+					`"$(printf '\033')") cat "$d/1" ;; "$(printf '\003')") cat "$d/2" ;; 1) cat "$d/3" ;; `+enter,
+					handbackInput("原话"), c.clear, handbackInput("电脑编辑过"))(o)
+				o.HandbacksFile = filepath.Join(t.TempDir(), "handbacks.json")
+				opts = *o
+			}})
 			p := f.offer(t, "p1", "原话")
 			if c.changed {
 				f.openTerm(t, "term")
@@ -673,6 +863,9 @@ func TestHandbackSendClearsOriginalOrVoidsChangedInput(t *testing.T) {
 				if r.Error == nil || r.Error.Code != protocol.CodeNotDelivered || strings.Contains(f.keyLog(), "继续") {
 					t.Fatalf("failed clear returned %+v, keys = %q", r.Error, f.keyLog())
 				}
+				f.h.Close()
+				f.h = chat.New(opts)
+				t.Cleanup(f.h.Close)
 			} else if r.Error != nil {
 				t.Fatal(r.Error)
 			}
@@ -684,6 +877,54 @@ func TestHandbackSendClearsOriginalOrVoidsChangedInput(t *testing.T) {
 				if len(items) < 2 || items[len(items)-2].Text != "原话" || items[len(items)-1].Text != "继续" || strings.Count(f.keyLog(), "\x03") != 1 {
 					t.Fatalf("send and later claim changed the transcript or typed again: %q", f.keyLog())
 				}
+			}
+		})
+	}
+}
+
+func TestHandbackSendSaveFailureKeepsInput(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "handbacks.json")
+	f := newFixture(t, setup{status: "busy", state: "working", opts: func(o *chat.Options) {
+		keyScreens(t, inputScreen+workingFooter, `"$(printf '\033')") cat "$d/1" ;; "$(printf '\003')") cat "$d/2" ;;`, handbackInput("原话"), inputScreen)(o)
+		o.HandbacksFile = path
+	}})
+	p := f.offer(t, "p1", "原话")
+	if err := os.Mkdir(path+".tmp", 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := f.call(t, "two", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "继续"})
+	if r.Error == nil || r.Error.Code != protocol.CodeInternal || f.keyLog() != "\x1b" {
+		t.Fatalf("send = %+v, keys = %q", r, f.keyLog())
+	}
+	if err := os.Remove(path + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.handbackResult(t, p.ID, "one", true); got.Result != protocol.HandbackPending {
+		t.Fatalf("failed left transition = %+v", got)
+	}
+}
+
+func TestHandbackRetryAfterPartialSaveFailure(t *testing.T) {
+	t.Parallel()
+	for _, query := range []bool{false, true} {
+		t.Run(fmt.Sprintf("query=%t", query), func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "handbacks.json")
+			f := newFixture(t, setup{status: "busy", state: "working", opts: func(o *chat.Options) {
+				keyScreens(t, inputScreen+workingFooter, `"$(printf '\033')") cat "$d/1" ;; "$(printf '\003')") mkdir '`+path+`.tmp'; cat "$d/2" ;;`, handbackInput("原话"), handbackInput("原"))(o)
+				o.HandbacksFile = path
+			}})
+			p := f.offer(t, "p1", "原话")
+			if got := f.handbackResult(t, p.ID, "one", false); got.Result != protocol.HandbackPending {
+				t.Fatalf("result during write failure = %+v", got)
+			}
+			if err := os.Remove(path + ".tmp"); err != nil {
+				t.Fatal(err)
+			}
+			got := f.handbackResult(t, p.ID, "one", query)
+			if got.Result != protocol.HandbackTaken || got.Notice != "没能清空电脑上的输入框" || f.keyLog() != "\x1b\x03" {
+				t.Fatalf("retry = %+v, keys = %q", got, f.keyLog())
 			}
 		})
 	}
@@ -827,7 +1068,7 @@ func (f *fixture) nextHandbackRound(t *testing.T) {
 	f.waitTermLine(t, strings.TrimPrefix(workingFooter, "\n"))
 }
 
-func TestHandbackOpenKeepsLatestThreeUnclaimed(t *testing.T) {
+func TestHandbackOpenKeepsAllFourLeft(t *testing.T) {
 	t.Parallel()
 	f := handbackRounds(t)
 	f.openTerm(t, "term")
@@ -844,11 +1085,13 @@ func TestHandbackOpenKeepsLatestThreeUnclaimed(t *testing.T) {
 	for _, p := range f.openChat(t, "one", "").Handbacks {
 		got = append(got, p.ID)
 	}
-	if !slices.Equal(got, want[1:]) {
-		t.Fatalf("open has %v, want %v", got, want[1:])
+	if !slices.Equal(got, want) {
+		t.Fatalf("open has %v, want %v", got, want)
 	}
-	if r := f.handbackResult(t, want[0], "one", false); r.Result != protocol.HandbackVoid {
-		t.Fatalf("claim on evicted offer = %+v", r)
+	for _, id := range want {
+		if r := f.handbackResult(t, id, "one", false); r.Result != protocol.HandbackTaken {
+			t.Fatalf("claim %s = %+v", id, r)
+		}
 	}
 }
 
