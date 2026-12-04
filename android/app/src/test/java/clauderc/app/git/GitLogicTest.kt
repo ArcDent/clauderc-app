@@ -12,6 +12,7 @@ import clauderc.app.protocol.Envelope
 import clauderc.app.protocol.ErrorCode
 import clauderc.app.protocol.FileChange
 import clauderc.app.protocol.FileStatus
+import clauderc.app.protocol.GitBranchesResponse
 import clauderc.app.protocol.GitCommitRequest
 import clauderc.app.protocol.GitCommitResponse
 import clauderc.app.protocol.GitLogRequest
@@ -205,8 +206,56 @@ class GitLogicTest {
         val vm = viewModel()
         vm.request(GitOp.Push())
         assertEquals(GitConfirm.Upstream("/p/clauderc-app", "feat-x"), vm.state.value.confirm)
+        relay.respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status.copy(branch = "other"))
+        vm.refresh()
         vm.confirm()
-        assertEquals(GitPushRequest("/p/clauderc-app", setUpstream = true), relay.sent(Method.GIT_PUSH).last().decode(GitPushRequest.serializer()))
+        val expected = listOf("git.push.req.json", "git.push.req.set-upstream-branch.json").map { sample ->
+            val env = Envelope.decode(javaClass.classLoader!!.getResource(sample)!!.readText())
+            env.body.toString().replace("/Users/me/code/clauderc", "/p/clauderc-app").let(ProtocolJson::parseToJsonElement)
+        }
+        assertEquals(expected, relay.sent(Method.GIT_PUSH).map { it.body })
+    }
+
+    @Test fun missingPushBranchIsReadBeforeAskingAndOnlyTheConfirmedBranchIsSent() = runTest(dispatcher) {
+        relay.respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status.copy(branch = ""))
+        relay.on(Method.GIT_PUSH) { request ->
+            if (!request.decode(GitPushRequest.serializer()).setUpstream) {
+                throw RemoteException(ErrorCode.NEEDS_CONFIRMATION, "没有上游")
+            }
+            kotlinx.serialization.json.JsonObject(emptyMap())
+        }
+        val vm = viewModel()
+        val answer = CompletableDeferred<Unit>()
+        relay.on(Method.GIT_STATUS) {
+            answer.await()
+            ProtocolJson.encodeToJsonElement(GitStatusResponse.serializer(), status)
+        }
+
+        vm.request(GitOp.Push())
+        assertNull(vm.state.value.confirm)
+        assertEquals(1, relay.sent(Method.GIT_PUSH).size)
+        assertEquals(2, relay.sent(Method.GIT_STATUS).size)
+        answer.complete(Unit)
+        assertEquals(GitConfirm.Upstream("/p/clauderc-app", "feat-x"), vm.state.value.confirm)
+        vm.confirm()
+        assertEquals(
+            listOf(GitPushRequest("/p/clauderc-app"), GitPushRequest("/p/clauderc-app", true, "feat-x")),
+            relay.sent(Method.GIT_PUSH).map { it.decode(GitPushRequest.serializer()) },
+        )
+    }
+
+    @Test fun unreadablePushBranchShowsFailureWithoutOfferingConfirmation() = runTest(dispatcher) {
+        relay.respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status.copy(branch = ""))
+        relay.fail(Method.GIT_PUSH, ErrorCode.NEEDS_CONFIRMATION, "没有上游")
+        val vm = viewModel()
+        relay.fail(Method.GIT_STATUS, ErrorCode.TIMEOUT, "超时")
+
+        vm.request(GitOp.Push())
+        assertNull(vm.state.value.confirm)
+        assertEquals("没读到当前分支，刷新后再推送", vm.state.value.failure?.output)
+        assertFalse(vm.state.value.running)
+        vm.confirm()
+        assertEquals(1, relay.sent(Method.GIT_PUSH).size)
     }
 
     @Test fun failuresShowGitOutputAndRefresh() = runTest(dispatcher) {
@@ -269,6 +318,25 @@ class GitLogicTest {
         assertEquals(1, relay.sent(Method.GIT_PULL).size)
     }
 
+    @Test fun aLateBusyAnswerAfterChangingRepositoriesDoesNotAskToWrite() = runTest(dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        relay.on(Method.DIR_BUSY) {
+            answer.await()
+            ProtocolJson.encodeToJsonElement(DirBusyResponse.serializer(), DirBusyResponse(true))
+        }
+        val notices = mutableListOf<String>()
+        val vm = GitViewModel("m-1", "/p/clauderc-app", relay, Fleet(relay, scope), appScope = scope, onNotice = { notices += it })
+        vm.request(GitOp.Pull)
+        vm.setDir("/p/notes")
+        answer.complete(Unit)
+        runCurrent()
+
+        assertNull(vm.state.value.confirm)
+        assertEquals(listOf("还没拉取：clauderc-app，claude 正在这个目录工作"), notices)
+        vm.confirm()
+        assertTrue(relay.sent(Method.GIT_PULL).isEmpty())
+    }
+
     @Test fun disconnectDuringCommitRefreshesStatusAndTimelineOnReconnectWithoutWritingAgain() = runTest(dispatcher) {
         val answer = CompletableDeferred<Unit>()
         relay.on(Method.GIT_COMMIT) {
@@ -283,13 +351,22 @@ class GitLogicTest {
         answer.complete(Unit)
         runCurrent()
         assertEquals(before, reads.map { relay.sent(it).size })
+        assertEquals("结果未知", vm.messages.first())
+        val log = CompletableDeferred<Unit>()
+        relay.on(Method.GIT_LOG) {
+            log.await()
+            ProtocolJson.encodeToJsonElement(GitLogResponse.serializer(), sampleLog)
+        }
         relay.state.value = ConnectionState.Connected
+        runCurrent()
+        assertNull(kotlinx.coroutines.withTimeoutOrNull(1) { vm.messages.first() })
+        log.complete(Unit)
         runCurrent()
 
         assertEquals(before.map { it + 1 }, reads.map { relay.sent(it).size })
         assertEquals(GitCommitRequest("/p/clauderc-app", "fix reconnect"), relay.sent(Method.GIT_COMMIT).single().decode(GitCommitRequest.serializer()))
         assertNull(vm.state.value.failure)
-        assertEquals("结果未知，已重新读取", vm.messages.first())
+        assertEquals("已重新读取", vm.messages.first())
     }
 
     @Test fun missingWriteAnswersOnlyRereadAndWaitForAnOfflineMachine() = runTest(dispatcher) {
@@ -316,10 +393,69 @@ class GitLogicTest {
             }
             runCurrent()
             assertEquals(before.map { it + 1 }, methods.map { relay.sent(it).size })
-            assertEquals("结果未知，已重新读取", vm.messages.first())
+            assertEquals("结果未知", vm.messages.first())
+            assertEquals("已重新读取", vm.messages.first())
             assertEquals(i + 1, relay.sent(Method.GIT_STAGE).size)
             assertNull(vm.state.value.failure)
         }
+    }
+
+    @Test fun aLateFailureNamesTheOldRepositoryWithoutOpeningItsPanel() = runTest(dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        relay.on(Method.GIT_PULL) {
+            answer.await()
+            throw RemoteException(ErrorCode.GIT_FAILED, "fatal: cannot pull")
+        }
+        val notices = mutableListOf<String>()
+        val vm = GitViewModel("m-1", "/p/clauderc-app", relay, Fleet(relay, scope), appScope = scope, onNotice = { notices += it })
+        vm.request(GitOp.Pull)
+        vm.setDir("/p/notes")
+        answer.complete(Unit)
+        runCurrent()
+        assertNull(vm.state.value.failure)
+        assertEquals(listOf("拉取失败：clauderc-app，fatal: cannot pull"), notices)
+    }
+
+    @Test fun offPageUnknownResultDoesNotReportTheReread() = runTest(dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        relay.on(Method.GIT_PULL) { answer.await(); throw NotConnectedException() }
+        val notices = mutableListOf<String>()
+        val vm = GitViewModel("m-1", "/p/clauderc-app", relay, Fleet(relay, scope), appScope = scope, onNotice = { notices += it })
+        vm.request(GitOp.Pull)
+        vm.setPageVisibility { false }
+        answer.complete(Unit)
+        runCurrent()
+        vm.setPageVisibility { true }
+        assertEquals(listOf("拉取：clauderc-app，结果未知"), notices)
+        assertNull(kotlinx.coroutines.withTimeoutOrNull(1) { vm.messages.first() })
+    }
+
+    @Test fun branchTimeoutStopsLoadingAndRetryKeepsTheLatestList() = runTest(dispatcher) {
+        val vm = viewModel()
+        relay.on(Method.GIT_BRANCHES) { withTimeout(1) { awaitCancellation() } }
+        vm.loadBranches()
+        advanceTimeBy(2)
+        assertTrue(vm.state.value.branchesFailed)
+        assertNull(vm.state.value.branches)
+
+        val latest = GitBranchesResponse("feat-x", listOf("feat-x", "main"))
+        val late = CompletableDeferred<Unit>()
+        relay.on(Method.GIT_BRANCHES) {
+            late.await()
+            ProtocolJson.encodeToJsonElement(GitBranchesResponse.serializer(), GitBranchesResponse("stale"))
+        }
+        vm.loadBranches()
+        assertFalse(vm.state.value.branchesFailed)
+        relay.respond(Method.GIT_BRANCHES, GitBranchesResponse.serializer(), latest)
+        vm.loadBranches()
+        late.complete(Unit)
+        runCurrent()
+        assertEquals(latest, vm.state.value.branches)
+
+        relay.on(Method.GIT_BRANCHES) { withTimeout(1) { awaitCancellation() } }
+        vm.loadBranches()
+        advanceTimeBy(2)
+        assertEquals(latest, vm.state.value.branches)
     }
 
     @Test fun aLateStatusForThePreviousDirectoryIsDropped() = runTest(dispatcher) {

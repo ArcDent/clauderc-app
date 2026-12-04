@@ -534,16 +534,18 @@ class ListScreensTest {
             selection.tab.value = clauderc.app.MainTab.Sessions
             compose.setContent {
                 ClaudercTheme(darkTheme = false) {
-                    clauderc.app.HomeTabsContent(selection, fleet, notices) { tab, machineId ->
-                        when (tab) {
-                            clauderc.app.MainTab.Sessions -> {
-                                val m = fleet.machines.collectAsState().value?.firstOrNull { it.id == machineId }
-                                SessionsScreen(
-                                    state = SessionsUiState(m, groupSessions(sampleSessions, emptyMap())),
-                                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                                )
+                    clauderc.app.AppNoticeHost(androidx.navigation.compose.rememberNavController(), notices) {
+                        clauderc.app.HomeTabsContent(selection, fleet) { tab, machineId ->
+                            when (tab) {
+                                clauderc.app.MainTab.Sessions -> {
+                                    val m = fleet.machines.collectAsState().value?.firstOrNull { it.id == machineId }
+                                    SessionsScreen(
+                                        state = SessionsUiState(m, groupSessions(sampleSessions, emptyMap())),
+                                        onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                                    )
+                                }
+                                else -> androidx.compose.material3.Text(tab.name)
                             }
-                            else -> androidx.compose.material3.Text(tab.name)
                         }
                     }
                 }
@@ -621,10 +623,9 @@ class ListScreensTest {
         try {
             val fleet = Fleet(relay, scope)
             val selection = clauderc.app.Selection()
-            val notices = kotlinx.coroutines.flow.MutableSharedFlow<String>()
             compose.setContent {
                 ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                    clauderc.app.HomeTabsContent(selection, fleet, notices) { tab, machineId ->
+                    clauderc.app.HomeTabsContent(selection, fleet) { tab, machineId ->
                         when (tab) {
                             // Wired as AppNav's SessionsTab: the choice lives in Selection, the page leaves composition with its tab.
                             clauderc.app.MainTab.Sessions -> {

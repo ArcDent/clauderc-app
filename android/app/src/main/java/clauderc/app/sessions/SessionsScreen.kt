@@ -181,6 +181,7 @@ import clauderc.app.ui.components.swapIn
 import java.time.Instant
 import clauderc.app.data.UiStyle
 import clauderc.app.git.busyText
+import clauderc.app.git.BranchReadFailed
 import clauderc.app.git.busyTitle
 import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.components.plateHatchedBar
@@ -1058,6 +1059,7 @@ fun SessionsScreen(
                 BranchSheet(
                     dir,
                     anchor = o.anchor,
+                    readFailed = dir.cwd in state.branchReadFailures,
                     onDismiss = { overlay = null },
                     onFilter = { b -> overlay = null; onFilterBranch(group, dir, b) },
                     onSwitch = { b -> overlay = null; onSwitchBranch(dir, b) },
@@ -1168,7 +1170,14 @@ private fun filterReveal(filter: String?, identity: Any, suppress: Boolean = fal
  * except for the current branch, one a worktree holds and a deleted one.
  */
 @Composable
-private fun BranchSheet(dir: DirGroup, anchor: Rect? = null, onDismiss: () -> Unit, onFilter: (String?) -> Unit, onSwitch: (String) -> Unit) {
+private fun BranchSheet(
+    dir: DirGroup,
+    anchor: Rect?,
+    readFailed: Boolean,
+    onDismiss: () -> Unit,
+    onFilter: (String?) -> Unit,
+    onSwitch: (String) -> Unit,
+) {
     val sp = Clauderc.spacing
     fun count(n: Int) = if (n > 0) "$n 个会话" else "没有会话"
     ClaudercSheet(onDismiss = onDismiss, anchor = anchor) {
@@ -1184,7 +1193,11 @@ private fun BranchSheet(dir: DirGroup, anchor: Rect? = null, onDismiss: () -> Un
         MenuItem("全部分支", onClick = { pickFilter(null) }, supporting = count(dir.sessions.size), checked = dir.branchFilter == null)
         val b = dir.branches
         if (b == null) {
-            Row(Modifier.padding(horizontal = sp.page, vertical = sp.sp4)) { Spinner(size = 16.dp, color = Clauderc.colors.fg3) }
+            if (readFailed) {
+                SnackHost(remember { SnackState().apply { show(BranchReadFailed) } })
+            } else {
+                Row(Modifier.padding(horizontal = sp.page, vertical = sp.sp4)) { Spinner(size = 16.dp, color = Clauderc.colors.fg3) }
+            }
             return@ClaudercSheet
         }
         b.local.forEach { name ->
@@ -1197,7 +1210,7 @@ private fun BranchSheet(dir: DirGroup, anchor: Rect? = null, onDismiss: () -> Un
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MenuItem(name, onClick = { pickFilter(name) }, mono = true, supporting = where + count(on.size), checked = dir.branchFilter == name, modifier = Modifier.weight(1f))
-                if (name != dir.currentBranch && worktree == null) {
+                if (name != dir.currentBranch && worktree == null && name !in b.worktreeBranches) {
                     // A plain text button here, also in 贴纸, which draws only a sheet's bottom actions as stickers.
                     CompositionLocalProvider(LocalOverlayActions provides false) {
                         TextAction("切换", onClick = { pickSwitch(name) }, modifier = Modifier.padding(end = sp.sp3).semantics { contentDescription = "切换到 $name" })

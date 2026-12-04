@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,6 +32,9 @@ import clauderc.app.testing.profileNames
 import clauderc.app.testing.recreateDuringClose
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.theme.ClaudercTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -141,6 +145,62 @@ class BranchSheetTest {
                 assertEquals(2, relay.sent(Method.GIT_SWITCH).size)
             }
         }
+    }
+
+    @Test fun firstBranchTimeoutStopsTheSpinnerAndReopeningReadsAgain() {
+        val fail = CompletableDeferred<Unit>()
+        relay.on(Method.GIT_BRANCHES) { req ->
+            val dir = req.decode(DirRequest.serializer()).dir
+            if (dir == app && !fail.isCompleted) fail.await()
+            if (dir == app) withTimeout(1) { awaitCancellation() }
+            ProtocolJson.encodeToJsonElement(GitBranchesResponse.serializer(), GitBranchesResponse(current.getValue(dir), local.getValue(dir)))
+        }
+        show()
+        compose.onNode(branchButton("dev")).performClick()
+        compose.waitUntil(5_000) { has(hasContentDescription("加载中")) }
+        fail.complete(Unit)
+        compose.waitUntil(5_000) { has("没读到分支，重新打开可重试") }
+        compose.onNodeWithText("没读到分支，重新打开可重试").assertIsDisplayed()
+        assertTrue(!has(hasContentDescription("加载中")) && !has("已删除"))
+        compose.onNodeWithTag("morphScrim").performClick()
+        compose.waitUntil(5_000) { !has("clauderc-app 的分支") }
+
+        relay.respond(Method.GIT_BRANCHES, GitBranchesResponse.serializer(), GitBranchesResponse("dev", local.getValue(app)))
+        compose.onNode(branchButton("dev")).performClick()
+        compose.waitUntil(5_000) { has(hasContentDescription("切换到 feat-tools")) }
+        compose.onNodeWithText("没读到分支，重新打开可重试").assertDoesNotExist()
+
+        compose.onNodeWithTag("morphScrim").performClick()
+        compose.waitUntil(5_000) { !has("clauderc-app 的分支") }
+        relay.on(Method.GIT_BRANCHES) { withTimeout(1) { awaitCancellation() } }
+        compose.onNode(branchButton("dev")).performClick()
+        compose.onNode(hasContentDescription("切换到 feat-tools")).assertIsDisplayed()
+    }
+
+    @Test fun otherProfilesAndWorktreesWithoutSessionsCannotBeSwitchedTo() {
+        val worktree = branchSessions.sessions.single { it.worktree != null }
+        val otherProfile = branchSessions.sessions.single { it.id == "s4" }.profileId
+        val otherPath = "$app/.claude/worktrees/other"
+        relay.respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), branchSessions.copy(
+            sessions = branchSessions.sessions + worktree.copy(
+                id = "other-worktree", name = "另一档的会话", profileId = otherProfile, branch = "main", cwd = otherPath,
+                worktree = requireNotNull(worktree.worktree).copy(name = "other", path = otherPath),
+            ),
+        ))
+        relay.on(Method.GIT_BRANCHES) { req ->
+            val dir = req.decode(DirRequest.serializer()).dir
+            val branches = if (dir == app) GitBranchesResponse(
+                "dev", local.getValue(app), worktreeBranches = listOf("main", "feat-tools"),
+            ) else GitBranchesResponse(current.getValue(dir), local.getValue(dir))
+            ProtocolJson.encodeToJsonElement(GitBranchesResponse.serializer(), branches)
+        }
+        show()
+        // The other profile's group shows clauderc-app's branch button too; both open the same sheet.
+        compose.onAllNodes(branchButton("dev"))[0].performClick()
+        compose.onNode(hasText("main") and hasText("没有会话")).assertIsDisplayed()
+        compose.onNode(hasText("feat-tools") and hasText("没有会话")).assertIsDisplayed()
+        compose.onNode(hasContentDescription("切换到 main")).assertDoesNotExist()
+        compose.onNode(hasContentDescription("切换到 feat-tools")).assertDoesNotExist()
     }
 
     @Test fun titleShowsTheBranchAndTheSheetNarrowsTheRows() {

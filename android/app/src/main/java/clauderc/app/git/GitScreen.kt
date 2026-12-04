@@ -487,7 +487,9 @@ fun GitScreen(
             SheetHead("切换分支")
             val b = state.branches
             if (b == null) {
-                Row(Modifier.padding(horizontal = Clauderc.spacing.page, vertical = Clauderc.spacing.sp4)) { Spinner(size = 16.dp, color = c.fg3) }
+                if (state.branchesFailed) {
+                    SnackHost(remember { SnackState().apply { show(BranchReadFailed) } })
+                } else Row(Modifier.padding(horizontal = Clauderc.spacing.page, vertical = Clauderc.spacing.sp4)) { Spinner(size = 16.dp, color = c.fg3) }
             } else {
                 SheetSection("本地")
                 b.local.forEach { name ->
@@ -503,6 +505,7 @@ fun GitScreen(
                         },
                         mono = true,
                         checked = name == b.current,
+                        enabled = name !in b.worktreeBranches,
                     )
                 }
                 val remoteOnly = b.remote.filter { r -> r.name !in b.local && r.name != "HEAD" }
@@ -533,26 +536,41 @@ fun GitScreen(
         null -> Unit
     }
 
-    when (val confirm = state.confirm) {
+    // Keep the closing picture, not the pending confirmation, until the animation ends.
+    var closingConfirm by remember { mutableStateOf<GitConfirm?>(null) }
+    fun dismissAfterClose(confirm: GitConfirm, confirming: Boolean) {
+        if (closingConfirm === confirm) closingConfirm = null
+        else if (!confirming) actions.onDismissConfirm()
+    }
+    fun closeUnansweredConfirm(confirm: GitConfirm, confirming: Boolean) {
+        if (!confirming) {
+            closingConfirm = confirm
+            actions.onDismissConfirm()
+        }
+    }
+    when (val confirm = state.confirm ?: closingConfirm) {
         is GitConfirm.Busy -> {
             var confirming by remember(confirm) { mutableStateOf(false) }
             ClaudercDialog(
-                onDismiss = { if (!confirming) actions.onDismissConfirm() },
+                onDismiss = { dismissAfterClose(confirm, confirming) },
+                onClosing = { closeUnansweredConfirm(confirm, confirming) },
                 title = busyTitle(confirm.unsure),
                 text = busyText(confirm.sessionName, confirm.unsure, baseName(confirm.dir), confirm.op.verb),
                 buttons = {
                     val close = inkMorphClose()
                     val submit = inkMorphConfirm()
                     val isClosing = LocalMorphClosing.current
-                    TextAction("取消", onClick = { close?.invoke(null) ?: actions.onDismissConfirm() })
+                    TextAction("取消", onClick = {
+                        if (!isClosing()) {
+                            close?.invoke(null) ?: actions.onDismissConfirm()
+                        }
+                    })
                     TextAction("仍然${confirm.op.verb}", onClick = {
-                        if (submit != null) {
-                            if (!isClosing()) {
+                        if (!isClosing()) {
+                            if (submit != null) {
                                 confirming = true
                                 submit { actions.onConfirm(confirm) }
-                            }
-                        } else {
-                            actions.onConfirm(confirm)
+                            } else actions.onConfirm(confirm)
                         }
                     })
                 },
@@ -561,7 +579,8 @@ fun GitScreen(
         is GitConfirm.Upstream -> {
             var confirming by remember(confirm) { mutableStateOf(false) }
             ClaudercDialog(
-                onDismiss = { if (!confirming) actions.onDismissConfirm() },
+                onDismiss = { dismissAfterClose(confirm, confirming) },
+                onClosing = { closeUnansweredConfirm(confirm, confirming) },
                 title = "${confirm.branch} 还没有上游",
                 body = {
                     Text(
@@ -579,15 +598,17 @@ fun GitScreen(
                     val close = inkMorphClose()
                     val push = inkMorphConfirm()
                     val isClosing = LocalMorphClosing.current
-                    TextAction("取消", onClick = { close?.invoke(null) ?: actions.onDismissConfirm() })
+                    TextAction("取消", onClick = {
+                        if (!isClosing()) {
+                            close?.invoke(null) ?: actions.onDismissConfirm()
+                        }
+                    })
                     TextAction("推送", onClick = {
-                        if (push != null) {
-                            if (!isClosing()) {
+                        if (!isClosing()) {
+                            if (push != null) {
                                 confirming = true
                                 push { actions.onConfirm(confirm) }
-                            }
-                        } else {
-                            actions.onConfirm(confirm)
+                            } else actions.onConfirm(confirm)
                         }
                     })
                 },

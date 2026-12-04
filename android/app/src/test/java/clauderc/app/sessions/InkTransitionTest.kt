@@ -110,7 +110,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -858,11 +857,10 @@ class InkTransitionTest {
         try {
             val fleet = Fleet(relay, scope)
             val liveSel = Selection().apply { tab.value = MainTab.Git }
-            val notices = MutableSharedFlow<String>()
             var swapRef: SwapIn? = null
             compose.setContent {
                 ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                    HomeTabsContent(liveSel, fleet, notices) { tab, _ ->
+                    HomeTabsContent(liveSel, fleet) { tab, _ ->
                         when (tab) {
                             MainTab.Sessions -> {
                                 val dir by liveSel.sessionDir.collectAsState()
@@ -1203,7 +1201,6 @@ class InkTransitionTest {
         try {
             val fleet = Fleet(relay, scope)
             val selection = Selection()
-            val notices = MutableSharedFlow<String>()
             var drawerOpen by mutableStateOf(false)
             lateinit var nav: NavHostController
             lateinit var pageGrow: GrowSwap
@@ -1242,7 +1239,7 @@ class InkTransitionTest {
                     ) { instantPop, instantTabSwap ->
                         ClaudercNavHost(nav, startDestination = HomeRoute, instantPop = instantPop) {
                             composable<HomeRoute> {
-                                HomeTabsContent(selection, fleet, notices, instantTabSwap = instantTabSwap) { tab, _ ->
+                                HomeTabsContent(selection, fleet, instantTabSwap = instantTabSwap) { tab, _ ->
                                     when (tab) {
                                         MainTab.Sessions -> {
                                             val dir by selection.sessionDir.collectAsState()

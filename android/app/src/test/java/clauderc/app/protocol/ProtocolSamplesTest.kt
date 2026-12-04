@@ -144,6 +144,11 @@ class ProtocolSamplesTest {
         assertSameFields(ProtocolJson.parseToJsonElement(raw), ProtocolJson.parseToJsonElement(out))
     }
 
+    @Test fun gitBranchAndWorktreeVariantsRoundTrip() {
+        roundTrip(File(testdata, "git.push.req.set-upstream-branch.json"))
+        roundTrip(File(testdata, "git.branches.res.worktree.json"))
+    }
+
     @Test fun aChatOpenWithoutTasksHasNone() {
         fun tasks(name: String) = ProtocolJson.decodeFromJsonElement(ChatOpenResponse.serializer(), Envelope.decode(File(testdata, name).readText()).body!!).tasks.orEmpty()
         assertEquals(emptyList<ChatTask>(), tasks("chat.open.res.json"))

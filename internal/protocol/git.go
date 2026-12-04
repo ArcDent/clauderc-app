@@ -150,9 +150,10 @@ type RemoteBranch struct {
 
 // GitBranchesResponse answers git.branches.
 type GitBranchesResponse struct {
-	Current string         `json:"current"`
-	Local   []string       `json:"local"`
-	Remote  []RemoteBranch `json:"remote"`
+	Current          string         `json:"current"`
+	Local            []string       `json:"local"`
+	Remote           []RemoteBranch `json:"remote"`
+	WorktreeBranches []string       `json:"worktreeBranches,omitempty"`
 }
 
 // GitStageRequest stages one file.
@@ -189,6 +190,7 @@ type GitPullRequest struct {
 type GitPushRequest struct {
 	Dir         string `json:"dir"`
 	SetUpstream bool   `json:"setUpstream"`
+	Branch      string `json:"branch,omitempty"`
 }
 
 // GitSwitchRequest switches to a local branch, or to a remote-only branch by

@@ -1,14 +1,22 @@
 package clauderc.app.git
 
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -28,6 +36,8 @@ import clauderc.app.protocol.DirsRecentResponse
 import clauderc.app.protocol.FileChange
 import clauderc.app.protocol.FileStatus
 import clauderc.app.protocol.GitDiffResponse
+import clauderc.app.protocol.GitDiffRequest
+import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.GitBranchesResponse
 import clauderc.app.protocol.GitCommitResponse
 import clauderc.app.protocol.GitLogResponse
@@ -50,14 +60,22 @@ import clauderc.app.testing.recreateDuringClose
 import androidx.compose.ui.graphics.Color
 import clauderc.app.data.Fleet
 import clauderc.app.data.UiStyle
+import clauderc.app.AppNoticeHost
+import clauderc.app.ClaudercNavHost
+import clauderc.app.GitTabContent
+import clauderc.app.HomeRoute
+import clauderc.app.InkDiffMorphHost
+import clauderc.app.InkDiffTarget
 import clauderc.app.net.RemoteException
 import clauderc.app.ui.theme.ClaudercTheme
 import clauderc.app.ui.theme.InkDarkColors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -67,6 +85,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** Tasks 14.1 to 14.3: what the git pages show and send. */
 @RunWith(AndroidJUnit4::class)
@@ -249,6 +268,200 @@ class GitScreenTest {
             compose.onNodeWithText("拉取").performClick()
             rotateAfter { compose.onNodeWithText("取消").performClick() }
             assertEquals(1, relay.sent(Method.GIT_PULL).size)
+            compose.onNodeWithText("仍然拉取").assertDoesNotExist()
+
+            relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(false))
+            compose.onNodeWithText("推送 2").performClick()
+            rotateAfter { compose.onNodeWithText("取消").performClick() }
+            compose.onNodeWithText("dev 还没有上游").assertDoesNotExist()
+            assertEquals(listOf(false, true, false), relay.sent(Method.GIT_PUSH).map { it.decode(GitPushRequest.serializer()).setUpstream })
+
+            for (close in listOf({ pressDialogBack() }, { compose.onNodeWithTag("morphScrim").performClick(); Unit })) {
+                relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(true))
+                compose.onNodeWithText("拉取").performClick()
+                compose.onNodeWithText("仍然拉取").assertIsDisplayed()
+                rotateAfter(close)
+                compose.onNodeWithText("仍然拉取").assertDoesNotExist()
+                assertEquals(1, relay.sent(Method.GIT_PULL).size)
+
+                relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(false))
+                compose.onNodeWithText("推送 2").performClick()
+                compose.onNodeWithText("dev 还没有上游").assertIsDisplayed()
+                rotateAfter(close)
+                compose.onNodeWithText("dev 还没有上游").assertDoesNotExist()
+            }
+            assertEquals(listOf(false, true, false, false, false), relay.sent(Method.GIT_PUSH).map { it.decode(GitPushRequest.serializer()).setUpstream })
+        } finally {
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
+    }
+
+    private fun pressDialogBack() = compose.runOnUiThread {
+        (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+    }
+
+    @Test fun nonInkBackDuringPushConfirmationDoesNotSendAWriteOnTheWayOut() {
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val relay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac"))))
+            respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status)
+        }
+        val vm = GitViewModel("m-1", base.dir, relay, Fleet(relay, scope), appScope = scope)
+        var style by mutableStateOf(UiStyle.Tile)
+        try {
+            vm.setTab(GitTab.Status)
+            compose.setContent {
+                val state by vm.state.collectAsState()
+                ClaudercTheme(darkTheme = false, style = style) {
+                    GitScreen(state, GitActions(onRequest = vm::request, onConfirm = vm::confirm, onDismissConfirm = vm::dismissConfirm))
+                }
+            }
+            for (look in listOf(UiStyle.Tile, UiStyle.Clear, UiStyle.Plate)) {
+                compose.runOnIdle { style = look }
+                for (busy in listOf(true, false)) {
+                    relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(busy))
+                    relay.fail(Method.GIT_PUSH, ErrorCode.NEEDS_CONFIRMATION, "没有上游")
+                    compose.onNodeWithText("推送 2").performClick()
+                    val confirm = compose.onNodeWithText(if (busy) "仍然推送" else "推送")
+                    confirm.assertIsDisplayed()
+                    val sentBeforeBack = relay.sent(Method.GIT_PUSH).size
+                    compose.mainClock.autoAdvance = false
+                    pressDialogBack()
+                    compose.mainClock.advanceTimeBy(100)
+                    confirm.performClick()
+                    compose.mainClock.advanceTimeBy(600)
+                    compose.mainClock.autoAdvance = true
+                    confirm.assertDoesNotExist()
+                    assertEquals("$look, busy=$busy", sentBeforeBack, relay.sent(Method.GIT_PUSH).size)
+                }
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun branchSheetListsOccupiedWorktreeBranchesWithoutAllowingSwitch() {
+        val requested = mutableListOf<GitOp>()
+        val branches = GitBranchesResponse("dev", listOf("dev", "occupied", "free"), worktreeBranches = listOf("occupied"))
+        show(base.copy(tab = GitTab.Status, branches = branches), GitActions(onRequest = { op, _ -> requested += op }), style = UiStyle.Ink)
+        compose.onNodeWithText("dev").performClick()
+        compose.onNodeWithText("occupied").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("free").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(GitOp.Switch("free")), requested)
+    }
+
+    @Test fun pullResultIsShownOnceInCommitAndDiffPanelsOpenedFromGitTab() {
+        val commit = commits(1).single()
+        val path = "changed.txt"
+        val relay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac"))))
+            respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status)
+            respond(Method.GIT_LOG, GitLogResponse.serializer(), GitLogResponse(listOf(commit)))
+            respond(Method.GIT_SHOW, GitShowResponse.serializer(), GitShowResponse(
+                commit.hash, emptyList(), commit.author, commit.time, "Commit details", listOf(CommitFile(path, added = 1)),
+            ))
+            respond(Method.GIT_DIFF, GitDiffResponse.serializer(), GitDiffResponse(path, patch = "@@ -0,0 +1 @@\n+new line\n"))
+        }
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val vm = GitViewModel("m-1", base.dir, relay, Fleet(relay, scope), appScope = scope)
+        try {
+            compose.setContent {
+                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                    val nav = rememberNavController()
+                    AppNoticeHost(nav, remember { emptyFlow<String>() }) {
+                        ClaudercNavHost(nav, startDestination = HomeRoute) {
+                            composable<HomeRoute> { GitTabContent(vm, relay, "m-1", nav) }
+                        }
+                    }
+                }
+            }
+            for (openDiff in listOf(false, true)) {
+                val answer = CompletableDeferred<Unit>()
+                relay.on(Method.GIT_PULL) { answer.await(); JsonObject(emptyMap()) }
+                compose.runOnIdle { vm.request(GitOp.Pull) }
+                compose.onNodeWithText(commit.subject).performClick()
+                compose.onNodeWithTag("inkCommitMorph").assertIsDisplayed()
+                if (openDiff) {
+                    compose.onNodeWithText(path).performClick()
+                    compose.onNodeWithTag("inkDiffMorph").assertIsDisplayed()
+                }
+                compose.runOnIdle { answer.complete(Unit) }
+                compose.onNode(hasText("已拉取") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+                compose.onAllNodesWithText("已拉取").assertCountEquals(1)
+                compose.mainClock.advanceTimeBy(4_600)
+                if (openDiff) compose.onNode(hasContentDescription("关闭") and hasAnyAncestor(hasTestTag("inkDiffMorph"))).performClick()
+                compose.onNode(hasContentDescription("关闭") and hasAnyAncestor(hasTestTag("inkCommitMorph"))).performClick()
+                compose.onNodeWithTag("inkCommitMorph").assertDoesNotExist()
+            }
+        } finally {
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun partialDiffKeepsTheOpenedSideWhenStagingFailsOrIsCancelled() {
+        val dir = requireNotNull(base.dir)
+        val file = FileStatus("partial.txt")
+        val relay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac"))))
+            respond(Method.DIRS_RECENT, DirsRecentResponse.serializer(), DirsRecentResponse(listOf(dir)))
+            respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status.copy(staged = listOf(file), unstaged = listOf(file)))
+            on(Method.GIT_DIFF) {
+                val line = if (it.decode(GitDiffRequest.serializer()).staged) "index-only diff" else "working-tree diff"
+                ProtocolJson.encodeToJsonElement(GitDiffResponse.serializer(), GitDiffResponse(file.path, patch = "@@ -0,0 +1 @@\n+$line\n"))
+            }
+            respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(false))
+            fail(Method.GIT_STAGE, ErrorCode.GIT_FAILED, "fatal: could not stage")
+        }
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val vm = GitViewModel("m-1", dir, relay, Fleet(relay, scope), appScope = scope)
+        var target by mutableStateOf<InkDiffTarget?>(null)
+        try {
+            vm.setTab(GitTab.Status)
+            compose.setContent {
+                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                    val state by vm.state.collectAsState()
+                    GitScreen(state, GitActions(
+                        onOpenDiffAt = { path, staged, rect -> target = InkDiffTarget(dir, path, null, staged, rect, false) },
+                        onDismissFailure = vm::dismissFailure, onDismissConfirm = vm::dismissConfirm,
+                    ))
+                    target?.let {
+                        InkDiffMorphHost(relay, "m-1", it, state, vm::request, onClose = { target = null })
+                    }
+                }
+            }
+            val inDiff = hasAnyAncestor(hasTestTag("inkDiffMorph"))
+            compose.waitUntil(5_000) { relay.sent(Method.GIT_STATUS).isNotEmpty() }
+            compose.onAllNodesWithText(file.path)[0].performClick()
+            compose.onNodeWithText("index-only diff").assertIsDisplayed()
+            compose.onNode(hasText("取消暂存") and inDiff).assertIsDisplayed()
+            compose.onNode(hasContentDescription("关闭") and inDiff).performClick()
+
+            compose.onAllNodesWithText(file.path)[1].performClick()
+            compose.onNodeWithText("working-tree diff").assertIsDisplayed()
+            compose.onNodeWithText("暂存此文件").performClick()
+            compose.waitUntil(5_000) { vm.state.value.failure != null }
+            compose.onNodeWithText("好").performClick()
+            compose.onNodeWithText("working-tree diff").assertIsDisplayed()
+            compose.onNodeWithText("暂存此文件").assertIsDisplayed()
+
+            relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(true))
+            compose.onNodeWithText("暂存此文件").performClick()
+            compose.waitUntil(5_000) { vm.state.value.confirm != null }
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("working-tree diff").assertIsDisplayed()
+            compose.onNodeWithText("暂存此文件").assertIsDisplayed()
+            assertEquals(listOf(true, false), relay.sent(Method.GIT_DIFF).map { it.decode(GitDiffRequest.serializer()).staged })
+            assertEquals(1, relay.sent(Method.GIT_STAGE).size)
+            assertTrue(relay.sent(Method.GIT_UNSTAGE).isEmpty())
+
+            relay.respond(Method.GIT_STATUS, GitStatusResponse.serializer(), GitStatusResponse(branch = "dev"))
+            compose.runOnIdle { vm.refresh() }
+            compose.onNodeWithTag("inkDiffMorph").assertDoesNotExist()
         } finally {
             vm.viewModelScope.cancel()
             scope.cancel()

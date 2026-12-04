@@ -6,6 +6,7 @@ import androidx.lifecycle.withResumed
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavOptionsBuilder
+import java.io.IOException
 
 /**
  * Opens [route] only while the page asking for it, [from], is resumed. A page stops being resumed
@@ -34,4 +35,12 @@ suspend fun NavHostController.navigateWhenResumed(from: LifecycleOwner, route: A
  */
 fun NavHostController.popFrom(entry: NavBackStackEntry) {
     if (currentBackStackEntry?.id == entry.id && previousBackStackEntry != null) popBackStack()
+}
+
+internal suspend fun clearPairings(clear: suspend () -> Unit, onNotice: (String) -> Unit) {
+    try {
+        clear()
+    } catch (_: IOException) {
+        onNotice("没能清除配对，请重试")
+    }
 }

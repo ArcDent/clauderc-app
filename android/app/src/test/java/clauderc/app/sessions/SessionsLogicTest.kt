@@ -613,6 +613,28 @@ class SessionsLogicTest {
         assertEquals(2, relay.sent(Method.GIT_SWITCH).size)
     }
 
+    @Test fun lostSwitchResultIsOnlyReportedAsRereadAfterTheBranchListArrives() = runTest(dispatcher) {
+        relay.respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), twoBranches)
+        relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(false))
+        relay.respond(Method.GIT_BRANCHES, GitBranchesResponse.serializer(), GitBranchesResponse("main", listOf("main", "dev")))
+        val vm = SessionsViewModel("m-1", Fleet(relay, scope), relay, profileNames(tmp.root, scope))
+        withTimeout(5_000) { vm.state.first { it.groups != null } }
+
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        relay.on(Method.GIT_BRANCHES) {
+            answer.await()
+            clauderc.app.protocol.ProtocolJson.encodeToJsonElement(GitBranchesResponse.serializer(), GitBranchesResponse("dev", listOf("main", "dev")))
+        }
+        relay.on(Method.GIT_SWITCH) { throw java.io.IOException("socket closed") }
+        vm.switchBranch(appDir(vm), "dev")
+        assertEquals("结果未知", vm.messages.first())
+        assertNull(kotlinx.coroutines.withTimeoutOrNull(1) { vm.messages.first() })
+        answer.complete(Unit)
+        assertEquals("已重新读取", vm.messages.first())
+        withTimeout(5_000) { vm.state.first { it.groups?.firstOrNull()?.dirs?.singleOrNull()?.branches?.current == "dev" } }
+        assertEquals(1, relay.sent(Method.GIT_SWITCH).size)
+    }
+
     @Test fun staleBranchesResponseDoesNotOverwriteNewerOne() = runTest(dispatcher) {
         val firstGate = kotlinx.coroutines.CompletableDeferred<Unit>()
         var calls = 0
@@ -665,6 +687,27 @@ class SessionsLogicTest {
         hub.setCredentials(listOf(home))
         assertFalse("unpaired relay's sessions are pruned from fleet", "m-1" in fleet.sessions.value)
         assertFalse(clauderc.app.hasPendingOnline(fleet.machines.value, fleet.sessions.value))
+    }
+
+    @Test fun automaticMachineSwitchClearsTheDirectoryFilter() {
+        val selection = clauderc.app.Selection()
+        selection.openSessions("old")
+        selection.openSessionDir("/old/repo")
+
+        selection.syncMachines(listOf(machine("new", "new Mac")), onMachineTab = true)
+
+        assertEquals("new", selection.machineId.value)
+        assertEquals(null, selection.sessionDir.value)
+    }
+
+    @Test fun firstAutomaticPickKeepsTheDirectoryChosenInTheDrawer() {
+        val selection = clauderc.app.Selection()
+        selection.openSessionDir("/new/repo")
+
+        selection.syncMachines(listOf(machine("new", "new Mac")), onMachineTab = true)
+
+        assertEquals("new", selection.machineId.value)
+        assertEquals("/new/repo", selection.sessionDir.value)
     }
 
     @Test fun defaultPickedMachineStaysFixedWhenItGoesOffline() {

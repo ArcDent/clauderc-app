@@ -1,6 +1,8 @@
 package clauderc.app.protocol
 
 import java.time.Instant
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -113,11 +115,13 @@ data class GitDiffResponse(
 @Serializable
 data class RemoteBranch(val remote: String, val name: String)
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class GitBranchesResponse(
     val current: String = "",
     val local: List<String> = emptyList(),
     val remote: List<RemoteBranch> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val worktreeBranches: List<String> = emptyList(),
 )
 
 @Serializable
@@ -130,7 +134,7 @@ data class GitCommitRequest(val dir: String, val message: String)
 data class GitCommitResponse(val hash: String)
 
 @Serializable
-data class GitPushRequest(val dir: String, val setUpstream: Boolean = false)
+data class GitPushRequest(val dir: String, val setUpstream: Boolean = false, val branch: String? = null)
 
 @Serializable
 data class GitSwitchRequest(val dir: String, val branch: String)

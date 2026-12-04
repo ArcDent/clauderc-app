@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -43,13 +44,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import clauderc.app.AppNoticeHost
+import clauderc.app.clearPairings
 import clauderc.app.ChatRoute
+import clauderc.app.CommitRoute
+import clauderc.app.DiffRoute
+import clauderc.app.git.CommitMorphPanel
+import clauderc.app.git.DiffMorphPanel
+import clauderc.app.git.Loadable
+import clauderc.app.git.GitOp
+import clauderc.app.git.GitViewModel
+import clauderc.app.protocol.DirBusyResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import java.io.IOException
 import clauderc.app.ClaudercNavHost
 import clauderc.app.HomeRoute
 import clauderc.app.navigateFrom
@@ -230,6 +248,82 @@ class NavGuardsTest {
         compose.waitForIdle()
         assertEquals(2, chats())
         assertEquals("s-wt", nav.currentBackStackEntry!!.toRoute<ChatRoute>().sessionId)
+    }
+
+    @Test fun lateGitResultAppearsOnceOnChatCommitAndDiffPages() {
+        val notices = Channel<String>(Channel.BUFFERED)
+        val relay = FakeRelay().apply { respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(false)) }
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        lateinit var vm: GitViewModel
+        val message = "拉取成功：repo"
+        var floating by mutableStateOf(false)
+        val messages = notices.receiveAsFlow()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                nav = rememberNavController()
+                AppNoticeHost(nav, messages) {
+                    ClaudercNavHost(nav, startDestination = HomeRoute) {
+                        composable<HomeRoute> { Text("Git") }
+                        composable<ChatRoute> { Text("聊天") }
+                        composable<CommitRoute> { Text("提交详情") }
+                        composable<DiffRoute> {
+                            Text("文件差异")
+                            if (floating) {
+                                CommitMorphPanel("/p/repo", "abc", false, Loadable(error = "没读到提交"), null, {}, {}, {}, { _, _ -> })
+                                DiffMorphPanel("a.txt", "abc", Loadable(error = "没读到差异"), null, onClose = {})
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            compose.runOnIdle {
+                vm = GitViewModel("m-1", "/p/repo", relay, Fleet(relay, scope), appScope = scope, onNotice = { notices.trySend(it) })
+                vm.setPageVisibility { nav.currentBackStackEntry?.destination?.hasRoute<HomeRoute>() == true }
+            }
+            val diff = DiffRoute("m-1", "/p/repo", "a.txt")
+            val routes = listOf(ChatRoute("m-1", "s-1"), CommitRoute("m-1", "/p/repo", "abc"), diff, diff)
+            for ((index, route) in routes.withIndex()) {
+                val answer = CompletableDeferred<Unit>()
+                relay.on(Method.GIT_PULL) { answer.await(); JsonObject(emptyMap()) }
+                compose.runOnIdle {
+                    floating = index == routes.lastIndex
+                    vm.request(GitOp.Pull)
+                    nav.navigate(route)
+                    answer.complete(Unit)
+                }
+                compose.onNodeWithText(message).assertIsDisplayed()
+                compose.onAllNodesWithText(message).assertCountEquals(1)
+                compose.mainClock.advanceTimeBy(4_600)
+                compose.onNodeWithText(message).assertDoesNotExist()
+                compose.runOnIdle { nav.popBackStack() }
+                compose.onNodeWithText(message).assertDoesNotExist()
+            }
+            assertEquals(routes.size, relay.sent(Method.GIT_PULL).size)
+        } finally {
+            vm.viewModelScope.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun failedClearPairingsShowsTheGlobalNotice() {
+        val notices = Channel<String>(Channel.BUFFERED)
+        val messages = notices.receiveAsFlow()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                val nav = rememberNavController()
+                AppNoticeHost(nav, messages) { Text("设置") }
+            }
+        }
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        try {
+            scope.launch { clearPairings({ throw IOException("disk full") }) { notices.trySend(it) } }
+            compose.onNodeWithText("没能清除配对，请重试").assertIsDisplayed()
+            compose.onAllNodesWithText("没能清除配对，请重试").assertCountEquals(1)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test fun clearPendingStripAndInkOrbExposeCrossMachinePendingWithThreeTabs() {

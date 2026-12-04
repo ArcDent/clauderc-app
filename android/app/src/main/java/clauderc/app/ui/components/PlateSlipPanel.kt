@@ -196,6 +196,7 @@ fun PlateSlipPanel(
                     CompositionLocalProvider(
                         LocalOverlayActions provides true,
                         LocalMorphClose provides requestClose,
+                        LocalMorphClosing provides { closing },
                         LocalPlateSlipLine provides { titleRule.value },
                     ) {
                         content()

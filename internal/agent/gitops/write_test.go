@@ -109,7 +109,7 @@ func TestPushRejected(t *testing.T) {
 	git(t, s.b, "push", "-q")
 	commitFile(t, s.a, "a.txt", "a\n", "ours")
 
-	err := Git{}.Push(context.Background(), s.a, false)
+	err := Git{}.Push(context.Background(), s.a, false, "")
 	wantCode(t, err, protocol.CodeGitFailed)
 	if !strings.Contains(err.Error(), "rejected") {
 		t.Errorf("message %q does not show the rejection", err)
@@ -125,7 +125,7 @@ func TestPushUpstream(t *testing.T) {
 	git(t, s.a, "switch", "-q", "-c", "feat-x")
 	tip := commitFile(t, s.a, "f.txt", "f\n", "feature")
 
-	err := Git{}.Push(ctx, s.a, false)
+	err := Git{}.Push(ctx, s.a, false, "")
 	wantCode(t, err, protocol.CodeNeedsConfirmation)
 	if msg := err.(*protocol.Error).Message; msg != "当前分支 feat-x 没有上游，确认后推送到 origin/feat-x 并设为上游" {
 		t.Errorf("message = %q", msg)
@@ -133,7 +133,7 @@ func TestPushUpstream(t *testing.T) {
 	if out := git(t, s.remote, "branch", "--list", "feat-x"); out != "" {
 		t.Fatalf("pushed before confirmation: %q", out)
 	}
-	if err := (Git{}).Push(ctx, s.a, true); err != nil {
+	if err := (Git{}).Push(ctx, s.a, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if up := git(t, s.a, "rev-parse", "--abbrev-ref", "feat-x@{upstream}"); up != "origin/feat-x" {
@@ -143,12 +143,57 @@ func TestPushUpstream(t *testing.T) {
 		t.Errorf("remote feat-x = %s, want %s", got, tip)
 	}
 	commitFile(t, s.a, "f.txt", "f2\n", "more")
-	if err := (Git{}).Push(ctx, s.a, false); err != nil {
+	if err := (Git{}).Push(ctx, s.a, false, ""); err != nil {
 		t.Errorf("push with upstream: %v", err)
 	}
 
 	git(t, s.a, "switch", "-q", "--detach")
-	wantCode(t, Git{}.Push(ctx, s.a, true), protocol.CodeGitFailed)
+	wantCode(t, Git{}.Push(ctx, s.a, true, ""), protocol.CodeGitFailed)
+}
+
+func TestConfirmedPushRejectsUpstreamAddedBeforeConfirmation(t *testing.T) {
+	s := newRemote(t)
+	ctx := context.Background()
+	git(t, s.a, "switch", "-q", "-c", "feat-x")
+	commitFile(t, s.a, "feature.txt", "feature\n", "feature")
+	wantCode(t, Git{}.Push(ctx, s.a, false, ""), protocol.CodeNeedsConfirmation)
+	git(t, s.a, "branch", "--set-upstream-to=origin/main")
+	git(t, s.a, "config", "push.default", "upstream")
+	before := git(t, s.remote, "show-ref")
+
+	err := Git{}.Push(ctx, s.a, true, "feat-x")
+	wantCode(t, err, protocol.CodeGitFailed)
+	if err.(*protocol.Error).Message != "分支 feat-x 已经有上游，没有推送，请重新点推送" {
+		t.Errorf("message = %v", err)
+	}
+	if after := git(t, s.remote, "show-ref"); after != before {
+		t.Errorf("remote refs changed: %s", after)
+	}
+}
+
+func TestConfirmedPushTreatsLeadingPlusAsPartOfBranchName(t *testing.T) {
+	s := newRemote(t)
+	ctx := context.Background()
+	git(t, s.b, "switch", "-q", "-c", "topic")
+	other := commitFile(t, s.b, "other.txt", "other\n", "other work")
+	git(t, s.b, "push", "-q", "origin", "topic")
+	git(t, s.a, "branch", "topic")
+	git(t, s.a, "switch", "-q", "-c", "+topic")
+	tip := commitFile(t, s.a, "plus.txt", "plus\n", "plus branch")
+	wantCode(t, Git{}.Push(ctx, s.a, false, ""), protocol.CodeNeedsConfirmation)
+
+	if err := (Git{}).Push(ctx, s.a, true, "+topic"); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, s.remote, "rev-parse", "refs/heads/topic"); got != other {
+		t.Errorf("remote topic = %s, want it untouched at %s", got, other)
+	}
+	if got := git(t, s.remote, "rev-parse", "refs/heads/+topic"); got != tip {
+		t.Errorf("remote +topic = %s, want %s", got, tip)
+	}
+	if got := git(t, s.a, "rev-parse", "--abbrev-ref", "+topic@{upstream}"); got != "origin/+topic" {
+		t.Errorf("upstream = %q, want origin/+topic", got)
+	}
 }
 
 func TestSwitch(t *testing.T) {

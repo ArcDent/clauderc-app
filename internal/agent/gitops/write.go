@@ -117,7 +117,7 @@ func (g Git) Pull(ctx context.Context, dir string) error {
 // Without an upstream it answers CodeNeedsConfirmation unless
 // setUpstream is true, in which case it pushes to the branch of the same
 // name on origin and makes that the upstream.
-func (g Git) Push(ctx context.Context, dir string, setUpstream bool) error {
+func (g Git) Push(ctx context.Context, dir string, setUpstream bool, confirmedBranch string) error {
 	_, err := locked(ctx, g, dir, func(ctx context.Context) ([]byte, error) {
 		r, err := g.exec(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD")
 		switch {
@@ -129,6 +129,20 @@ func (g Git) Push(ctx context.Context, dir string, setUpstream bool) error {
 			return nil, failure(dir, r)
 		}
 		branch := strings.TrimSpace(string(r.stdout))
+		if setUpstream && confirmedBranch != "" {
+			if branch != confirmedBranch {
+				return nil, &protocol.Error{Code: protocol.CodeGitFailed, Message: "当前分支是 " + branch + "，不是确认的 " + confirmedBranch + "，没有推送"}
+			}
+			r, err := g.exec(ctx, dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", branch+"@{upstream}")
+			if err != nil {
+				return nil, err
+			}
+			if r.code == 0 {
+				return nil, &protocol.Error{Code: protocol.CodeGitFailed, Message: "分支 " + branch + " 已经有上游，没有推送，请重新点推送"}
+			}
+			ref := "refs/heads/" + branch
+			return g.Run(ctx, dir, "push", "--set-upstream", "origin", ref+":"+ref)
+		}
 		r, err = g.exec(ctx, dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 		if err != nil {
 			return nil, err

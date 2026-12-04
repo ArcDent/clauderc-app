@@ -102,20 +102,23 @@ var changes = map[byte]protocol.FileChange{
 // Branches lists local branches and remote-tracking branches, leaving out
 // symbolic refs such as origin/HEAD. Current is empty on a detached HEAD.
 func (g Git) Branches(ctx context.Context, dir string) (protocol.GitBranchesResponse, error) {
-	out, err := g.Run(ctx, dir, "for-each-ref", "--format=%(HEAD)%00%(refname)%00%(symref)", "refs/heads", "refs/remotes")
+	out, err := g.Run(ctx, dir, "for-each-ref", "--format=%(HEAD)%00%(refname)%00%(symref)%00%(worktreepath)%00", "refs/heads", "refs/remotes")
 	if err != nil {
 		return protocol.GitBranchesResponse{}, err
 	}
 	res := protocol.GitBranchesResponse{Local: []string{}, Remote: []protocol.RemoteBranch{}}
-	for _, line := range bytes.Split(bytes.TrimSpace(out), []byte("\n")) {
+	// A worktree path can contain a newline. Only a newline after NUL ends a record.
+	for _, line := range bytes.Split(bytes.TrimSuffix(out, []byte("\x00\n")), []byte("\x00\n")) {
 		f := strings.Split(string(line), "\x00")
-		if len(f) != 3 || f[2] != "" {
+		if len(f) != 4 || f[2] != "" {
 			continue
 		}
 		if name, ok := strings.CutPrefix(f[1], "refs/heads/"); ok {
 			res.Local = append(res.Local, name)
 			if f[0] == "*" {
 				res.Current = name
+			} else if f[3] != "" {
+				res.WorktreeBranches = append(res.WorktreeBranches, name)
 			}
 		} else if rest, ok := strings.CutPrefix(f[1], "refs/remotes/"); ok {
 			if remote, name, ok := strings.Cut(rest, "/"); ok {

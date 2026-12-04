@@ -1,6 +1,10 @@
 package clauderc.app.data
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import clauderc.app.clearPairings
+import java.io.IOException
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import clauderc.app.protocol.ProtocolJson
@@ -46,6 +50,27 @@ class CredentialStoreTest {
 
         store.clear()
         assertEquals(emptyList<Credential>(), store.all())
+    }
+
+    @Test fun failedClearLeavesTheStoredPairingAndReportsTheFailure() = runTest {
+        val file = File(tmp.root, "credential.preferences_pb")
+        val disk = PreferenceDataStoreFactory.create(scope = backgroundScope, produceFile = { file })
+        val store = CredentialStore(disk, XorCipher)
+        store.add(credential)
+        val failing = CredentialStore(object : DataStore<Preferences> by disk {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                transform(disk.data.first())
+                throw IOException("disk full")
+            }
+        }, XorCipher)
+        val notices = mutableListOf<String>()
+        val before = file.readBytes().toList()
+
+        clearPairings(failing::clear) { notices += it }
+
+        assertEquals(listOf(credential), failing.all())
+        assertEquals(before, file.readBytes().toList())
+        assertEquals(listOf("没能清除配对，请重试"), notices)
     }
 
     @Test fun keepsOneCredentialPerRelay() = runTest {
