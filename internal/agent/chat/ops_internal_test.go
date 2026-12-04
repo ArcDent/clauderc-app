@@ -36,4 +36,12 @@ func TestAnswerRowShownMultiSelectCustom(t *testing.T) {
 	if answerRowShown(strings.Replace(screen, "[ ] Type something", "[ ] Type somewhere", 1), questions, 0, attach.Step{AnswerRow: 4, AnswerLabel: "Type something."}) {
 		t.Fatal("another label passed for the custom row")
 	}
+	steps, err := attach.AnswerKeys(questions, []protocol.Answer{{Selected: []int{0, 2}, Custom: "土豆"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answerChecksShown(screen, questions, 0, steps[0]) || !answerChecksShown(strings.Replace(screen, "[ ] Type something", "☑ 土豆", 1), questions, 0, steps[0]) {
+		t.Fatal("leaving the question must require the checked custom row")
+	}
+
 }

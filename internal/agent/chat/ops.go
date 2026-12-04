@@ -314,8 +314,10 @@ func typeAnswer(ctx context.Context, t *attach.Term, questions []protocol.Questi
 				return errPendingChanged
 			}
 		}
-		for _, step := range g {
-			if step.AnswerRow == 0 {
+		for j, step := range g {
+			// AnswerKeys ends each multi-select group with Right.
+			leaveMulti := i < len(questions) && questions[i].MultiSelect && j == len(g)-1
+			if step.AnswerRow == 0 && !leaveMulti {
 				if err := t.Send([]attach.Step{step}); err != nil {
 					return err
 				}
@@ -324,7 +326,12 @@ func typeAnswer(ctx context.Context, t *attach.Term, questions []protocol.Questi
 			if !pending() {
 				return errPendingChanged
 			}
-			sent, err := t.SendIf(func(v attach.View) bool { return answerRowShown(v.Text(), questions, i, step) }, step)
+			sent, err := t.SendIf(func(v attach.View) bool {
+				if leaveMulti {
+					return answerChecksShown(v.Text(), questions, i, g)
+				}
+				return answerRowShown(v.Text(), questions, i, step)
+			}, step)
 			if err != nil {
 				return err
 			}
@@ -340,6 +347,49 @@ var answerOption = regexp.MustCompile(`^(❯\s*)?(\d+)\.\s*(.*)$`)
 
 func questionLine(s string) string {
 	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "│"))
+}
+
+// answerChecksShown checks every numbered checkbox, including the custom row.
+// Only steps that select an option or type a custom answer have an AnswerRow.
+func answerChecksShown(screen string, questions []protocol.Question, i int, steps []attach.Step) bool {
+	lines, ok := questionOptions(screen, questions, i)
+	if !ok || !promptShown(screen) {
+		return false
+	}
+	want := make([]bool, len(questions[i].Options)+1)
+	for _, step := range steps {
+		if step.AnswerRow > 0 {
+			want[step.AnswerRow-1] = true
+		}
+	}
+	seen := 0
+	for n, line := range lines {
+		row := answerOption.FindStringSubmatch(questionLine(line))
+		if row == nil {
+			continue
+		}
+		label, checked, ok := answerCheckbox(row[3])
+		if !ok {
+			continue
+		}
+		if seen == len(want) || row[2] != strconv.Itoa(seen+1) || checked != want[seen] {
+			return false
+		}
+		if seen < len(questions[i].Options) && !answerLabelShown(label, questions[i].Options[seen].Label, lines[n+1:], false) {
+			return false
+		}
+		seen++
+	}
+	return seen == len(want)
+}
+
+func answerCheckbox(label string) (string, bool, bool) {
+	for _, mark := range []string{"[ ]", "☐", "[✔]", "☒", "☑"} {
+		if text, ok := strings.CutPrefix(label, mark); ok {
+			return text, mark != "[ ]" && mark != "☐", true
+		}
+	}
+	return label, false, false
 }
 
 func answerRowShown(screen string, questions []protocol.Question, i int, step attach.Step) bool {
@@ -360,43 +410,44 @@ func answerRowShown(screen string, questions []protocol.Question, i int, step at
 			return label == step.AnswerLabel
 		}
 		if questions[i].MultiSelect {
-			var unchecked bool
-			label, unchecked = strings.CutPrefix(label, "[ ]")
-			if !unchecked {
-				label, unchecked = strings.CutPrefix(label, "☐")
-			}
-			if !unchecked {
+			var checked, ok bool
+			label, checked, ok = answerCheckbox(label)
+			if !ok || checked {
 				return false
 			}
 		}
 		custom := step.AnswerRow > len(questions[i].Options)
-		normalize := squash
-		if custom {
-			// A multi-select question draws "[ ] Type something" without the
-			// period of a single-select one (Claude Code 2.1.336).
-			normalize = func(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".") }
-		} else {
-			label, _, _ = strings.Cut(strings.TrimSpace(label), "  ")
-		}
-		want := normalize(step.AnswerLabel)
-		shown := normalize(label)
-		for _, next := range lines[n+1:] {
-			if shown == want || strings.HasSuffix(shown, "…") {
-				break
-			}
-			part := questionLine(next)
-			if part == "" || answerOption.MatchString(part) || !strings.HasPrefix(want, shown) {
-				break
-			}
-			shown += normalize(part)
-		}
-		if custom {
-			return shown == want
-		}
-		shown = strings.TrimSuffix(shown, "…")
-		return shown != "" && strings.HasPrefix(want, shown)
+		return answerLabelShown(label, step.AnswerLabel, lines[n+1:], custom)
 	}
 	return false
+}
+
+func answerLabelShown(label, expected string, rest []string, custom bool) bool {
+	normalize := squash
+	if custom {
+		// A multi-select question draws "[ ] Type something" without the
+		// period of a single-select one (Claude Code 2.1.336).
+		normalize = func(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".") }
+	} else {
+		label, _, _ = strings.Cut(strings.TrimSpace(label), "  ")
+	}
+	want := normalize(expected)
+	shown := normalize(label)
+	for _, next := range rest {
+		if shown == want || strings.HasSuffix(shown, "…") {
+			break
+		}
+		part := questionLine(next)
+		if part == "" || answerOption.MatchString(part) || !strings.HasPrefix(want, shown) {
+			break
+		}
+		shown += normalize(part)
+	}
+	if custom {
+		return shown == want
+	}
+	shown = strings.TrimSuffix(shown, "…")
+	return shown != "" && strings.HasPrefix(want, shown)
 }
 
 // reviewTitle heads the page that submits the answers (RESULTS.md).
