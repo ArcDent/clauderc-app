@@ -18,6 +18,7 @@ import clauderc.app.protocol.ModelTier
 import clauderc.app.protocol.Method
 import clauderc.app.protocol.Profile
 import clauderc.app.protocol.ProfileKind
+import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionCreateRequest
 import clauderc.app.protocol.SessionCreateResponse
 import clauderc.app.protocol.SessionList
@@ -475,6 +476,38 @@ class SessionsLogicTest {
     )
 
     private fun appDir(vm: SessionsViewModel) = vm.state.value.groups!![0].dirs.single()
+
+    @Test fun firstBranchFailureRetriesOnceAfterThreeSeconds() = runTest(dispatcher) {
+        val worktrees = twoBranches.copy(sessions = twoBranches.sessions.filter { it.worktree != null })
+        relay.respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), worktrees)
+        val fleet = Fleet(relay, scope)
+        val store = profileNames(tmp.root, scope)
+        val answer = ProtocolJson.encodeToJsonElement(GitBranchesResponse.serializer(), GitBranchesResponse("main", listOf("main", "dev")))
+
+        for (failedReads in 0..2) {
+            var calls = 0
+            relay.on(Method.GIT_BRANCHES) {
+                if (++calls <= failedReads) withTimeout<Unit>(10) { awaitCancellation() }
+                answer
+            }
+            val vm = SessionsViewModel("m-1", fleet, relay, store)
+            try {
+                // The fake relay times out after 10 ms, so the retry is due at 3,010 ms.
+                advanceTimeBy(3_009)
+                assertEquals(1, calls)
+                advanceTimeBy(1)
+                testScheduler.runCurrent()
+                val expectedCalls = if (failedReads == 0) 1 else 2
+                assertEquals(expectedCalls, calls)
+                advanceTimeBy(4_000)
+                assertEquals(expectedCalls, calls)
+                withTimeout(5_000) { vm.state.first { it.groups != null } }
+                assertEquals(if (failedReads == 2) null else "main", appDir(vm).branch)
+            } finally {
+                vm.viewModelScope.cancel()
+            }
+        }
+    }
 
     @Test fun choosingABranchKeepsItsSessionsWorktreesIncludedUntilAllBranches() = runTest(dispatcher) {
         relay.respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), twoBranches)
