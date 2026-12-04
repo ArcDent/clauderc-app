@@ -156,6 +156,7 @@ import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.SheetSection
 import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
+import clauderc.app.ui.components.SpinKind
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.SymbolButton
@@ -490,7 +491,7 @@ fun GitScreen(
             if (b == null) {
                 if (state.branchesFailed) {
                     SnackHost(remember { SnackState().apply { show(BranchReadFailed) } })
-                } else Row(Modifier.padding(horizontal = Clauderc.spacing.page, vertical = Clauderc.spacing.sp4)) { Spinner(size = 16.dp, color = c.fg3) }
+                } else Row(Modifier.padding(horizontal = Clauderc.spacing.page, vertical = Clauderc.spacing.sp4)) { Spinner(size = 16.dp, color = c.fg3, kind = SpinKind.Burst) }
             } else {
                 SheetSection("本地")
                 b.local.forEach { name ->

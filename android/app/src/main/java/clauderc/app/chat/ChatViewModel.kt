@@ -182,6 +182,11 @@ fun outgoingKey(o: Outgoing) = "out-${o.id}"
 
 private val imagePlaceholders = Regex("""(?:\[Image #[1-9][0-9]*\]\s*)*""")
 
+private fun withoutImagePlaceholders(text: String): String = imagePlaceholders.replaceFirst(text.trimStart(), "").trim()
+
+private val Outgoing.pictureOnly: Boolean
+    get() = attachments.isNotEmpty() && withoutImagePlaceholders(text).isEmpty()
+
 /** Pairs each outgoing message with the [delivered] user item or slash command row that shows it, oldest first. */
 private fun matchOutgoing(
     outgoing: List<Outgoing>,
@@ -192,18 +197,22 @@ private fun matchOutgoing(
     val left = outgoing.toMutableList()
     val matched = mutableListOf<Pair<Outgoing, ChatItem>>()
     for (item in delivered) {
-        // Pictures show up as "[Image #1] " in front of the text, so compare the end.
-        val text = when {
-            item.kind == ItemKind.USER -> item.text.orEmpty().trim()
+        val user = item.kind == ItemKind.USER
+        val shown = when {
+            user && !item.images.isNullOrEmpty() -> withoutImagePlaceholders(item.text.orEmpty())
+            user -> item.text.orEmpty().trim()
             item.tool != null && isCommand(item.tool) -> squeezeBang(item.tool.summary.trim())
             else -> continue
         }
         val hit = left.firstOrNull { o ->
-            !o.beforeOpen && item.seq > o.afterSeq && if (o.text.isNotEmpty()) {
-                text.endsWith(squeezeBang(o.text))
-            } else {
-                matchUncertainPictures && o.uncertain && item.kind == ItemKind.USER &&
-                    item.images?.size == o.attachments.size && imagePlaceholders.matches(text)
+            !o.beforeOpen && item.seq > o.afterSeq && when {
+                o.pictureOnly -> matchUncertainPictures && o.uncertain && user &&
+                    item.images?.size == o.attachments.size && shown.isEmpty()
+                user -> {
+                    val typed = if (o.attachments.isEmpty()) o.text else withoutImagePlaceholders(o.text)
+                    shown == squeezeBang(typed)
+                }
+                else -> shown.endsWith(squeezeBang(o.text))
             }
         }
         if (hit != null) {
@@ -516,6 +525,9 @@ class ChatViewModel(
     /** An in-flight mode switch can outlive the connection that supplied its revision. */
     private var stateRevEpoch = 0L
 
+    /** Invalidates older pages requested before a reset or a fresh snapshot. */
+    private var resetEpoch = 0L
+
     /** Subscription id returned by the latest chat.open, echoed in chat.close on leave. */
     @Volatile private var subId: String? = null
 
@@ -653,6 +665,7 @@ class ChatViewModel(
 
     private fun applyItems(e: ChatItemsEvent, reconcile: Boolean) {
         if (e.reset == true) {
+            resetEpoch++
             val fresh = mergeItems(emptyList(), e.items)
             val before = if (!reconcile) emptyList() else outbox.outgoing.getAndUpdate { o ->
                 settleOutgoing(o.map { it.copy(afterSeq = 0L) }, fresh)
@@ -830,6 +843,7 @@ class ChatViewModel(
                 val localImgs = rememberSentImages(before, snap)
                 if (pendingFresh) pendingNews++
                 opened = true
+                resetEpoch++
                 _state.update {
                     val older = if (olderCutoff != null) it.items.filter { item -> item.seq < olderCutoff } else emptyList()
                     val nextItems = if (older.isEmpty()) snap else replayItems(mergeItems(older, raw), newer)
@@ -901,7 +915,8 @@ class ChatViewModel(
 
     fun loadOlder() {
         val s = _state.value
-        if (!s.hasMore || s.loadingOlder || s.items.isEmpty() || !s.online) return
+        if (!s.opened || !s.hasMore || s.loadingOlder || s.items.isEmpty() || !s.online) return
+        val epoch = resetEpoch
         _state.update { it.copy(loadingOlder = true, olderFailed = false) }
         viewModelScope.launch {
             val res = runCatching {
@@ -910,7 +925,8 @@ class ChatViewModel(
                 }
             }.getOrNull()
             _state.update {
-                if (res == null) it.copy(loadingOlder = false, olderFailed = true)
+                if (resetEpoch != epoch) it.copy(loadingOlder = false, olderFailed = false)
+                else if (res == null) it.copy(loadingOlder = false, olderFailed = true)
                 else it.copy(loadingOlder = false, olderFailed = false, items = mergeItems(res.items, it.items), hasMore = res.hasMore)
             }
         }
@@ -977,12 +993,12 @@ class ChatViewModel(
             outbox.draftLock.withLock {
                 if (outbox.sending.remove(out.clientReqId) == null) return
                 val queued = res.queued == true
-                // With no text, an image row cannot identify this send. Only its own reply can settle it.
+                // With no text beyond placeholders, an image row cannot identify this send.
                 outbox.outgoing.update { list ->
                     list.mapNotNull {
                         when {
                             it.id != out.id -> it
-                            out.text.isEmpty() -> null
+                            out.pictureOnly -> null
                             else -> it.copy(queued = queued, delivered = !queued, uncertain = false)
                         }
                     }

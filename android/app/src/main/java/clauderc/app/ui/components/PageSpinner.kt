@@ -65,7 +65,7 @@ private fun BrushSpinner(modifier: Modifier, color: Color) {
  * One closed stroke in a 24-unit box: head and tail move at their own pace, and the paper's grain stays put
  * while it turns.
  */
-private fun Path.brushStroke(millis: Long, unit: Float) {
+internal fun Path.brushStroke(millis: Long, unit: Float, thick: Float = 1f) {
     val t = millis.toDouble()
     val sweep = Math.toRadians(190 - 115 * cos(t / 2000 * 2 * PI))
     val start = t / 1300 * 2 * PI - sweep / 2
@@ -73,7 +73,7 @@ private fun Path.brushStroke(millis: Long, unit: Float) {
         val u = k / BRUSH_STEPS.toDouble()
         val a = start + sweep * u
         val r = 9 + 0.3 * sin(2 * a + t * 0.0009) + 0.12 * sin(3 * a - t * 0.0013) + 0.7 * (u - 0.5)
-        var w = (0.32 + 0.85 * sin(PI * min(1.0, u * 0.66 + 0.02))) * (1 + 0.06 * sin(6 * a))
+        var w = thick * (0.32 + 0.85 * sin(PI * min(1.0, u * 0.66 + 0.02))) * (1 + 0.06 * sin(6 * a))
         if (u > 0.92) w *= sqrt(max(0.0, (1 - u) / 0.08)) * 0.8 + 0.2
         then(((12 + (r + side * w) * cos(a)) * unit).toFloat(), ((12 + (r + side * w) * sin(a)) * unit).toFloat())
     }

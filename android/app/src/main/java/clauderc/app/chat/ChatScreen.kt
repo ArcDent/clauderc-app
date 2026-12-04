@@ -194,6 +194,7 @@ import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.LocalSnack
+import clauderc.app.ui.components.SpinKind
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.SymbolButton
@@ -828,7 +829,7 @@ fun ChatScreen(
             SheetHead("模型")
             val models = state.models
             when {
-                models == null -> Row(Modifier.padding(horizontal = sp.page, vertical = sp.sp4)) { Spinner(size = 16.dp, color = c.fg3) }
+                models == null -> Row(Modifier.padding(horizontal = sp.page, vertical = sp.sp4)) { Spinner(size = 16.dp, color = c.fg3, kind = SpinKind.Burst) }
                 state.modelsError != null -> Text(state.modelsError, Modifier.padding(horizontal = sp.page, vertical = sp.sp3), fontSize = Clauderc.fontSizes.label, color = c.fg2)
                 else -> models.forEach { m ->
                     MenuItem(
@@ -936,7 +937,7 @@ private fun ClearChatControlDrop(
                 models == null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     val fallback = modelLabel(state.model)
                     if (fallback.isNotEmpty()) InkCtlChip(fallback, selected = true, enabled = false, onClick = {})
-                    Spinner(size = 14.dp, color = c.fg3)
+                    Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
                 }
                 state.modelsError != null -> Text(state.modelsError, fontSize = 13.sp, color = c.fg2)
                 else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1022,7 +1023,7 @@ private fun PlateChatControlSlip(
                     if (fallback.isNotEmpty()) {
                         PlateCtlChip(fallback, selected = true, enabled = false, onClick = {})
                     }
-                    Spinner(size = 14.dp, color = c.fg3)
+                    Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
                 }
                 state.modelsError != null -> Text(state.modelsError, fontSize = 13.sp, color = c.fg2)
                 else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1151,7 +1152,7 @@ private fun InkChatControlPanel(
                         if (fallback.isNotEmpty()) {
                             InkCtlChip(fallback, selected = true, enabled = false, onClick = {})
                         }
-                        Spinner(size = 14.dp, color = c.fg3)
+                        Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
                     }
                     state.modelsError != null -> Text(state.modelsError, fontSize = 13.sp, color = c.fg2)
                     else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1860,7 +1861,7 @@ internal fun MessageList(
                     }
                 } else {
                     Box(Modifier.fillMaxWidth().padding(top = sp.sp1, bottom = sp.sp2), contentAlignment = Alignment.Center) {
-                        Spinner(size = 14.dp, color = c.fg3)
+                        Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
                     }
                 }
             }

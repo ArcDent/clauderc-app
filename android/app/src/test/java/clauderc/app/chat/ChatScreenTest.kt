@@ -56,6 +56,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -928,6 +929,28 @@ class ChatScreenTest {
             compose.waitForIdle()
             compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
             compose.onAllNodes(hasText(permissionModeLabel("acceptEdits")), useUnmergedTree = true).onFirst().assertExists()
+        }
+    }
+
+    @Test fun inkSwitchingBrushTurnsInTheAccentColor() {
+        val accent = Color.Magenta
+        val state = baseState().copy(switchingMode = true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = accent) { ChatScreen(state, ChatActions()) }
+        }
+        compose.onNodeWithTag("inkChatCtlPill").performClick()
+        compose.mainClock.advanceTimeBy(1000)
+        fun shot() = compose.onNodeWithTag("busyRing", useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        val first = shot()
+        compose.mainClock.advanceTimeBy(160)
+        val next = shot()
+        assertFalse("the brush should turn after the panel has settled", first.sameAs(next))
+        for (image in listOf(first, next)) {
+            val pixels = IntArray(image.width * image.height)
+            image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            val ink = pixels.filter { it != image.getPixel(0, 0) }.groupingBy { it }.eachCount()
+            assertEquals("most frequent non-background color", accent.toArgb(), ink.maxByOrNull { it.value }?.key)
         }
     }
 

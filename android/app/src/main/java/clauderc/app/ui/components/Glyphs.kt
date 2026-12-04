@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -106,12 +107,19 @@ fun StatusGlyph(glyph: Glyph, modifier: Modifier = Modifier) {
     }
 }
 
-/** .spin: a turning ring (or braille dots in 印版). */
+/** Small loading indicator. Only the ink style selects a hand-drawn shape. */
 @Composable
-fun Spinner(modifier: Modifier = Modifier, size: Dp = 16.dp, color: Color = LocalContentColor.current) {
+fun Spinner(
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+    color: Color = LocalContentColor.current,
+    kind: SpinKind = SpinKind.Dots,
+) {
     val label = modifier.semantics { contentDescription = "加载中" }
-    when (Clauderc.style) {
-        UiStyle.Plate -> CliSpinner(label, color)
+    val style = Clauderc.style
+    when {
+        style == UiStyle.Plate -> CliSpinner(label, color)
+        style == UiStyle.Ink && kind != SpinKind.Ring -> HandSpinner(label, size, color, kind)
         else -> SpinningRing(label.size(size), color)
     }
 }
@@ -161,7 +169,18 @@ fun BusyRing(on: Boolean, size: Dp, gap: Dp, color: Color) {
             .then(if (on) Modifier.semantics { contentDescription = "正在切换" }.testTag("busyRing") else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        SpinningRing(Modifier.requiredSize(size), color, 1.75.dp)
+        if (Clauderc.style == UiStyle.Ink) {
+            val clock = LocalLoopClock.current
+            clock.Use()
+            val path = remember { Path() }
+            val thick = 0.875f * 24f / size.value / 1.17f
+            Canvas(Modifier.requiredSize(size)) {
+                path.brushStroke(clock.millis, size.toPx() / 24f, thick)
+                drawPath(path, color)
+            }
+        } else {
+            SpinningRing(Modifier.requiredSize(size), color, 1.75.dp)
+        }
     }
 }
 

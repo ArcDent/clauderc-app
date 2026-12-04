@@ -1,5 +1,23 @@
 package clauderc.app.ui
 
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.toArgb
+import androidx.test.core.app.ApplicationProvider
+import clauderc.app.ui.components.HandSpin
+import clauderc.app.ui.components.HandSpinPaths
+import clauderc.app.ui.components.SpinKind
+import clauderc.app.ui.theme.LocalLoopClock
+import clauderc.app.ui.theme.LoopClock
 import org.junit.Assert.assertEquals
 import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.Glyph
@@ -21,13 +39,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.theme.ClaudercTheme
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.GraphicsMode
 
-/** The spinner turns its layer instead of redrawing, and must still visibly turn. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GlyphsTest {
@@ -36,7 +55,7 @@ class GlyphsTest {
     @Test fun spinnerKeepsTurningAtMostEveryOtherFrame() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false) {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
                 Box(Modifier.testTag("spin").size(48.dp).background(Color.White), contentAlignment = Alignment.Center) {
                     Spinner(size = 40.dp, color = Color.Black)
                 }
@@ -59,6 +78,141 @@ class GlyphsTest {
             last = now
         }
         assertTrue("the ring moved $moves times in 12 frames", moves in 2..6)
+    }
+
+    @Test fun inkDotsChangeOnlyWhenTheHandDrawnFrameChanges() {
+        compose.mainClock.autoAdvance = false
+        lateinit var clock: LoopClock
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                clock = LocalLoopClock.current
+                Spinner(Modifier.testTag("dots"), size = 24.dp, color = Color.Black)
+            }
+        }
+        fun shot() = compose.onNodeWithTag("dots").captureToImage().asAndroidBitmap()
+        var last = shot()
+        var tick = clock.millis
+        var holds = 0
+        repeat(7) {
+            compose.mainClock.advanceTimeUntil(300) { clock.millis != tick }
+            val next = shot()
+            val sameFrame = HandSpin.frame(tick) == HandSpin.frame(clock.millis)
+            assertEquals("ticks $tick and ${clock.millis}", sameFrame, last.sameAs(next))
+            if (sameFrame) holds++
+            tick = clock.millis
+            last = next
+        }
+        assertTrue("expected both repeated and new drawings", holds in 1..6)
+    }
+
+    @Test fun inkWithAnimationsOffShowsFrameTwelve() {
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val setting = Settings.Global.ANIMATOR_DURATION_SCALE
+        val previous = Settings.Global.getFloat(resolver, setting, 1f)
+        compose.mainClock.autoAdvance = false
+        lateinit var clock: LoopClock
+        var restart by mutableStateOf(false)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                clock = LocalLoopClock.current
+                key(restart) { Spinner(Modifier.testTag("dots"), size = 24.dp, color = Color.Black) }
+            }
+        }
+        fun shot() = compose.onNodeWithTag("dots").captureToImage().asAndroidBitmap()
+        compose.mainClock.advanceTimeUntil(1500) { HandSpin.frame(clock.millis) == 12 }
+        val twelve = shot()
+        compose.mainClock.advanceTimeBy(160)
+        assertFalse(twelve.sameAs(shot()))
+        try {
+            Settings.Global.putFloat(resolver, setting, 0f)
+            restart = true
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue(twelve.sameAs(shot()))
+            compose.mainClock.advanceTimeBy(1000)
+            assertTrue(twelve.sameAs(shot()))
+        } finally {
+            Settings.Global.putFloat(resolver, setting, previous)
+        }
+    }
+
+    @Test fun inkMiddleDotFollowsTheCustomAccent() {
+        compose.mainClock.autoAdvance = false
+        var accent by mutableStateOf(Color.Blue)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = accent) {
+                Spinner(Modifier.testTag("dots"), size = 24.dp, color = Color.Black)
+            }
+        }
+        fun checkColors() {
+            val image = compose.onNodeWithTag("dots").captureToImage().asAndroidBitmap()
+            for ((cx, color) in listOf(5 to Color.Black, 12 to accent, 19 to Color.Black)) {
+                val x = cx * image.width / 24
+                assertTrue("dot at $cx has $color", (0 until image.height).any { image.getPixel(x, it) == color.toArgb() })
+            }
+        }
+        checkColors()
+        accent = Color.Magenta
+        compose.mainClock.advanceTimeByFrame()
+        checkColors()
+    }
+
+    @Test fun redrawingTheSameHandSpinFrameDoesNotRebuildItsPaths() {
+        for (kind in listOf(SpinKind.Dots, SpinKind.Burst)) {
+            val cache = HandSpinPaths(kind, 14.dp)
+            val first = cache.forFrame(5)
+            // Android changes a path's generation ID when its geometry is rewritten.
+            fun generations(marks: List<HandSpinPaths.Mark>) = marks.map { it.path.asAndroidPath().generationId }
+            val original = generations(first)
+            val redraw = cache.forFrame(5)
+            assertSame(first, redraw)
+            assertEquals(original, generations(redraw))
+            assertNotEquals(original, generations(cache.forFrame(6)))
+        }
+    }
+
+    @Test fun onlyThe24DpMiddleDotHasAForegroundOutlineAroundItsAccentFill() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = Color.Magenta) {
+                // Magnify the 0.7-unit outline enough to sample its solid color.
+                CompositionLocalProvider(LocalDensity provides Density(4f)) {
+                    Row {
+                        for (dp in listOf(18, 24)) {
+                            Spinner(Modifier.testTag("dots$dp").background(Color.White), size = dp.dp, color = Color.Blue)
+                        }
+                    }
+                }
+            }
+        }
+        for (dp in listOf(18, 24)) {
+            val image = compose.onNodeWithTag("dots$dp").captureToImage().asAndroidBitmap()
+            val column = (0 until image.height).map { image.getPixel(image.width / 2, it) }
+            val fill = column.indexOf(Color.Magenta.toArgb())
+            assertTrue("the center of the dot keeps its accent", fill >= 0)
+            assertEquals(dp == 24, Color.Blue.toArgb() in column.take(fill))
+            assertEquals(dp == 24, Color.Blue.toArgb() in column.drop(column.lastIndexOf(Color.Magenta.toArgb()) + 1))
+        }
+    }
+
+    @Test fun fourteenDpUsesTheSameShapeWhenLowDensityRoundsItToElevenPixels() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                Row {
+                    for ((tag, density) in listOf("rounded" to 0.75f, "exact" to 11f / 14f)) {
+                        CompositionLocalProvider(LocalDensity provides Density(density)) {
+                            Spinner(Modifier.testTag(tag).background(Color.White), size = 14.dp, color = Color.Black)
+                        }
+                    }
+                }
+            }
+        }
+        fun image(tag: String) = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+        val rounded = image("rounded")
+        val exact = image("exact")
+        assertEquals(11, rounded.width)
+        assertEquals(11, exact.width)
+        assertTrue("both should draw the 14dp midpoint at the same pixel scale", rounded.sameAs(exact))
     }
 
     /** 印版's star steps through Claude Code's ten frames every 1.2s and comes back to the dot. */

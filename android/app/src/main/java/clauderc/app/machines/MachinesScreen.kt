@@ -60,6 +60,7 @@ import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
+import clauderc.app.ui.components.SpinKind
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.SymbolButton
@@ -98,7 +99,7 @@ fun MachinesScreen(
                 when {
                     !paired -> item { EmptyMachines(onAdd) }
                     rows == null && state.loadFailed -> item { FailedMachines(onRetry) }
-                    rows == null -> item { Spinner(Modifier.padding(start = sp.page), size = 16.dp, color = Clauderc.colors.fg3) }
+                    rows == null -> item { Spinner(Modifier.padding(start = sp.page), size = 16.dp, color = Clauderc.colors.fg3, kind = SpinKind.Burst) }
                     else -> {
                         if (own) item { MachineSummary(rows) }
                         itemsIndexed(rows, key = { _, it -> it.machine.id }) { i, row ->

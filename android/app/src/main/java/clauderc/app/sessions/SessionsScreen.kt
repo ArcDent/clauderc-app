@@ -130,7 +130,7 @@ import androidx.compose.ui.unit.sp
 import clauderc.app.protocol.Subagent
 import clauderc.app.protocol.Session
 import clauderc.app.protocol.SessionState
-import clauderc.app.ui.components.Spinner
+import clauderc.app.ui.components.SpinKind
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import clauderc.app.machines.InkStatusPanel
@@ -1196,7 +1196,7 @@ private fun BranchSheet(
             if (readFailed) {
                 SnackHost(remember { SnackState().apply { show(BranchReadFailed) } })
             } else {
-                Row(Modifier.padding(horizontal = sp.page, vertical = sp.sp4)) { Spinner(size = 16.dp, color = Clauderc.colors.fg3) }
+                Row(Modifier.padding(horizontal = sp.page, vertical = sp.sp4)) { Spinner(size = 16.dp, color = Clauderc.colors.fg3, kind = SpinKind.Burst) }
             }
             return@ClaudercSheet
         }
@@ -1553,7 +1553,7 @@ private fun AgentRows(
                         horizontalArrangement = Arrangement.spacedBy(sp.sp2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Spinner(size = 12.dp, color = c.fg3)
+                        Spinner(size = 12.dp, color = c.fg3, kind = SpinKind.Ring)
                         Text(a.description.ifEmpty { a.type }, Modifier.weight(1f), fontSize = Clauderc.fontSizes.label, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(a.type, fontFamily = MonoFamily, fontSize = 11.sp, color = c.fg3, maxLines = 1)
                     }
