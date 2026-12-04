@@ -23,6 +23,48 @@ find_release() {
   fi
 }
 
+confirm_draft() {
+  local draft_status
+  draft_status=$(gh api "repos/$GH_REPO/releases/$release_id" | jq -r --arg tag "$tag" '
+    if .draft == false then "published"
+    elif .draft == true then (if .tag_name == $tag then "draft" else "retagged" end)
+    else empty end
+  ') || fail "无法确认 Release $tag 仍是草稿"
+  case "$draft_status" in
+    draft) ;;
+    published) fail "Release $tag 已公开，停止覆盖附件，请重跑" ;;
+    retagged) fail "Release $tag 的草稿已改了标签，停止上传" ;;
+    *) fail "无法确认 Release $tag 仍是草稿" ;;
+  esac
+}
+
+confirm_published() {
+  local status
+  status=$(gh api "repos/$GH_REPO/releases/$release_id" | jq -r --arg tag "$tag" '
+    if .tag_name != $tag then "retagged"
+    elif .draft == false then "published"
+    elif .draft == true then "draft"
+    else empty end
+  ') || fail "无法确认 Release $tag 仍是已公开状态"
+  case "$status" in
+    published) ;;
+    retagged) fail "Release $tag 已改了标签，停止补传附件" ;;
+    draft) fail "Release $tag 不再是已公开状态，停止补传附件" ;;
+    *) fail "无法确认 Release $tag 仍是已公开状态" ;;
+  esac
+}
+
+upload_asset() {
+  local file=$1 name=${1#./} encoded
+  encoded=$(jq -rn --arg n "$name" '$n|@uri')
+  gh api -X POST "https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets?name=$encoded" \
+    -H "Content-Type: application/octet-stream" --input "$file" >/dev/null || fail "无法上传附件：$name"
+}
+
+delete_asset() {
+  gh api -X DELETE "repos/$GH_REPO/releases/assets/$1" || fail "无法删除草稿附件：$2"
+}
+
 sha256() {
   local sum
   sum=$(shasum -a 256) || return 1
@@ -53,28 +95,24 @@ done
 
 if [[ "$is_draft" == true ]]; then
   for file do
-    draft_status=$(gh api "repos/$GH_REPO/releases/$release_id" | jq -r --arg tag "$tag" '
-      if .draft == false then "published"
-      elif .draft == true then (if .tag_name == $tag then "draft" else "retagged" end)
-      else empty end
-    ') || fail "无法确认 Release $tag 仍是草稿"
-    case "$draft_status" in
-      draft) ;;
-      published) fail "Release $tag 已公开，停止覆盖附件，请重跑" ;;
-      retagged) fail "Release $tag 的草稿已改了标签，停止上传" ;;
-      *) fail "无法确认 Release $tag 仍是草稿" ;;
-    esac
-    echo "上传草稿附件：${file#./}"
-    gh release upload "$tag" --clobber "$file" || fail "无法上传附件：${file#./}"
+    name=${file#./}
+    confirm_draft
+    assets=$(gh api "repos/$GH_REPO/releases/$release_id/assets" --paginate --slurp) || fail "无法读取 Release $tag 的附件"
+    old_id=$(jq -r --arg name "$name" 'first(.[][] | select(.name == $name) | .id) // empty' <<<"$assets")
+    if [[ -n "$old_id" ]]; then delete_asset "$old_id" "$name"; fi
+    echo "上传草稿附件：$name"
+    upload_asset "$file"
   done
 fi
 
 assets=$(gh api "repos/$GH_REPO/releases/$release_id/assets" --paginate --slurp) || fail "无法读取 Release $tag 的附件"
 if [[ "$is_draft" == false ]]; then
-  incomplete=$(jq -c 'first(.[][] | select(.state != "uploaded"))' <<<"$assets")
-  if [[ -n "$incomplete" ]]; then
-    name=$(jq -r '.name' <<<"$incomplete")
-    fail "附件没有传完：$name，请到 Release 网页删掉它再重跑"
+  incomplete=$(jq -c '[.[][] | select(.state != "uploaded") | .name]' <<<"$assets")
+  if [[ "$incomplete" != '[]' ]]; then
+    names=$(jq -r 'join("、")' <<<"$incomplete")
+    pronoun=它
+    if [[ $(jq 'length' <<<"$incomplete") -gt 1 ]]; then pronoun=它们; fi
+    fail "附件没有传完：$names，请到 Release 网页删掉${pronoun}再重跑"
   fi
 fi
 missing=()
@@ -102,13 +140,16 @@ for file do
 done
 
 if [[ "$is_draft" == true ]]; then
+  confirm_draft
   echo "附件核对通过，公开 Release $tag"
-  gh release edit "$tag" --draft=false "--prerelease=$PRERELEASE" || fail "无法公开 Release $tag"
+  gh api -X PATCH "repos/$GH_REPO/releases/$release_id" -F draft=false -F "prerelease=$PRERELEASE" >/dev/null ||
+    fail "无法公开 Release $tag"
 elif [[ "${#missing[@]}" -gt 0 ]]; then
   # Check every existing file before changing a published release.
   for file in "${missing[@]}"; do
+    confirm_published
     echo "补传附件：${file#./}"
-    gh release upload "$tag" "$file" || fail "无法上传附件：${file#./}"
+    upload_asset "$file"
   done
 else
   echo "Release $tag 的附件已齐全，未修改"
