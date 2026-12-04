@@ -53,12 +53,30 @@ done
 
 if [[ "$is_draft" == true ]]; then
   for file do
+    draft_status=$(gh api "repos/$GH_REPO/releases/$release_id" | jq -r --arg tag "$tag" '
+      if .draft == false then "published"
+      elif .draft == true then (if .tag_name == $tag then "draft" else "retagged" end)
+      else empty end
+    ') || fail "无法确认 Release $tag 仍是草稿"
+    case "$draft_status" in
+      draft) ;;
+      published) fail "Release $tag 已公开，停止覆盖附件，请重跑" ;;
+      retagged) fail "Release $tag 的草稿已改了标签，停止上传" ;;
+      *) fail "无法确认 Release $tag 仍是草稿" ;;
+    esac
     echo "上传草稿附件：${file#./}"
     gh release upload "$tag" --clobber "$file" || fail "无法上传附件：${file#./}"
   done
 fi
 
 assets=$(gh api "repos/$GH_REPO/releases/$release_id/assets" --paginate --slurp) || fail "无法读取 Release $tag 的附件"
+if [[ "$is_draft" == false ]]; then
+  incomplete=$(jq -c 'first(.[][] | select(.state != "uploaded"))' <<<"$assets")
+  if [[ -n "$incomplete" ]]; then
+    name=$(jq -r '.name' <<<"$incomplete")
+    fail "附件没有传完：$name，请到 Release 网页删掉它再重跑"
+  fi
+fi
 missing=()
 for file do
   name=${file#./}
