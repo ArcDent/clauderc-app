@@ -154,6 +154,10 @@ private fun appendDraft(text: String, fragment: String): String = when {
     else -> "$text\n$fragment"
 }
 
+internal data class DraftPart(val text: String, val prepend: Boolean = false) {
+    fun applyTo(base: String) = if (prepend) appendDraft(text, base) else appendDraft(base, text)
+}
+
 private fun removeKeptText(draft: String, kept: String): String = when {
     draft.trim() == kept.trim() -> ""
     draft.trimStart().startsWith("${kept.trim()}\n") -> draft.trimStart().substring(kept.trim().length + 1)
@@ -176,8 +180,14 @@ fun deliveredKeys(outgoing: List<Outgoing>, delivered: List<ChatItem>): Map<Long
 /** The list key of an outgoing bubble. */
 fun outgoingKey(o: Outgoing) = "out-${o.id}"
 
+private val imagePlaceholders = Regex("""(?:\[Image #[1-9][0-9]*\]\s*)*""")
+
 /** Pairs each outgoing message with the [delivered] user item or slash command row that shows it, oldest first. */
-private fun matchOutgoing(outgoing: List<Outgoing>, delivered: List<ChatItem>): List<Pair<Outgoing, ChatItem>> {
+private fun matchOutgoing(
+    outgoing: List<Outgoing>,
+    delivered: List<ChatItem>,
+    matchUncertainPictures: Boolean = false,
+): List<Pair<Outgoing, ChatItem>> {
     if (outgoing.isEmpty()) return emptyList()
     val left = outgoing.toMutableList()
     val matched = mutableListOf<Pair<Outgoing, ChatItem>>()
@@ -189,7 +199,12 @@ private fun matchOutgoing(outgoing: List<Outgoing>, delivered: List<ChatItem>): 
             else -> continue
         }
         val hit = left.firstOrNull { o ->
-            !o.beforeOpen && item.seq > o.afterSeq && if (o.text.isEmpty()) !item.images.isNullOrEmpty() else text.endsWith(squeezeBang(o.text))
+            !o.beforeOpen && item.seq > o.afterSeq && if (o.text.isNotEmpty()) {
+                text.endsWith(squeezeBang(o.text))
+            } else {
+                matchUncertainPictures && o.uncertain && item.kind == ItemKind.USER &&
+                    item.images?.size == o.attachments.size && imagePlaceholders.matches(text)
+            }
         }
         if (hit != null) {
             left.remove(hit)
@@ -228,17 +243,20 @@ class ChatCache(private val capacity: Int = 8) {
     class Outbox {
         val outgoing = MutableStateFlow<List<Outgoing>>(emptyList())
         val failed = MutableStateFlow<List<SendFailure>>(emptyList())
+        val switchingMode = MutableStateFlow(false)
         val draftLock = Mutex()
         @Volatile internal var draftPage: ChatViewModel? = null
         internal var unsaved: String? = null
         internal var saving: Job? = null
         internal var draftBase = ""
-        internal val draftParts = mutableListOf<String>()
+        internal val draftParts = mutableListOf<DraftPart>()
+        internal var draftEdits = 0L
         internal var returnedImages = emptyList<Attachment>()
+        internal var reservedHandbackBytes = 0L
 
         /** Under [draftLock], records the fragments applied and the text the composer now shows. */
-        fun consumed(fragments: List<String>, text: String) {
-            draftParts.subList(0, fragments.size).clear()
+        internal fun consumed(partCount: Int, text: String) {
+            draftParts.subList(0, partCount).clear()
             unsaved = text
         }
 
@@ -443,6 +461,7 @@ class ChatViewModel(
             val out = outbox.outgoing.value
             s.copy(
                 outgoing = out,
+                switchingMode = outbox.switchingMode.value,
                 waking = s.state == SessionState.Stopped && out.any { !it.delivered && !it.queued },
                 opened = false,
                 wholeImages = outbox.localImagesSnapshot(),
@@ -480,8 +499,8 @@ class ChatViewModel(
     /** True while chat.interrupt is on its way; another tap sends nothing. */
     @Volatile private var interrupting = false
 
-    /** True while chat.open is outstanding. */
-    private var opening = false
+    /** Versioned item pushes received while the latest chat.open is outstanding. */
+    private var openingItems: MutableList<ChatItemsEvent>? = null
 
     /** True once chat.open was answered, or failed; a reconnect opens again. */
     private var opened = false
@@ -559,6 +578,7 @@ class ChatViewModel(
                 }
             }
         }
+        viewModelScope.launch { outbox.switchingMode.collect { switching -> _state.update { it.copy(switchingMode = switching) } } }
         viewModelScope.launch { outbox.outgoing.collect { o -> _state.update { it.copy(outgoing = o) } } }
         viewModelScope.launch {
             outbox.failed.filter { it.isNotEmpty() }.collect {
@@ -585,7 +605,7 @@ class ChatViewModel(
                         resetRevs()
                         subId = null
                         open()
-                    } else if (online && !opened && !opening) {
+                    } else if (online && !opened && openingItems == null) {
                         open()
                     }
                 }
@@ -599,52 +619,12 @@ class ChatViewModel(
                     when (e) {
                         is ChatItemsEvent -> {
                             val rev = e.rev ?: 0L
+                            // Don't settle a send against an item a later push may remove.
+                            val replay = openingItems?.takeIf { rev > 0L }
+                            replay?.add(e)
                             if (rev > 0L && rev < itemsRev) return@collect
                             if (rev > 0L) itemsRev = rev
-                            if (e.reset == true) {
-                                val fresh = mergeItems(emptyList(), e.items)
-                                val before = outbox.outgoing.getAndUpdate { o ->
-                                    settleOutgoing(o.map { it.copy(afterSeq = 0L) }, fresh)
-                                }
-                                val localImgs = rememberSentImages(before, fresh)
-                                _state.update {
-                                    it.copy(
-                                        items = fresh,
-                                        hasMore = false,
-                                        olderFailed = false,
-                                        fullResults = emptyMap(),
-                                        fetchingResults = emptySet(),
-                                        wholeImages = it.wholeImages + localImgs,
-                                        notice = null,
-                                        partial = null,
-                                        outgoing = outbox.outgoing.value,
-                                        keys = deliveredKeys(before, fresh),
-                                    )
-                                }
-                            } else {
-                                val settledUncertain = mutableListOf<Outgoing>()
-                                val before = outbox.outgoing.getAndUpdate { o ->
-                                    val matched = matchOutgoing(o, e.items).map { it.first.id }.toSet()
-                                    if (matched.isEmpty()) o
-                                    else {
-                                        o.filter { it.id in matched && it.uncertain }.forEach { settledUncertain += it }
-                                        o.filter { it.id !in matched }
-                                    }
-                                }
-                                settledUncertain.forEach(::clearSettledDraft)
-                                val localImgs = rememberSentImages(before, e.items)
-                                _state.update {
-                                    // The written reply takes over the bubble its screen preview was typing in.
-                                    val taker = takeOver(it.partial, e.items)
-                                    it.copy(
-                                        items = mergeNewer(it.items, e.items), notice = null,
-                                        outgoing = outbox.outgoing.value,
-                                        wholeImages = it.wholeImages + localImgs,
-                                        keys = it.keys + deliveredKeys(before, e.items) + listOfNotNull(taker?.let { t -> t.seq to it.partial!!.key }),
-                                        partial = if (taker != null || turnChanged(it.partial, e.items)) null else it.partial,
-                                    )
-                                }
-                            }
+                            applyItems(e, reconcile = replay == null)
                         }
                         is ChatPendingEvent -> {
                             val rev = e.rev ?: 0L
@@ -670,6 +650,56 @@ class ChatViewModel(
                 }
         }
     }
+
+    private fun applyItems(e: ChatItemsEvent, reconcile: Boolean) {
+        if (e.reset == true) {
+            val fresh = mergeItems(emptyList(), e.items)
+            val before = if (!reconcile) emptyList() else outbox.outgoing.getAndUpdate { o ->
+                settleOutgoing(o.map { it.copy(afterSeq = 0L) }, fresh)
+            }
+            val localImgs = rememberSentImages(before, fresh)
+            _state.update {
+                it.copy(
+                    items = fresh,
+                    hasMore = false,
+                    olderFailed = false,
+                    fullResults = emptyMap(),
+                    fetchingResults = emptySet(),
+                    wholeImages = it.wholeImages + localImgs,
+                    notice = null,
+                    partial = null,
+                    outgoing = outbox.outgoing.value,
+                    keys = deliveredKeys(before, fresh),
+                )
+            }
+        } else {
+            val settledUncertain = mutableListOf<Outgoing>()
+            val before = if (!reconcile) emptyList() else outbox.outgoing.getAndUpdate { o ->
+                val matched = matchOutgoing(o, e.items).map { it.first.id }.toSet()
+                if (matched.isEmpty()) o
+                else {
+                    o.filter { it.id in matched && it.uncertain }.forEach { settledUncertain += it }
+                    o.filter { it.id !in matched }
+                }
+            }
+            settledUncertain.forEach(::clearSettledDraft)
+            val localImgs = rememberSentImages(before, e.items)
+            _state.update {
+                // The written reply takes over the bubble its screen preview was typing in.
+                val taker = takeOver(it.partial, e.items)
+                it.copy(
+                    items = mergeNewer(it.items, e.items), notice = null,
+                    outgoing = outbox.outgoing.value,
+                    wholeImages = it.wholeImages + localImgs,
+                    keys = it.keys + deliveredKeys(before, e.items) + listOfNotNull(taker?.let { t -> t.seq to it.partial!!.key }),
+                    partial = if (taker != null || turnChanged(it.partial, e.items)) null else it.partial,
+                )
+            }
+        }
+    }
+
+    private fun replayItems(snapshot: List<ChatItem>, events: List<ChatItemsEvent>): List<ChatItem> =
+        events.fold(snapshot) { items, event -> mergeNewer(if (event.reset == true) emptyList() else items, event.items) }
 
     /** The decoded event for this session, or null; runs on [background]. A subagent's events carry its id; the session's own none. */
     private fun decodeEvent(env: clauderc.app.protocol.Envelope): Any? {
@@ -733,15 +763,21 @@ class ChatViewModel(
     }
 
     private fun open() {
-        opening = true
+        val events = mutableListOf<ChatItemsEvent>()
+        openingItems = events
+        val firstAtOpen = _state.value.items.firstOrNull()?.seq
+        val openEpoch = stateRevEpoch
         viewModelScope.launch {
             try {
                 val res = withContext(background) {
                     relay.call(Method.CHAT_OPEN, machineId, ChatOpenRequest(sessionId, agentId = agentId), ChatOpenRequest.serializer(), ChatOpenResponse.serializer())
                 }
                 val handbacks = res.handbacks.orEmpty()
-                val pendingHandbackTexts = handbacks.map { it.text } +
-                    if (agentId == null) drafts?.handbacks(machineId, sessionId).orEmpty().map { it.text } else emptyList()
+                val savedHandbacks = if (agentId == null && drafts != null) outbox.draftLock.withLock {
+                    drafts.handbacks(machineId, sessionId)
+                } else emptyList()
+                if (openingItems !== events) return@launch
+                val pendingHandbackTexts = handbacks.map { it.text } + savedHandbacks.map { it.text }
                 if (!res.subId.isNullOrEmpty()) subId = res.subId
                 val rev = res.rev ?: 0L
                 val itemsFresh = rev == 0L || rev >= itemsRev
@@ -754,43 +790,54 @@ class ChatViewModel(
                     if (pendingFresh) pendingRev = rev
                     if (tasksFresh) tasksRev = rev
                 }
-                val snap = mergeItems(emptyList(), res.items)
+                val raw = mergeItems(emptyList(), res.items)
+                val newer = if (rev == 0L) emptyList() else events.filter { it.rev!! > rev }.sortedBy { it.rev }
+                val reset = newer.any { it.reset == true }
+                val snap = replayItems(raw, newer)
                 // A delivered message missing from the page came before it, e.g. while the page was closed.
-                // A message sent before chat.open answered is anchored at this snapshot's tip so an older matching item cannot settle it.
+                // Anchor pre-open sends before replay so a new push can settle them but an item in the raw snapshot cannot.
                 // An uncertain send (disconnected mid-flight) is settled if present here, or returned to the composer if absent.
-                val tip = snap.lastOrNull()?.seq ?: 0L
+                val tip = raw.lastOrNull()?.seq ?: 0L
+                val olderCutoff = raw.firstOrNull()?.seq?.takeIf { !reset && res.hasMore }
+                val removedOlderPage = olderCutoff != null && firstAtOpen != null && firstAtOpen < olderCutoff &&
+                    newer.isNotEmpty() && events.none { it.reset == true }
                 val uncertainFound = mutableListOf<Outgoing>()
                 val uncertainLost = mutableListOf<Outgoing>()
+                fun atSnapshot(item: Outgoing): Outgoing = when {
+                    // After a reset the snapshot's tip belongs to the old transcript.
+                    item.beforeOpen -> item.copy(afterSeq = if (reset) 0L else maxOf(item.afterSeq, tip), beforeOpen = false)
+                    reset -> item.copy(afterSeq = 0L)
+                    else -> item
+                }
                 val before = outbox.outgoing.getAndUpdate { o ->
                     uncertainFound.clear()
                     uncertainLost.clear()
-                    val matched = matchOutgoing(o, snap).map { it.first.id }.toSet()
+                    // A picture-only row can settle a lost reply, but cannot identify the device's original bytes.
+                    val matched = matchOutgoing(o.map(::atSnapshot), snap, matchUncertainPictures = true).map { it.first.id }.toSet()
                     buildList {
                         for (item in o) {
                             when {
                                 item.id in matched -> if (item.uncertain) uncertainFound += item
-                                item.uncertain && item.text in pendingHandbackTexts -> add(item)
+                                item.uncertain && item.text.isNotEmpty() && item.text in pendingHandbackTexts -> add(atSnapshot(item))
                                 item.uncertain -> uncertainLost += item
                                 item.delivered && !item.beforeOpen -> Unit
-                                item.beforeOpen -> add(item.copy(afterSeq = maxOf(item.afterSeq, tip), beforeOpen = false))
-                                else -> add(item)
+                                else -> add(atSnapshot(item))
                             }
                         }
                     }
-                }
+                }.map(::atSnapshot)
                 uncertainFound.forEach(::clearSettledDraft)
                 val localImgs = rememberSentImages(before, snap)
                 if (pendingFresh) pendingNews++
                 opened = true
                 _state.update {
-                    val firstSnapSeq = snap.firstOrNull()?.seq
-                    val older = if (res.hasMore && firstSnapSeq != null) it.items.filter { item -> item.seq < firstSnapSeq } else emptyList()
-                    val nextItems = when {
-                        !itemsFresh -> mergeItems(snap, it.items)
-                        older.isNotEmpty() -> mergeItems(older, snap)
-                        else -> snap
+                    val older = if (olderCutoff != null) it.items.filter { item -> item.seq < olderCutoff } else emptyList()
+                    val nextItems = if (older.isEmpty()) snap else replayItems(mergeItems(older, raw), newer)
+                    val nextHasMore = when {
+                        reset -> false
+                        older.isNotEmpty() || removedOlderPage -> it.hasMore
+                        else -> res.hasMore
                     }
-                    val nextHasMore = if (older.isNotEmpty()) it.hasMore else res.hasMore
                     // A reply written, or a new turn started, while the page was away ends the old partial;
                     // the screen's partial is then judged against the items the snapshot brings.
                     val taker = takeOver(it.partial, snap)
@@ -820,11 +867,13 @@ class ChatViewModel(
                         keys = current.keys + deliveredKeys(before, snap),
                     )
                 }
+                openingItems = null
                 for (lost in uncertainLost) {
                     fail(lost, "消息没有送到，请重试", alreadyRemoved = true)
                 }
                 retryHandbacks(handbacks)
             } catch (e: RemoteException) {
+                if (openEpoch != stateRevEpoch) return@launch
                 if (e.code == ErrorCode.SESSION_NOT_FOUND) retryHandbacks(sessionMissing = true)
                 val transient = e.code == ErrorCode.MACHINE_OFFLINE || e.code == ErrorCode.MACHINE_BUSY || e.code == ErrorCode.TIMEOUT
                 if (!transient) opened = true
@@ -833,9 +882,15 @@ class ChatViewModel(
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
                 // Network-like failures leave [opened] false so reconnecting opens again.
+                if (openEpoch != stateRevEpoch) return@launch
                 _state.update { it.copy(loading = false) }
             } finally {
-                opening = false
+                if (openingItems === events) {
+                    openingItems = null
+                    if (events.isNotEmpty() && !cleared) {
+                        applyItems(ChatItemsEvent(sessionId, replayItems(emptyList(), events.sortedBy { it.rev }), reset = events.any { it.reset == true }), reconcile = true)
+                    }
+                }
             }
             if (!opened || agentId != null) return@launch
             runCatching {
@@ -922,7 +977,16 @@ class ChatViewModel(
             outbox.draftLock.withLock {
                 if (outbox.sending.remove(out.clientReqId) == null) return
                 val queued = res.queued == true
-                outbox.outgoing.update { o -> o.map { if (it.id == out.id) it.copy(queued = queued, delivered = !queued, uncertain = false) else it } }
+                // With no text, an image row cannot identify this send. Only its own reply can settle it.
+                outbox.outgoing.update { list ->
+                    list.mapNotNull {
+                        when {
+                            it.id != out.id -> it
+                            out.text.isEmpty() -> null
+                            else -> it.copy(queued = queued, delivered = !queued, uncertain = false)
+                        }
+                    }
+                }
                 clearKeptDraft(out.clientReqId)
             }
         } catch (e: RemoteException) {
@@ -947,7 +1011,7 @@ class ChatViewModel(
     private fun markUncertain(out: Outgoing, reopenIfOnline: Boolean) {
         outbox.outgoing.update { o -> o.map { if (it.id == out.id) it.copy(uncertain = true) else it } }
         _state.update { it.copy(waking = false) }
-        if (reopenIfOnline && _state.value.online && !opening) open()
+        if (reopenIfOnline && _state.value.online && openingItems == null) open()
     }
 
     /** Pairs outgoing attachments with the agent-assigned ids in delivered items so opening them uses local bytes without chat.image. */
@@ -1197,7 +1261,8 @@ class ChatViewModel(
                 }
             }
             outbox.handbackLock.withLock {
-                for (record in store.handbacks(machineId, sessionId)) {
+                val records = outbox.draftLock.withLock { store.handbacks(machineId, sessionId) }
+                for (record in records) {
                     if (sessionMissing) finishHandback(store, record, emptyList(), ChatHandbackResponse(HandbackResult.UNKNOWN))
                     else confirmHandback(store, record)
                 }
@@ -1205,13 +1270,15 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun matchingSend(text: String): String? =
-        outbox.outgoing.value.lastOrNull {
+    private suspend fun matchingSend(text: String): String? {
+        if (text.isBlank()) return null
+        return outbox.outgoing.value.lastOrNull {
             it.text == text.trim() && (it.delivered || it.queued || it.uncertain || it.clientReqId in outbox.sending)
         }?.clientReqId ?: outbox.sending.values.lastOrNull { it.text == text.trim() }?.clientReqId
             ?: drafts?.keptSend(machineId, sessionId)?.takeIf {
                 outbox.keptDraft == null && outbox.unsaved == null && removeKeptText(draftBase(), text) != draftBase()
             }
+    }
 
     private suspend fun confirmHandback(store: DraftStore, record: HandbackRecord) {
         val local = outbox.draftLock.withLock {
@@ -1221,7 +1288,7 @@ class ChatViewModel(
         val images = record.images.mapIndexedNotNull { index, image ->
             try {
                 val whole = bytes[image.id] ?: run {
-                    local.getOrNull(index)?.let { return@mapIndexedNotNull it }
+                    if (record.text.isNotBlank()) local.getOrNull(index)?.let { return@mapIndexedNotNull it }
                     fetchImage(image.id)
                 }
                 val jpeg = if (whole.mediaType == "image/jpeg") whole.bytes else compressing.withLock { withContext(background) { compress(whole.bytes) } }
@@ -1231,13 +1298,24 @@ class ChatViewModel(
                 null
             }
         }
+        val reserved = outbox.draftLock.withLock {
+            val all = outbox.draftPage?.state?.value?.attachments.orEmpty() + outbox.returnedImages + images
+            if (all.fitting().size != all.size) {
+                reportHandback("附件放不下，原话还在电脑上，删掉一些附件后重新打开会话")
+                false
+            } else {
+                outbox.reservedHandbackBytes = images.bytes
+                true
+            }
+        }
+        if (!reserved) return
         val query = images.size != record.images.size
         try {
             repeat(4) { attempt ->
                 val result = try {
                     requestHandback(record, query)
                 } catch (e: RemoteException) {
-                    if (query || e.code != ErrorCode.INTERNAL) throw e
+                    if (query || e.code != ErrorCode.INTERNAL && e.code != ErrorCode.NOT_DELIVERED) throw e
                     val status = requestHandback(record, query = true)
                     if (status.result == HandbackResult.PENDING) {
                         if (attempt < 3) delay(2_000)
@@ -1248,12 +1326,15 @@ class ChatViewModel(
                 finishHandback(store, record, images, result)
                 return
             }
+            reportHandback("未确认交还，可重新打开会话核对")
         } catch (e: RemoteException) {
             if (e.code == ErrorCode.UNKNOWN_METHOD || e.code == ErrorCode.SESSION_NOT_FOUND) {
                 finishHandback(store, record, images, ChatHandbackResponse(HandbackResult.UNKNOWN))
             }
         } catch (_: TimeoutCancellationException) {
         } catch (_: IOException) {
+        } finally {
+            outbox.draftLock.withLock { outbox.reservedHandbackBytes = 0 }
         }
     }
 
@@ -1266,18 +1347,30 @@ class ChatViewModel(
         when (res.result) {
             HandbackResult.TAKEN, HandbackResult.UNKNOWN -> outbox.draftLock.withLock {
                 val base = settleHandback(record.localSend, record.text)
-                if (store.mergeHandback(machineId, sessionId, record.id, draftWithNewPart(base, record.text), outbox.keptDraft?.clientReqId)) {
+                val part = DraftPart(record.text)
+                if (store.mergeHandback(machineId, sessionId, record.id, draftWithNewPart(base, part), outbox.keptDraft?.clientReqId)) {
                     outbox.finishedHandbacks += record.id
-                    addDraftPart(base, record.text, images)
+                    outbox.reservedHandbackBytes = 0
+                    addDraftPart(base, part, images)
                     showHandback()
                     if (images.size < record.images.size) reportHandback("图没能找回")
                 }
             }
-            HandbackResult.VOID, HandbackResult.PENDING -> outbox.draftLock.withLock {
-                store.removeHandback(machineId, sessionId, record.id)
-                if (res.result == HandbackResult.VOID) outbox.finishedHandbacks += record.id
-                reportHandback("原话还在电脑输入框里")
+            HandbackResult.VOID -> outbox.draftLock.withLock {
+                val reqId = record.localSend
+                val ownsDraft = reqId != null && (outbox.keptDraft?.clientReqId == reqId || store.keptSend(machineId, sessionId) == reqId)
+                val base = settleHandback(reqId, record.text)
+                if (ownsDraft) {
+                    store.mergeHandback(machineId, sessionId, record.id, draftWithParts(base), outbox.keptDraft?.clientReqId)
+                    outbox.draftBase = base
+                    outbox.draftPage?.showDraftParts()
+                } else {
+                    store.removeHandback(machineId, sessionId, record.id)
+                }
+                outbox.finishedHandbacks += record.id
+                reportHandback("这条原话已经处理过了")
             }
+            HandbackResult.PENDING -> reportHandback("原话还在电脑输入框里")
         }
         res.notice?.takeIf { it.isNotBlank() }?.let(::reportHandback)
     }
@@ -1352,20 +1445,21 @@ class ChatViewModel(
         val uuid = item.uuid ?: return
         if (_state.value.rewinding || !_state.value.online) return
         _state.update { it.copy(rewinding = true) }
-        appScope.launch {
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
+                val sentDraft = if (restore == RewindRestore.CODE) null else outbox.draftLock.withLock {
+                    draftBase() to outbox.draftEdits
+                }
                 val res = relay.call(
                     Method.CHAT_REWIND, machineId, ChatRewindRequest(sessionId, uuid, restore),
                     ChatRewindRequest.serializer(), ChatRewindResponse.serializer(), timeoutMillis = CHAT_REWIND_TIMEOUT_MILLIS,
                 )
-                if (restore != RewindRestore.CODE) {
-                    // Save as draft directly so leaving the page before chat.rewind returns never loses the message.
-                    drafts?.set(machineId, sessionId, item.text.orEmpty())
+                if (sentDraft != null) outbox.draftLock.withLock {
+                    val base = draftBase()
+                    val unchanged = base == sentDraft.first && outbox.draftEdits == sentDraft.second
+                    mergeDraft(if (unchanged) "" else base, item.text.orEmpty(), emptyList(), prepend = true)
                 }
-                _state.update {
-                    if (restore == RewindRestore.CODE) it.copy(rewinding = false)
-                    else it.copy(rewinding = false, restore = Restore(cache.nextId(), item.text.orEmpty(), replace = true))
-                }
+                _state.update { it.copy(rewinding = false) }
                 val note = when {
                     res.notice != null -> res.notice
                     restore == RewindRestore.CODE -> "代码已回到这条消息之前"
@@ -1390,11 +1484,10 @@ class ChatViewModel(
     }
 
     fun setPermissionMode(mode: String) {
-        if (_state.value.switchingMode) return
+        if (!outbox.switchingMode.compareAndSet(expect = false, update = true)) return
         val request = ChatSetPermissionModeRequest(sessionId, mode)
         val sentRev = stateRev
         val sentEpoch = stateRevEpoch
-        _state.update { it.copy(switchingMode = true) }
         appScope.launch(Dispatchers.Main.immediate) {
             try {
                 relay.call(Method.CHAT_SET_PERMISSION_MODE, machineId, request, ChatSetPermissionModeRequest.serializer(), Empty.serializer())
@@ -1406,7 +1499,7 @@ class ChatViewModel(
                 val reason = "切换权限模式失败：${e.message}"
                 if (cleared) onNotice(reason) else _messages.send(reason)
             } finally {
-                if (!cleared) _state.update { it.copy(switchingMode = false) }
+                outbox.switchingMode.value = false
             }
         }
     }
@@ -1422,12 +1515,15 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             val jpeg = runCatching { compressing.withLock { withContext(background) { compress(read()) } } }.getOrNull()
-            _state.update {
-                when {
-                    jpeg == null -> it.copy(attachError = "$name 读不出来，没有添加")
-                    it.attachments.bytes + jpeg.size > ChatLimits.MAX_IMAGES_TOTAL_BYTES ->
-                        it.copy(attachError = "图片加起来超过 ${ChatLimits.MAX_IMAGES_TOTAL_BYTES shr 20} MB，$name 没有添加")
-                    else -> it.copy(attachments = it.attachments + Attachment(name, jpeg), attachError = null)
+            outbox.draftLock.withLock {
+                val reserved = outbox.returnedImages.bytes + outbox.reservedHandbackBytes
+                _state.update {
+                    when {
+                        jpeg == null -> it.copy(attachError = "$name 读不出来，没有添加")
+                        it.attachments.bytes + reserved + jpeg.size > ChatLimits.MAX_IMAGES_TOTAL_BYTES ->
+                            it.copy(attachError = "图片加起来超过 ${ChatLimits.MAX_IMAGES_TOTAL_BYTES shr 20} MB，$name 没有添加")
+                        else -> it.copy(attachments = it.attachments + Attachment(name, jpeg), attachError = null)
+                    }
                 }
             }
         }
@@ -1514,6 +1610,7 @@ class ChatViewModel(
                 if (outbox.draftPage == null && !cleared) outbox.draftPage = this@ChatViewModel
                 if (outbox.draftPage !== this@ChatViewModel) return@withLock
                 outbox.unsaved = text
+                outbox.draftEdits++
                 val uncovered = outbox.draftParts.isNotEmpty() && _state.value.restore == null
                 if (initialDraft != null || uncovered) {
                     initialDraft = null
@@ -1533,7 +1630,8 @@ class ChatViewModel(
         else -> drafts?.draft(machineId, sessionId)?.first().orEmpty()
     }
 
-    private fun draftWithParts(base: String) = outbox.draftParts.fold(appendDraft(outbox.keptDraft?.text.orEmpty(), base), ::appendDraft)
+    private fun draftWithParts(base: String, parts: List<DraftPart> = outbox.draftParts) =
+        appendDraft(outbox.keptDraft?.text.orEmpty(), parts.fold(base) { text, part -> part.applyTo(text) })
 
     private suspend fun writeDraft(base: String) {
         drafts?.set(machineId, sessionId, draftWithParts(base), keptSend = outbox.keptDraft?.clientReqId)
@@ -1554,20 +1652,28 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun mergeDraft(base: String, text: String, images: List<Attachment>) {
-        drafts?.set(machineId, sessionId, draftWithNewPart(base, text), keptSend = outbox.keptDraft?.clientReqId)
-        addDraftPart(base, text, images)
+    private suspend fun mergeDraft(base: String, text: String, images: List<Attachment>, prepend: Boolean = false) {
+        val part = DraftPart(text, prepend)
+        drafts?.set(machineId, sessionId, draftWithNewPart(base, part), keptSend = outbox.keptDraft?.clientReqId)
+        addDraftPart(base, part, images)
     }
 
-    private fun draftWithNewPart(base: String, text: String) = appendDraft(draftWithParts(base), text)
+    private fun draftWithNewPart(base: String, part: DraftPart) = draftWithParts(base, outbox.draftParts + part)
 
-    private fun addDraftPart(base: String, text: String, images: List<Attachment>) {
+    private fun addDraftPart(base: String, part: DraftPart, images: List<Attachment>) {
         outbox.draftBase = base
         outbox.unsaved = null
         outbox.saving?.cancel()
-        if (text.isNotBlank()) outbox.draftParts += text
+        if (part.text.isNotBlank() || part.prepend) outbox.draftParts += part
         outbox.returnedImages += images
-        outbox.draftPage?.showDraftParts()
+        val page = outbox.draftPage
+        if (page != null && !page.cleared) {
+            page.showDraftParts()
+        } else {
+            val all = outbox.returnedImages
+            outbox.returnedImages = all.fitting()
+            if (outbox.returnedImages.size < all.size) reportHandback("图没能找回")
+        }
     }
 
     private fun showDraftParts() {
@@ -1576,15 +1682,22 @@ class ChatViewModel(
         val initial = initialDraft.orEmpty()
         val restore = if (initial.isBlank() && parts.isEmpty()) null else {
             val id = cache.nextId()
-            Restore(id, if (parts.isEmpty()) initial else parts.joinToString("\n"), append = parts.isNotEmpty(), initialText = initial) { apply ->
+            val replace = parts.any { it.prepend }
+            fun rewoundText() = parts.fold(outbox.unsaved ?: outbox.draftBase) { text, part -> part.applyTo(text) }
+            val text = when {
+                replace -> rewoundText()
+                parts.isNotEmpty() -> parts.joinToString("\n") { it.text }
+                else -> initial
+            }
+            Restore(id, text, replace = replace, append = parts.isNotEmpty() && !replace, initialText = initial) { apply ->
                 outbox.draftLock.withLock {
                     if (cleared || outbox.draftPage !== this || _state.value.restore?.id != id) return@withLock
                     val current = _state.value.restore!!
-                    val text = apply(current)
+                    val text = apply(if (replace) current.copy(text = rewoundText()) else current)
                     initialDraft = null
                     _state.update { it.copy(restore = null) }
                     if (text != null) {
-                        outbox.consumed(parts, text)
+                        outbox.consumed(parts.size, text)
                         saveDraftAfter(0)
                     }
                 }

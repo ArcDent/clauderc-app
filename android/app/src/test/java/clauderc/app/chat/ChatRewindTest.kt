@@ -1,6 +1,8 @@
 package clauderc.app.chat
 
 import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,7 +20,8 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -94,7 +97,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w390dp-h844dp")
 class ChatRewindTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val tmp = org.junit.rules.TemporaryFolder()
 
     private val target = ChatItem(2, ItemKind.USER, text = "把退避上限改成 60 秒", uuid = "u-2")
@@ -169,6 +172,104 @@ class ChatRewindTest {
         compose.waitForIdle()
         assertEquals(listOf("u-2" to RewindRestore.CODE), asked.map { it.first.uuid to it.second })
         compose.onNodeWithText("回溯到这条消息之前").assertDoesNotExist()
+    }
+
+    @Test fun tileRewindSurvivesDisposalDuringClose() = rewindSurvivesDisposal(UiStyle.Tile)
+    @Test fun clearRewindSurvivesDisposalDuringClose() = rewindSurvivesDisposal(UiStyle.Clear)
+    @Test fun plateRewindSurvivesDisposalDuringClose() = rewindSurvivesDisposal(UiStyle.Plate)
+
+    private fun rewindSurvivesDisposal(style: UiStyle) {
+        var mounted by mutableStateOf(true)
+        val vm = viewModel()
+        compose.setContent {
+            if (mounted) ClaudercTheme(darkTheme = false, style = style) {
+                ChatScreen(state(), ChatActions(onRewind = vm::rewind))
+            }
+        }
+        openButton(2)
+        compose.onNodeWithTag("rewindAction").performClick()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("回溯").performClick()
+            assertTrue(relay.sent(Method.CHAT_REWIND).isEmpty())
+            compose.runOnUiThread { mounted = false }
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            assertEquals(1, relay.sent(Method.CHAT_REWIND).size)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        assertEquals(1, relay.sent(Method.CHAT_REWIND).size)
+    }
+
+    @Test fun conversationOnlyStaysSelectedAfterRestoration() {
+        val vm = viewModel()
+        val activity = StateRestorationTester(compose)
+        activity.setContent {
+            ClaudercTheme(darkTheme = false) { ChatScreen(state(), ChatActions(onRewind = vm::rewind)) }
+        }
+        openButton(2)
+        compose.onNodeWithTag("rewindAction").performClick()
+        compose.onNodeWithText("只回对话").performClick()
+        activity.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("回溯").performClick()
+        compose.waitForIdle()
+        val request = relay.sent(Method.CHAT_REWIND).single().decode(ChatRewindRequest.serializer())
+        assertEquals(target.uuid, request.uuid)
+        assertEquals(RewindRestore.CONVERSATION, request.restore)
+    }
+
+    @Test fun aCodeSelectionSendsConversationOnlyIfTheFilesDisappear() = confirmAfterFilesDisappear(returnFiles = false)
+    @Test fun aCodeSelectionIsKeptIfTheFilesReappear() = confirmAfterFilesDisappear(returnFiles = true)
+
+    private fun confirmAfterFilesDisappear(returnFiles: Boolean) {
+        var chat by mutableStateOf(state())
+        val vm = viewModel()
+        compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(chat, ChatActions(onRewind = vm::rewind)) } }
+        openButton(2)
+        compose.onNodeWithTag("rewindAction").performClick()
+        compose.onNodeWithText("只回代码").performClick()
+        compose.runOnUiThread { chat = chat.copy(items = items - edit) }
+        compose.onNodeWithText("这条消息之后没改过文件，只回对话。对话回去后，这条消息填回输入框。").assertIsDisplayed()
+        compose.onNodeWithText("只回代码").assertDoesNotExist()
+        if (returnFiles) {
+            compose.runOnUiThread { chat = state() }
+            compose.onNodeWithText("只回代码").assertIsDisplayed()
+        }
+        compose.onNodeWithText("回溯").performClick()
+        compose.waitForIdle()
+        val request = relay.sent(Method.CHAT_REWIND).single().decode(ChatRewindRequest.serializer())
+        assertEquals(if (returnFiles) RewindRestore.CODE else RewindRestore.CONVERSATION, request.restore)
+    }
+
+    @Test fun confirmedRewindSendsOnceAndDoesNotReopenOnTheRecreatedPage() {
+        val vm = viewModel()
+        fun page(activity: ComponentActivity) = activity.setContent {
+            ClaudercTheme(darkTheme = false) { ChatScreen(state(), ChatActions(onRewind = vm::rewind)) }
+        }
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity(::page)
+        openButton(2)
+        compose.onNodeWithTag("rewindAction").performClick()
+        val title = compose.onNodeWithText("回溯到这条消息之前")
+        title.assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("回溯").performClick()
+            compose.mainClock.advanceTimeBy(100)
+            title.assertIsDisplayed()
+            assertTrue(relay.sent(Method.CHAT_REWIND).isEmpty())
+            scenario.recreate()
+            scenario.onActivity(::page)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("userRow:2").assertIsDisplayed()
+        title.assertDoesNotExist()
+        assertEquals(1, relay.sent(Method.CHAT_REWIND).size)
     }
 
     @Test fun aTurnThatChangedNoFileOnlyTakesTheConversationBack() {

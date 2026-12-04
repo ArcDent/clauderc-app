@@ -1,6 +1,7 @@
 package clauderc.app.chat
 
 import clauderc.app.data.Fleet
+import clauderc.app.net.ConnectionState
 import clauderc.app.protocol.Answer
 import clauderc.app.protocol.ChatAnswerRequest
 import clauderc.app.protocol.ChatImageRequest
@@ -11,6 +12,7 @@ import clauderc.app.protocol.ChatItemsEvent
 import clauderc.app.protocol.ChatModelsResponse
 import clauderc.app.protocol.ChatOpenRequest
 import clauderc.app.protocol.ChatOpenResponse
+import clauderc.app.protocol.ChatRewindResponse
 import clauderc.app.protocol.ChatPendingEvent
 import clauderc.app.protocol.ChatSendRequest
 import clauderc.app.protocol.ChatSendResponse
@@ -30,6 +32,7 @@ import clauderc.app.protocol.Pending
 import clauderc.app.protocol.PendingKind
 import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.Question
+import clauderc.app.protocol.RewindRestore
 import clauderc.app.protocol.SessionList
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.ToolCall
@@ -504,6 +507,47 @@ class ChatLogicTest {
         stop.complete(Unit)
         vm.interrupt()
         assertEquals("answered, it can be sent again", 2, relay.sent(Method.CHAT_INTERRUPT).size)
+    }
+
+    @Test fun rewindWritesToTheNewPagesDraftAndKeepsTypingAfterTheRequest() = runTest(dispatcher) {
+        val disk = CoroutineScope(Dispatchers.IO + Job())
+        val drafts = clauderc.app.data.DraftStore(androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(
+            scope = disk, produceFile = { tmp.root.resolve("rewind.preferences_pb") },
+        ))
+        val cache = ChatCache()
+        fun create(store: androidx.lifecycle.ViewModelStore) = androidx.lifecycle.ViewModelProvider(store, object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, cache = cache, background = dispatcher, drafts = drafts) as T
+        })[ChatViewModel::class.java]
+        val store = androidx.lifecycle.ViewModelStore()
+        val newStore = androidx.lifecycle.ViewModelStore()
+        try {
+            val vm = create(store)
+            val gate = hold(Method.CHAT_REWIND)
+            vm.typed("回溯前的草稿")
+            vm.rewind(ChatItem(1, ItemKind.USER, text = "要回来的原话", uuid = "first"), RewindRestore.CONVERSATION)
+            eventually { while (relay.sent(Method.CHAT_REWIND).isEmpty()) kotlinx.coroutines.yield() }
+            store.clear()
+            val reopened = create(newStore)
+            reopened.typed("重开后写的字")
+            gate.complete(Unit)
+            val expected = "要回来的原话\n重开后写的字"
+            val restored = eventually { reopened.state.first { it.restore?.text == expected } }.restore!!
+            assertEquals(expected, drafts.draft("m-1", "s-need").first())
+            restored.applyDraft!!.invoke { it.text }
+            assertNull(reopened.state.value.restore)
+
+            reopened.typed("没再编辑的旧字")
+            relay.respond(Method.CHAT_REWIND, ChatRewindResponse.serializer(), ChatRewindResponse())
+            reopened.rewind(ChatItem(2, ItemKind.USER, text = "另一条原话", uuid = "second"), RewindRestore.CONVERSATION)
+            eventually { reopened.state.first { it.restore?.text == "另一条原话" } }
+            assertEquals("另一条原话", drafts.draft("m-1", "s-need").first())
+        } finally {
+            store.clear()
+            newStore.clear()
+            disk.cancel()
+        }
     }
 
     @Test fun nothingIsSentWhileARewindIsUnderway() = runTest(dispatcher) {
@@ -1095,6 +1139,24 @@ class ChatLogicTest {
         assertTrue(vm.state.value.outgoing.isEmpty())
     }
 
+    @Test fun aMessagePushedDuringOpenSettlesTheMatchingSendWithoutADuplicate() = runTest(dispatcher) {
+        val openGate = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(
+                items = listOf(text(1, ItemKind.USER, "继续"), text(2)), rev = 1,
+            ))
+        }
+        val sendGate = hold(Method.CHAT_SEND)
+        val vm = viewModel()
+        assertTrue(vm.send("继续"))
+        pushItems(2, text(3, ItemKind.USER, "继续"))
+        openGate.complete(Unit)
+
+        assertEquals(listOf(1L, 3L), vm.state.value.items.filter { it.text == "继续" }.map { it.seq })
+        assertTrue("only the written messages should remain", vm.state.value.outgoing.isEmpty())
+        sendGate.complete(Unit)
+        assertTrue(vm.state.value.outgoing.isEmpty())
+    }
+
     @Test fun twoSimultaneousFailedSendsKeepBothTextsInRestoreAndDraft() = runTest(dispatcher) {
         val storeScope = CoroutineScope(Dispatchers.IO + Job())
         val drafts = clauderc.app.data.DraftStore(
@@ -1210,6 +1272,69 @@ class ChatLogicTest {
         assertEquals("toolu_new", vm.state.value.pending?.toolUseId)
     }
 
+    @Test fun coldOpenReplaysRemovalReplacementAndAdditionOverTheSnapshot() = runTest(dispatcher) {
+        val gate = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(
+                items = listOf(text(1), text(2)), hasMore = true, rev = 1,
+            ))
+        }
+        val vm = viewModel()
+        pushItems(3, text(3))
+        pushItems(2, ChatItem(1, ItemKind.REMOVED), text(2, body = "新版本"))
+        gate.complete(Unit)
+        assertEquals(listOf("新版本", "第 3 条"), vm.state.value.items.map { it.text })
+        assertTrue(vm.state.value.hasMore)
+    }
+
+    @Test fun coldOpenKeepsBothTheSnapshotAndAnAppendPush() = runTest(dispatcher) {
+        val gate = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(text(10)), hasMore = true, rev = 1))
+        }
+        val vm = viewModel()
+        pushItems(2, text(11))
+        gate.complete(Unit)
+        assertEquals(listOf(10L, 11L), vm.state.value.items.map { it.seq })
+        assertTrue(vm.state.value.hasMore)
+        vm.loadOlder()
+        assertEquals(10L, relay.sent(Method.CHAT_OPEN).last().decode(ChatOpenRequest.serializer()).before)
+    }
+
+    @Test fun aResetWhileOpeningDropsTheSnapshotAndDoesNotResurrectEarlierPushes() = runTest(dispatcher) {
+        val gate = hold(Method.CHAT_OPEN) {
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items = (1L..3L).map { text(it) }, hasMore = true, rev = 1))
+        }
+        val vm = viewModel()
+        pushItems(2, text(4))
+        pushItems(3, text(1, body = "重置后"), reset = true)
+        pushItems(4, text(2, body = "新回复"))
+        gate.complete(Unit)
+        assertEquals(listOf("重置后", "新回复"), vm.state.value.items.map { it.text })
+        assertFalse(vm.state.value.hasMore)
+    }
+
+    @Test fun reopeningReplaysRemovalWithoutDroppingAlreadyLoadedOlderPages() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var latest = 0
+        relay.on(Method.CHAT_OPEN) { req ->
+            val older = req.decode(ChatOpenRequest.serializer()).before != null
+            if (!older && ++latest == 2) gate.await()
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(
+                items = (if (older) 1L..3L else 4L..6L).map { text(it) }, hasMore = !older, rev = 1,
+            ))
+        }
+        val vm = viewModel()
+        vm.loadOlder()
+        relay.state.value = ConnectionState.Waiting(1, 0)
+        relay.state.value = ConnectionState.Connected
+        pushItems(2, ChatItem(2, ItemKind.REMOVED), ChatItem(4, ItemKind.REMOVED), text(7))
+        gate.complete(Unit)
+        assertEquals(listOf(1L, 3L, 5L, 6L, 7L), vm.state.value.items.map { it.seq })
+        assertFalse(vm.state.value.hasMore)
+    }
+
+    private fun pushItems(rev: Long, vararg items: ChatItem, reset: Boolean? = null) =
+        relay.event(Method.CHAT_ITEMS, "m-1", ChatItemsEvent.serializer(), ChatItemsEvent("s-need", items.toList(), rev = rev, reset = reset))
+
     @Test fun resetItemsEventClearsOldItemsAndShowsNewTranscript() = runTest(dispatcher) {
         relay.respond(
             Method.CHAT_OPEN,
@@ -1279,6 +1404,54 @@ class ChatLogicTest {
         job.cancel()
     }
 
+    @Test fun lostPictureOnlyReplySettlesFromTheReopenSnapshotButUsesTheRemoteOriginals() = runTest(dispatcher) {
+        val photos = listOf("photo.0", "photo.1").map { clauderc.app.protocol.Image("image/jpeg", "AA==", id = it) }
+        val delivered = ChatItem(2, ItemKind.USER, text = "[Image #1] [Image #2]", images = photos)
+        val vm = reopenAfterLosingPictureOnlyReply(listOf(delivered))
+
+        assertEquals(delivered, vm.state.value.items.last())
+        assertTrue(vm.state.value.outgoing.isEmpty())
+        assertTrue(vm.state.value.attachments.isEmpty())
+        assertTrue(vm.state.value.wholeImages.isEmpty())
+        relay.respond(Method.CHAT_IMAGE, ChatImageResponse.serializer(), ChatImageResponse("image/jpeg", "BAUG"))
+        vm.loadImage("photo.0")
+        assertEquals("photo.0", relay.sent(Method.CHAT_IMAGE).single().decode(ChatImageRequest.serializer()).id)
+        assertTrue(vm.state.value.wholeImages.getValue("photo.0").bytes.contentEquals(byteArrayOf(4, 5, 6)))
+        assertEquals(1, relay.sent(Method.CHAT_SEND).size)
+    }
+
+    @Test fun lostPictureOnlyReplyRestoresAttachmentsWhenNoNewPurePictureRowMatches() = runTest(dispatcher) {
+        val pic = clauderc.app.protocol.Image("image/jpeg", "AA==", id = "photo")
+        val earlier = ChatItem(1, ItemKind.USER, text = "[Image #1] [Image #2]", images = listOf(pic, pic))
+        val otherRows = listOf(
+            ChatItem(2, ItemKind.USER, text = "[Image #1]", images = listOf(pic)),
+            ChatItem(3, ItemKind.USER, text = "[Image #1] [Image #2] 两张照片", images = listOf(pic, pic)),
+        )
+        val vm = reopenAfterLosingPictureOnlyReply(otherRows, earlier = earlier)
+
+        assertTrue(vm.state.value.outgoing.isEmpty())
+        assertEquals(listOf("a.jpg", "b.jpg"), vm.state.value.attachments.map { it.name })
+        assertTrue(vm.messages.first().contains("没有送到"))
+        assertEquals(1, relay.sent(Method.CHAT_SEND).size)
+    }
+
+    private fun reopenAfterLosingPictureOnlyReply(new: List<ChatItem>, earlier: ChatItem = text(1)): ChatViewModel {
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(earlier)))
+        val send = hold(Method.CHAT_SEND) { throw clauderc.app.net.NotConnectedException() }
+        val vm = viewModel()
+        vm.addImage("a.jpg", 3) { byteArrayOf(1, 2, 3) }
+        vm.addImage("b.jpg", 3) { byteArrayOf(2, 3, 4) }
+        assertTrue(vm.send(""))
+        relay.state.value = ConnectionState.Waiting(1, 0)
+        send.complete(Unit)
+        assertEquals(1, vm.state.value.outgoing.size)
+        assertTrue(vm.state.value.attachments.isEmpty())
+
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items = listOf(earlier) + new))
+        relay.state.value = ConnectionState.Connected
+        return vm
+    }
+
     @Test fun stoppedSessionChatSendUses120SecondTimeout() = runTest(dispatcher) {
         relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items = emptyList(), state = SessionState.Stopped))
         val vm = viewModel()
@@ -1310,6 +1483,44 @@ class ChatLogicTest {
         // Requesting loadImage for it does NOT hit the network.
         vm.loadImage("usr-local.0")
         assertTrue("no chat.image request sent", relay.sent(Method.CHAT_IMAGE).isEmpty())
+    }
+
+    @Test fun twoDevicesSendingPicturesOnlyUseTheOriginalForEachMessage() = runTest(dispatcher) {
+        val first = viewModel()
+        val second = viewModel()
+        val a = byteArrayOf(1, 2, 3)
+        val b = byteArrayOf(4, 5, 6)
+        val received = mapOf("a" to a, "b" to b)
+        val ackA = CompletableDeferred<Unit>()
+        val ackB = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_SEND) { req ->
+            if (req.decode(ChatSendRequest.serializer()).images!!.single().data == "AQID") ackA.await() else ackB.await()
+            kotlinx.serialization.json.JsonObject(emptyMap())
+        }
+        relay.on(Method.CHAT_IMAGE) { req ->
+            val id = req.decode(ChatImageRequest.serializer()).id
+            ProtocolJson.encodeToJsonElement(ChatImageResponse.serializer(), ChatImageResponse("image/jpeg", java.util.Base64.getEncoder().encodeToString(received.getValue(id))))
+        }
+        first.addImage("a.jpg", 3) { a }
+        second.addImage("b.jpg", 3) { b }
+        assertTrue(first.send(""))
+        assertTrue(second.send(""))
+        fun picture(seq: Long, id: String) = ChatItem(seq, ItemKind.USER, text = "[Image #1]",
+            images = listOf(clauderc.app.protocol.Image("image/jpeg", "AA==", id = id, width = 100, height = 100, size = 3)))
+        pushItems(1, picture(102, "b"))
+        assertEquals(1, first.state.value.outgoing.size)
+        assertEquals(1, second.state.value.outgoing.size)
+        ackB.complete(Unit)
+        assertTrue(second.state.value.outgoing.isEmpty())
+        assertEquals(1, first.state.value.outgoing.size)
+        pushItems(2, picture(103, "a"))
+        ackA.complete(Unit)
+        assertTrue(first.state.value.outgoing.isEmpty())
+        for (vm in listOf(first, second)) for ((id, bytes) in received) {
+            vm.loadImage(id)
+            assertTrue(vm.state.value.wholeImages.getValue(id).bytes.contentEquals(bytes))
+        }
+        assertEquals(listOf("a", "b", "a", "b"), relay.sent(Method.CHAT_IMAGE).map { it.decode(ChatImageRequest.serializer()).id })
     }
 
     @Test fun oldAppStyleDecodeStillReadsThumbnailData() {
@@ -1350,6 +1561,25 @@ class ChatLogicTest {
         assertEquals("failure keeps latest chat.state mode", "bypassPermissions", vm.state.value.permissionMode)
         assertFalse(vm.state.value.switchingMode)
         assertEquals("切换权限模式失败：切不过去", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun permissionModeSwitchIsSharedAcrossReopenedPagesUntilTheReply() = runTest(dispatcher) {
+        val cache = ChatCache()
+        val store = androidx.lifecycle.ViewModelStore()
+        val first = pageIn(store, cache)
+        val change = hold(Method.CHAT_SET_PERMISSION_MODE)
+        first.setPermissionMode("acceptEdits")
+        store.clear()
+        val newStore = androidx.lifecycle.ViewModelStore()
+        val reopened = pageIn(newStore, cache)
+        assertTrue(reopened.state.value.switchingMode)
+        reopened.setPermissionMode("plan")
+        assertEquals(1, relay.sent(Method.CHAT_SET_PERMISSION_MODE).size)
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", permissionMode = "auto", rev = 2))
+        change.complete(Unit)
+        assertFalse(reopened.state.value.switchingMode)
+        assertEquals("auto", reopened.state.value.permissionMode)
+        newStore.clear()
     }
 
     @Test fun aLatePermissionModeSuccessDoesNotReplaceTheModeReportedByTheComputer() = runTest(dispatcher) {

@@ -27,7 +27,9 @@ class ImageCache(
     /** The picture for [key], decoding [bytes] the first time. Null when it cannot be decoded. */
     suspend fun load(key: Any, bytes: () -> ByteArray?): ImageBitmap? {
         peek(key)?.let { return it }
-        val bitmap = withContext(background) { runCatching { bytes()?.let(decode) }.getOrNull() } ?: return null
+        val bitmap = withContext(background) {
+            runCatching { bytes()?.let { if (key is LegacyImageThumb) decodeFitting(it, 480) else decode(it) } }.getOrNull()
+        } ?: return null
         synchronized(this) { entries[key] = bitmap }
         return bitmap
     }
@@ -37,14 +39,16 @@ class ImageCache(
     }
 }
 
-/** Decodes [b] at a power-of-two scale that keeps its longest side within 4096 pixels. */
-internal fun decodeFitting(b: ByteArray): ImageBitmap? {
+/** Decodes [b] at a power-of-two scale, keeping its longest side within [longSide] pixels. */
+internal fun decodeFitting(b: ByteArray, longSide: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(b, 0, b.size, bounds)
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4096) sample *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) > longSide.toLong() * sample) sample *= 2
     return BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
 }
+
+internal data class LegacyImageThumb(val data: String)
 
 /** A chat picture, null until it is decoded. [key] identifies the picture, e.g. its base64 text. */
 @Composable

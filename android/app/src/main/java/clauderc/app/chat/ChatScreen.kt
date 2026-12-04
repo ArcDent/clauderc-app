@@ -112,6 +112,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -273,6 +274,14 @@ class ChatActions(
 /** The sheets and dialogs the chat page opens, one at a time. */
 private enum class ChatSheet { Attach, Model, Mode, Control, Fork, Worktree }
 
+private data class RewindPanel(val seq: Long, val confirmed: Boolean = false)
+
+// A confirmed panel stays mounted for its exit animation but must not reopen after rotation.
+private val rewindPanelSaver = Saver<RewindPanel?, Long>(
+    save = { it?.takeUnless(RewindPanel::confirmed)?.seq },
+    restore = { RewindPanel(it) },
+)
+
 /** The light tick when a message goes out or a permission is answered. */
 private fun HapticFeedback.tap() = performHapticFeedback(HapticFeedbackType.VirtualKey)
 
@@ -296,9 +305,8 @@ fun ChatScreen(
     }
     var ctlAnchor by remember { mutableStateOf<Rect?>(null) }
     var attachAnchor by remember { mutableStateOf<Rect?>(null) }
-    // The seq of the user's message whose rewind sheet is open; saved across rotation.
-    var rewindingSeq by rememberSaveable { mutableStateOf<Long?>(null) }
-    val rewinding = rewindingSeq?.let { seq -> state.items.firstOrNull { it.seq == seq } }
+    var rewindPanel by rememberSaveable(stateSaver = rewindPanelSaver) { mutableStateOf(null) }
+    val rewinding = rewindPanel?.let { panel -> state.items.firstOrNull { it.seq == panel.seq } }
     val viewerSelection = rememberViewerSelection(state)
     val viewing = viewerSelection.images
     val openImage: OpenImage = { v -> viewerSelection.open(state.items, v) }
@@ -593,11 +601,13 @@ fun ChatScreen(
     LaunchedEffect(state.restore) {
         val r = state.restore ?: return@LaunchedEffect
         fun apply(restore: Restore): String? {
-            val prior = input.value.text.ifBlank { restore.initialText }
+            val typed = input.value.text
+            val useInitial = typed.isBlank() || restore.initialText.startsWith("$typed\n") || restore.initialText.endsWith("\n$typed")
+            val prior = if (useInitial) restore.initialText else typed
             val next = when {
                 prior.isBlank() || restore.replace -> restore.text
                 restore.append -> "$prior\n${restore.text}"
-                input.value.text.isBlank() -> prior
+                useInitial -> prior
                 else -> null
             }
             if (next != null) input.value = TextFieldValue(next, TextRange(next.length))
@@ -712,7 +722,7 @@ fun ChatScreen(
                             padTop = with(density) { barHeight.toDp() },
                             padBottom = with(density) { dockHeight.toDp() },
                             snack = snack,
-                            onRewind = { rewindingSeq = it.seq },
+                            onRewind = { rewindPanel = RewindPanel(it.seq) },
                             reveal = loadReveal,
                         )
                     }
@@ -739,7 +749,7 @@ fun ChatScreen(
                     if (initialLoading) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { PageSpinner() }
                     } else {
-                        MessageList(state, actions, openImage, Modifier.weight(1f), snack = snack, onRewind = { rewindingSeq = it.seq }, reveal = loadReveal)
+                        MessageList(state, actions, openImage, Modifier.weight(1f), snack = snack, onRewind = { rewindPanel = RewindPanel(it.seq) }, reveal = loadReveal)
                     }
                     dock()
                 }
@@ -753,7 +763,11 @@ fun ChatScreen(
 
     rewinding?.let { item ->
         val files = remember(item, state.items) { filesChangedSince(state.items, item) }
-        RewindSheet(item, files, onDismiss = { rewindingSeq = null }) { mode ->
+        RewindSheet(
+            item, files,
+            onDismiss = { rewindPanel = null },
+            onConfirmed = { rewindPanel = RewindPanel(item.seq, confirmed = true) },
+        ) { mode ->
             actions.onRewind(item, mode)
         }
     }
@@ -1311,6 +1325,7 @@ private fun InkChatIsland(
                 when {
                     cmd.name.equals("model", ignoreCase = true) -> {
                         field = TextFieldValue(text.removeRange(w.start, w.end), TextRange(w.start))
+                        actions.onDraft(field.text)
                         onModels()
                     }
                     cmd.panel == true -> if (actions.onSend("/" + cmd.name)) {
@@ -2359,8 +2374,7 @@ private fun AssistantChunk(entry: ChatEntry.ReplyChunk) {
 }
 
 /**
- * The user's message. Its pictures open in the viewer from the bytes the phone has, so nothing is fetched; with
- * no file name they are titled by their format.
+ * The user's message. Older agents embed the original; numbered images can fetch it by id.
  */
 @Composable
 private fun UserBubble(item: ChatItem, onOpen: OpenImage) {
@@ -2370,7 +2384,8 @@ private fun UserBubble(item: ChatItem, onOpen: OpenImage) {
     RewindRow(item) { slid ->
         UserBubbleLayout(item.text.orEmpty(), images.size, faded = false, queued = item.queued == true, modifier = slid) { i ->
             val image = images[i]
-            val bitmap = rememberChatImage(image.data) { Base64.getDecoder().decode(image.data) }
+            val thumbKey = if (image.id == null) LegacyImageThumb(image.data) else image.data
+            val bitmap = rememberChatImage(thumbKey) { Base64.getDecoder().decode(image.data) }
             ChatPicture(bitmap, place = imagePlace(item.uuid ?: item.seq, i)) { from ->
                 onOpen(userViewing(item, i, image, from = from, bitmap = bitmap, radiusPx = radiusPx))
             }
@@ -3035,6 +3050,7 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
                     cmd.name.equals("model", ignoreCase = true) -> {
                         // /model would change the computer's default model; the phone's picker changes only this session.
                         field = TextFieldValue(text.removeRange(w.start, w.end), TextRange(w.start))
+                        actions.onDraft(field.text)
                         onModels()
                     }
                     // A panel command goes out as is, and its panel is seen in the terminal.

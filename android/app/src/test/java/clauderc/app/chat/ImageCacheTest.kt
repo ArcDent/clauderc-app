@@ -1,5 +1,6 @@
 package clauderc.app.chat
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,10 +13,12 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.robolectric.annotation.GraphicsMode
 
 /** Chat pictures are decoded off the main thread once and reused after that. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -33,6 +36,17 @@ class ImageCacheTest {
         assertEquals(1, decodes)
         assert(thread != main) { "decoded on the calling thread" }
         assertSame(bitmap, cache.peek("a"))
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun chatThumbnailIsSampledToAtMost480() {
+        val original = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
+        val bytes = java.io.ByteArrayOutputStream().also { original.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val data = java.util.Base64.getEncoder().encodeToString(bytes)
+        var shown: ImageBitmap? = null
+        compose.setContent { shown = rememberChatImage(LegacyImageThumb(data)) { bytes } }
+        compose.waitUntil(5_000) { shown != null }
+        assertTrue(maxOf(shown!!.width, shown!!.height) <= 480)
     }
 
     @Test fun undecodablePicturesAreNotCached() = runTest(UnconfinedTestDispatcher()) {

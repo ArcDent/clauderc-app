@@ -808,8 +808,7 @@ fun ImageViewer(
         if (id in pictures || data == null && remoteBytes == null) return@LaunchedEffect
         val picture = withContext(Dispatchers.Default) {
             val bytes = if (data == null) remoteBytes else try { Base64.getDecoder().decode(data) } catch (_: IllegalArgumentException) { null }
-            val cached = data?.let { current.bitmap ?: ImageCache.shared.peek(it) }
-            DecodedPicture(bytes, bytes?.let { cached ?: decodeFitting(it) })
+            DecodedPicture(bytes, bytes?.let { decodeFitting(it, 4096) })
         }
         if (id in images.nearbyIds(state.index)) pictures[id] = picture
     }
@@ -821,7 +820,7 @@ fun ImageViewer(
         else -> null
     }
     val currentThumb = key(current.place) {
-        current.bitmap ?: (if (current.local == null) rememberThumb(current.image) else ImageCache.shared.peek(current.local))
+        current.bitmap ?: (if (current.local == null) rememberThumb(current.image) else ImageCache.shared.peek(LegacyImageThumb(current.local)))
     }
     val title = if (local?.bitmap != null && local.bytes != null) {
         current.image.copy(width = local.bitmap.width, height = local.bitmap.height, size = local.bytes.size.toLong())
@@ -936,7 +935,7 @@ fun ImageViewer(
                         val thumb = when {
                             active -> currentThumb
                             entry.local == null && sliding -> rememberThumb(entry.image)
-                            else -> entry.bitmap ?: ImageCache.shared.peek(entry.local ?: "thumb:${entry.image.id}")
+                            else -> entry.bitmap ?: ImageCache.shared.peek(entry.local?.let(::LegacyImageThumb) ?: "thumb:${entry.image.id}")
                         }
                         val full = if (entry.image.id in nearby) pictures[entry.image.id]?.bitmap else null
                         ViewerSlide(i, entry, thumb, full, state, stageW, stageH, stagePlaced, offscreenShiftPx, animOn)

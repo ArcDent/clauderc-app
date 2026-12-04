@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -915,6 +916,24 @@ class ImageViewerTest {
             compose.onAllNodes(hasContentDescription("保存到相册") and SemanticsMatcher.keyNotDefined(SemanticsProperties.Disabled))
                 .fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun legacyViewerDecodesPastTheThumbnailAndSavesTheOriginalBytes() {
+        val (data, original) = png(6144, 1024)
+        val thumbnail = Bitmap.createBitmap(384, 64, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val msg = ChatItem(1, ItemKind.USER, images = listOf(Image("image/png", data)))
+        val entry = userViewing(msg, 0, msg.images!!.single(), bitmap = thumbnail)
+        val saved = mutableListOf<ByteArray?>()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                ImageViewer(ViewerImages(listOf(entry)), wholeOf = { error("no numbered original") }, failedOf = { false },
+                    onClosed = {}, onSave = { _, bytes -> saved += bytes })
+            }
+        }
+        waitForSave()
+        compose.onNodeWithText("3072 × 512", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("保存到相册").performClick()
+        assertTrue(original.contentEquals(checkNotNull(saved.single())))
     }
 
     @Test fun legacyImagesDecodeOnlyWhenSelectedAndKeepTheirBytesAcrossVisits() {
