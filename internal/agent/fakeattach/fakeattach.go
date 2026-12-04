@@ -28,23 +28,24 @@ import (
 )
 
 const (
-	envFlag  = "CLAUDERC_FAKE_ATTACH"
-	envLog   = "FAKE_ATTACH_LOG"
-	envNoise = "FAKE_ATTACH_NOISE_MS"
-	envTrans = "FAKE_ATTACH_TRANSCRIPT"
-	envDeliv = "FAKE_ATTACH_DELIVER"
-	envModes = "FAKE_ATTACH_MODES"
-	envConf  = "FAKE_ATTACH_CONFIRM"
-	envRew   = "FAKE_ATTACH_REWIND"
-	envRewD  = "FAKE_ATTACH_REWIND_DELAY_MS"
-	envRewT  = "FAKE_ATTACH_REWIND_TYPED"
-	envRewS  = "FAKE_ATTACH_REWIND_SLOW_MS"
-	envRewQ  = "FAKE_ATTACH_REWIND_QUOTE"
-	envRewB  = "FAKE_ATTACH_REWIND_BROKEN"
-	envRewK  = "FAKE_ATTACH_REWIND_STICKY"
-	envPerm  = "FAKE_ATTACH_PERMISSION"
-	envInput = "FAKE_ATTACH_INPUT"
-	envBusy  = "FAKE_ATTACH_BUSY"
+	envFlag        = "CLAUDERC_FAKE_ATTACH"
+	envLog         = "FAKE_ATTACH_LOG"
+	envNoise       = "FAKE_ATTACH_NOISE_MS"
+	envTrans       = "FAKE_ATTACH_TRANSCRIPT"
+	envDeliv       = "FAKE_ATTACH_DELIVER"
+	envModes       = "FAKE_ATTACH_MODES"
+	envConf        = "FAKE_ATTACH_CONFIRM"
+	envModelChange = "FAKE_ATTACH_MODEL_CHANGE"
+	envRew         = "FAKE_ATTACH_REWIND"
+	envRewD        = "FAKE_ATTACH_REWIND_DELAY_MS"
+	envRewT        = "FAKE_ATTACH_REWIND_TYPED"
+	envRewS        = "FAKE_ATTACH_REWIND_SLOW_MS"
+	envRewQ        = "FAKE_ATTACH_REWIND_QUOTE"
+	envRewB        = "FAKE_ATTACH_REWIND_BROKEN"
+	envRewK        = "FAKE_ATTACH_REWIND_STICKY"
+	envPerm        = "FAKE_ATTACH_PERMISSION"
+	envInput       = "FAKE_ATTACH_INPUT"
+	envBusy        = "FAKE_ATTACH_BUSY"
 )
 
 // Command is the argv of a fake attach to session id: the running test
@@ -312,7 +313,14 @@ func (in *input) render() {
 		}
 		b.WriteString("\r\n   Enter to set as default · s to use this session only · Esc to cancel\r\n")
 	case in.confirm:
-		b.WriteString("   Switch model?\r\n   ❯ 1. Yes, switch to the model\r\n")
+		yes, no, model := "❯", " ", pickerItems[in.cursor].label
+		switch os.Getenv(envModelChange) {
+		case "no":
+			yes, no = " ", "❯"
+		case "other model":
+			model = "Opus 5.5"
+		}
+		fmt.Fprintf(&b, "   Switch model?\r\n   %s 1. Yes, switch to %s\r\n   %s 2. No\r\n", yes, model, no)
 	case in.rewind == 1:
 		b.WriteString(strings.Repeat("▔", 40) + "\r\n  Rewind\r\n\r\n  Restore the code and/or conversation to the point before…\r\n\r\n")
 		all := append(append([]string{}, in.rows...), "(current)")
@@ -392,6 +400,9 @@ func (in *input) key(k string) bool {
 		in.mode = (in.mode + 1) % len(in.modes)
 	case k == "\x1b[A" && in.picker:
 		in.cursor = (in.cursor + len(pickerItems) - 1) % len(pickerItems)
+		if os.Getenv(envModelChange) == "cursor" {
+			in.cursor = (in.cursor + len(pickerItems) - 1) % len(pickerItems)
+		}
 	case k == "\x1b[B" && in.picker:
 		in.cursor = (in.cursor + 1) % len(pickerItems)
 	case k == "\x1b" && in.picker:
@@ -405,11 +416,12 @@ func (in *input) key(k string) bool {
 			in.escAt = time.Now()
 		}
 	case k == "s" && in.picker:
-		in.picker = false
-		in.confirm = os.Getenv(envConf) == "1"
+		change := os.Getenv(envModelChange)
+		in.picker = change == "sticky"
+		in.confirm = os.Getenv(envConf) == "1" || change == "no" || change == "other model"
 	case k == "\r" && in.confirm:
 		in.confirm = false
-	case k == "\r" && in.text == "/model":
+	case k == "\r" && !in.bash && in.text == "/model":
 		in.text, in.images = "", 0
 		in.picker, in.cursor = true, pickerCurrent
 	case k == "\r" && in.text == "/rewind" && in.rows != nil:
@@ -506,6 +518,9 @@ func (in *input) feed(b []byte) (error, bool) {
 				}
 			}
 			in.text += text
+			if text == "/model" && os.Getenv(envModelChange) == "edit" {
+				in.text += " sonnet"
+			}
 			in.pending = d[end+len(pasteEnd):]
 			in.render()
 		case d[0] == 0x1b:

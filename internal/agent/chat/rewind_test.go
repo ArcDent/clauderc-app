@@ -119,7 +119,7 @@ func TestRewindWithSuggestion(t *testing.T) {
 		return strings.Replace(strings.Replace(list, "  ❯ (current)", "    (current)", 1), "\n    "+text, "\n  ❯ "+text, 1)
 	}
 	wrapped := strings.Replace(suggestionScreen, " FOUR", "\r\x1b[1B FOUR", 1)
-	filled := strings.Replace(inputScreen, "❯ ", "❯ "+rewindTwo+"\n  two\n  three\n  four\n  five\n  six\n  seven", 1)
+	filled := handbackInput(strings.ReplaceAll(rewindTwo, " ", "\n  "))
 	opts := keyScreens(t, wrapped, `"$(printf '\r')"|A|"$(printf '\003')") n=$((${n:-0}+1)); cat "$d/$n" ;;`,
 		list, at("只回复 THREE"), at(rewindTwo), read("rewind-options"), filled, suggestionScreen)
 	f := rewindFixture(t, setup{opts: opts})
@@ -178,6 +178,95 @@ func TestRewindWhenTheComputerPicked(t *testing.T) {
 			}
 			if got := f.keyLog(); got != c.keys {
 				t.Errorf("keys %q, want %q", got, c.keys)
+			}
+		})
+	}
+}
+
+func TestRewindChangedTargetOrDraft(t *testing.T) {
+	t.Parallel()
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "attach", "testdata", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	list := read("rewind-list")
+	at := func(text string) string {
+		return strings.Replace(strings.Replace(list, "  ❯ (current)", "    (current)", 1), "\n    "+text, "\n  ❯ "+text, 1)
+	}
+	for _, change := range []string{"quote", "picked", "picked then changed", "draft", "suggestion then original", "clipped", "hidden", "summary", "clear lines", "draft after clear line"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			options := read("rewind-options")
+			moved := strings.Replace(strings.Replace(options, "❯ 1.", "  1.", 1), "  2. Restore conversation", "❯ 2. Restore conversation", 1)
+			if strings.HasPrefix(change, "picked") {
+				moved = read("rewind-options-picked")
+			}
+			if change == "quote" || change == "picked" {
+				moved = strings.Replace(moved, rewindTwo, "别的消息", 1)
+			}
+			after := handbackInput("电脑上的新草稿")
+			draw := `cat "$d/6"`
+			clear := `cat "$d/0"`
+			line := `:`
+			remaining := ""
+			switch change {
+			case "clipped":
+				after = handbackInput("请用 Edit 工具…")
+			case "hidden":
+				after = "─── ↑ 2 more ───\n  " + rewindTwo + "\n────────"
+			case "summary":
+				after = handbackInput("[Pasted text #1 +0 lines]")
+			case "clear lines", "draft after clear line":
+				head, tail, _ := strings.Cut(rewindTwo, "，")
+				after = handbackInput(head + "，\n  " + tail)
+				remaining = handbackInput(head + "，")
+				if change == "draft after clear line" {
+					remaining = handbackInput("电脑新草稿")
+				}
+				clear = `:`
+				line = `if [ "${n:-0}" -eq 5 ]; then if [ -z "$once" ]; then once=1; cat "$d/8"; else cat "$d/0"; fi; fi`
+			}
+			drawMove := `cat "$d/5"`
+			if change == "picked then changed" {
+				after = strings.Replace(moved, rewindTwo, "别的消息", 1)
+				drawMove += `; sleep 0.2; cat "$d/6"`
+			}
+			if change == "suggestion then original" {
+				after = suggestionScreen
+				draw += `; sleep 0.3; cat "$d/7"`
+			}
+			f := rewindFixture(t, setup{opts: keyScreens(t, inputScreen,
+				`"$(printf '\r')"|A) n=$((${n:-0}+1)); if [ "$n" -le 4 ]; then cat "$d/$n"; else `+draw+`; fi ;; B) moved=1; `+drawMove+` ;; "$(printf '\033')") if [ -n "$moved" ]; then if [ -z "$left" ]; then left=1; cat "$d/1"; else cat "$d/0"; fi; fi ;; "$(printf '\003')") `+clear+` ;; "$(printf '\025')") `+line+` ;;`, list, at("只回复 THREE"), at(rewindTwo), options, moved, after, handbackInput(rewindTwo), remaining)})
+			r := f.call(t, "one", protocol.MethodChatRewind, protocol.ChatRewindRequest{SessionID: shortID, UUID: rewindTwoUUID, Restore: protocol.RewindConversation})
+			keys := openRewind + up + up + "\r" + down
+			if change == "quote" || strings.HasPrefix(change, "picked") {
+				if r.Error == nil || !strings.Contains(r.Error.Message, "回溯面板要回到的是") || f.keyLog() != keys+esc+esc {
+					t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
+				}
+				return
+			}
+			want := "已经回溯，但电脑输入框里不是这条消息，没有清空"
+			keys += "\r"
+			switch change {
+			case "hidden", "clipped", "summary":
+				want = "已经回溯，但没能清空电脑上的输入框，原消息还留在那里"
+			case "clear lines":
+				want = ""
+				keys += "\x03\x15\x15"
+			case "draft after clear line":
+				want = "已经回溯，但没能清空电脑上的输入框，原消息还留在那里"
+				keys += "\x03\x15"
+			}
+			if change == "suggestion then original" {
+				want = ""
+				keys += "\x03"
+			}
+			if r.Error != nil || response[protocol.ChatRewindResponse](t, r.Body).Notice != want || f.keyLog() != keys {
+				t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
 			}
 		})
 	}

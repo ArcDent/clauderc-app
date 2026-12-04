@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -441,6 +442,69 @@ func TestCancelBlockedPasteReturnsAndSendsPasteEnd(t *testing.T) {
 	}
 	if strings.Contains(got, "\r") {
 		t.Fatalf("canceled paste still sent Enter")
+	}
+}
+
+func TestCanceledPasteEcho(t *testing.T) {
+	t.Parallel()
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("busy=%t", busy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			log := filepath.Join(dir, "keys")
+			release := filepath.Join(dir, "quiet")
+			output := `sleep 0.2;printf old`
+			if busy {
+				output = `while [ ! -e "$2" ]; do printf '\rworking'; sleep 0.1; done; printf '\rold    '`
+			}
+			p := attach.NewPool(attach.Options{Command: func(string) []string {
+				return []string{"/bin/sh", "-c", `stty raw -echo;printf ready;dd bs=1 count=15 of="$1" 2>/dev/null; ` + output + `; exec cat >> "$1"`, "sh", log, release}
+			}})
+			t.Cleanup(p.Close)
+			c, err := p.Acquire(context.Background(), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Release("test")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				st := attach.SendKeys("old", nil, 0)[0]
+				st.Wait = time.Minute
+				done <- c.Send(ctx, []attach.Step{st})
+			}()
+			waitLog(t, log, "\x1b[201~")
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			press := func() error {
+				return c.Do(context.Background(), func(term *attach.Term) error {
+					sent, err := term.SendIf(func(v attach.View) bool { return !strings.Contains(v.Text(), "old") }, attach.EnterKeys()[0])
+					if sent {
+						t.Error("typed Enter before the paste echo settled")
+					}
+					return err
+				})
+			}
+			err = press()
+			if busy {
+				if !errors.Is(err, attach.ErrUnreliableScreen) {
+					t.Fatalf("noisy screen: %v", err)
+				}
+				if err := os.WriteFile(release, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				err = press()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := waitLog(t, log, "\x1b[201~"); strings.Contains(got, "\r") {
+				t.Fatalf("keys=%q", got)
+			}
+		})
 	}
 }
 

@@ -29,11 +29,12 @@ const (
 
 type handback struct {
 	protocol.Handback
-	state     handbackState
-	sessionID string
-	mark      rewindMark
-	input     string
-	images    []protocol.ChatImageResponse
+	state      handbackState
+	sessionID  string
+	mark       rewindMark
+	input      string
+	clearClaim string
+	images     []protocol.ChatImageResponse
 }
 
 type handbacks struct {
@@ -207,23 +208,13 @@ func (h *Handler) claimHandback(ctx context.Context, req protocol.Envelope) prot
 	if p.ID == "" {
 		return agent.Reply(req, res)
 	}
-	if p.state == handbackLeft && body.Query {
-		res, _ = h.handbacks.decide(body, handbackTaken, false)
-		return agent.Reply(req, res)
-	}
 	target, err := h.lookup(ctx, body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
 	if !target.Running {
-		h.handbacks.leaveInput(target, "", true, true)
+		h.leaveStoppedInput(target)
 		res, p = h.handbacks.status(body)
-		if p.state == handbackLeft {
-			res = h.takeLeft(target, body, p)
-		}
-		return agent.Reply(req, res)
-	}
-	if body.Query {
 		if p.state == handbackLeft {
 			res = h.takeLeft(target, body, p)
 		}
@@ -234,59 +225,97 @@ func (h *Handler) claimHandback(ctx context.Context, req protocol.Envelope) prot
 		if p.ID == "" {
 			return nil
 		}
+		if p.state == handbackPending && !body.Query {
+			waitClearCooldown(t)
+		}
 		now, err := h.lookup(ctx, target.ID)
 		if err != nil {
 			return err
 		}
 		if !now.Running {
-			h.handbacks.leaveInput(now, "", true, true)
+			h.leaveStoppedInput(now)
 			res, p = h.handbacks.status(body)
 		}
 		if p.state == handbackLeft {
 			res = h.takeLeft(now, body, p)
 			return nil
 		}
-		if p.ID == "" {
+		if p.ID == "" || body.Query && body.Claim != p.clearClaim {
 			return nil
 		}
-		_, err = waitInput(t, errOffInput)
-		if errors.Is(err, attach.ErrUnreliableScreen) {
+		v, err := waitInput(t, errOffInput)
+		if !body.Query && errors.Is(err, attach.ErrUnreliableScreen) {
 			return err
 		}
 		f := openFollower(h.opts.Source.ClaudeDir, p.sessionID)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		v := t.View()
-		if v.Unreliable {
-			return attach.ErrUnreliableScreen
+		unchanged := now.SessionID == p.sessionID && f != nil && f.Pending(now.Blocked()) == nil && f.Last() == p.mark.last
+		if body.Query {
+			if unchanged && err == nil && inputEmpty(v.Text()) && !screenWorking(v.Text()) {
+				h.rewound(now, p.mark, handbackPending)
+				res, _ = h.handbacks.decide(body, handbackTaken, false)
+			}
+			return nil
 		}
-		box, _ := inputBox(v.Text())
-		if err != nil || inputError(v, errOffInput) != nil || !box.closed || box.bash || box.hidden != "" || box.body != p.input || screenWorking(v.Text()) ||
-			now.SessionID != p.sessionID || f == nil || f.Pending(now.Blocked()) != nil || f.Last() != p.mark.last {
+		if !unchanged {
 			res, _ = h.handbacks.decide(body, handbackVoid, false)
+			return nil
+		}
+		if p.clearClaim != "" && p.clearClaim != body.Claim {
 			return nil
 		}
 		// Once Ctrl+C can go out, finish the claim even if its reply is lost.
 		t, cancel := t.Detached(idleClearTimeout)
 		defer cancel()
-		lastCtrlC := t.LastCtrlC()
-		empty, changed := clearInputSteps(t, time.Now().Add(idleClearTimeout), &box)
-		if lastCtrlC.Equal(t.LastCtrlC()) {
-			v := t.View()
-			if v.Unreliable {
-				return attach.ErrUnreliableScreen
+		var empty, matches bool
+		var unknown, handed bool
+		sent, err := t.SendIf(func(v attach.View) bool {
+			if err := inputError(v, errOffInput); err != nil {
+				unknown = !knownPanel(v.Text())
+				return false
 			}
-			if after, _ := inputBox(v.Text()); box != after || screenWorking(v.Text()) {
-				res, _ = h.handbacks.decide(body, handbackVoid, false)
-				return nil
+			box, _ := inputBox(v.Text())
+			if box.bash || screenWorking(v.Text()) {
+				return false
 			}
+			empty = box.empty() && p.clearClaim == body.Claim
+			matches = box.hidden == "" && box.body == p.input
+			handed = matches && time.Since(t.LastCtrlC()) >= clearCooldown
+			return handed
+		}, attach.ClearInputKeys()[0])
+		if handed {
+			h.handbacks.noteClear(body)
 		}
-		if !empty && !changed {
-			if t.View().Unreliable {
-				return attach.ErrUnreliableScreen
+		if unknown {
+			return attach.ErrUnreliableScreen
+		}
+		if err != nil {
+			return err
+		}
+		if sent {
+			changed := false
+			empty = t.WaitFor(func(s string) bool {
+				box, _ := inputBox(s)
+				if box.closed && !box.bash {
+					changed = changed || box.body != p.input
+					return box.empty()
+				}
+				return false
+			}, time.Second)
+			if !empty && !changed {
+				if t.View().Unreliable {
+					return attach.ErrUnreliableScreen
+				}
+				return errHandbackNotCleared
 			}
-			return errHandbackNotCleared
+		} else if !empty {
+			if matches {
+				return errHandbackNotCleared
+			}
+			res, _ = h.handbacks.decide(body, handbackVoid, false)
+			return nil
 		}
 		h.rewound(now, p.mark, handbackPending)
 		res, _ = h.handbacks.decide(body, handbackTaken, !empty)
@@ -298,7 +327,22 @@ func (h *Handler) claimHandback(ctx context.Context, req protocol.Envelope) prot
 	return agent.Reply(req, res)
 }
 
+func (b *handbacks) noteClear(r protocol.ChatHandbackRequest) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, p := range b.offers[r.SessionID] {
+		if p.ID == r.ID && p.state == handbackPending {
+			p.clearClaim = r.Claim
+			return
+		}
+	}
+}
+
 func (h *Handler) takeLeft(target discovery.Target, body protocol.ChatHandbackRequest, p handback) protocol.ChatHandbackResponse {
+	if p.clearClaim != "" && p.clearClaim != body.Claim {
+		res, _ := h.handbacks.status(body)
+		return res
+	}
 	res, won := h.handbacks.decide(body, handbackTaken, false)
 	if won && !body.Query && target.SessionID == p.sessionID {
 		h.rewound(target, p.mark, handbackLeft)
@@ -307,28 +351,80 @@ func (h *Handler) takeLeft(target discovery.Target, body protocol.ChatHandbackRe
 }
 
 func lastHandbackMessage(f *transcript.Follower, uuid string) bool {
-	items, _ := f.Page(0, 1)
-	return len(items) == 1 && items[0].UUID == uuid && items[0].Kind == protocol.ItemUser
+	for before := int64(0); ; {
+		items, more := f.Page(before, protocol.ChatPageSize)
+		for _, it := range slices.Backward(items) {
+			if it.Kind == protocol.ItemUser {
+				return it.UUID == uuid
+			}
+		}
+		if !more {
+			return false
+		}
+		before = items[0].Seq
+	}
 }
 
 // leaveInput reports whether a send's input holds a pending offer.
-func (b *handbacks) leaveInput(target discovery.Target, input string, cleared, stopped bool) bool {
+func (h *Handler) leaveInput(target discovery.Target, box inputRegion, cleared bool) bool {
+	b := &h.handbacks
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, p := range b.offers[target.ID] {
 		if p.state == handbackPending && p.sessionID == target.SessionID {
-			if !stopped && input != p.input {
+			if p.clearClaim != "" && box.empty() && cleared {
+				b.mu.Unlock()
+				f := openFollower(h.opts.Source.ClaudeDir, p.sessionID)
+				// An unreadable record is not evidence of a resend.
+				valid := f == nil || lastHandbackMessage(f, p.mark.uuid)
+				b.mu.Lock()
+				if p.state != handbackPending || !slices.Contains(b.offers[target.ID], p) {
+					return false
+				}
+				if !valid {
+					b.finish(target.ID, p, handbackVoid, "", false)
+					return false
+				}
+			}
+			if box.hidden != "" || box.bash || box.body != p.input && !(p.clearClaim != "" && box.empty()) {
 				b.finish(target.ID, p, handbackVoid, "", false)
 				return false
 			}
 			if cleared {
-				p.state = handbackLeft
-				if len(b.offers[target.ID]) > 3 {
-					b.finish(target.ID, b.offers[target.ID][0], handbackVoid, "", false)
-				}
+				b.left(target.ID, p)
 			}
 			return true
 		}
 	}
 	return false
+}
+
+func (b *handbacks) left(id string, p *handback) {
+	p.state = handbackLeft
+	if len(b.offers[id]) > 3 {
+		b.finish(id, b.offers[id][0], handbackVoid, "", false)
+	}
+}
+
+func (h *Handler) leaveStoppedInput(target discovery.Target) {
+	b := &h.handbacks
+	b.mu.Lock()
+	i := slices.IndexFunc(b.offers[target.ID], func(p *handback) bool { return p.state == handbackPending })
+	if i < 0 {
+		b.mu.Unlock()
+		return
+	}
+	p := b.offers[target.ID][i]
+	b.mu.Unlock()
+	f := openFollower(h.opts.Source.ClaudeDir, target.SessionID)
+	valid := p.sessionID == target.SessionID && (f == nil || lastHandbackMessage(f, p.mark.uuid))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if p.state == handbackPending && slices.Contains(b.offers[target.ID], p) {
+		if valid {
+			b.left(target.ID, p)
+		} else {
+			b.finish(target.ID, p, handbackVoid, "", false)
+		}
+	}
 }

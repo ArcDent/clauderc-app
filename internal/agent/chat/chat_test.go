@@ -939,7 +939,8 @@ func TestSendCleansControlBytes(t *testing.T) {
 // A custom answer is typed key by key; Shift+Tab and Ctrl+C in it are not.
 func TestAnswerCustomCleansControlBytes(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, setup{screen: questionScreen("颜色？")})
+	f := newFixture(t, setup{opts: keyScreens(t, questionScreen("颜色？", "❯ 1. 红", "  2. 绿", "  3. Type something."),
+		`B) n=$((${n:-0}+1));cat "$d/$n" ;; Z) cat "$d/3" ;;`, questionScreen("颜色？", "❯ 2. 绿"), questionScreen("颜色？", "❯ 3. Type something."), questionScreen("颜色？", "❯ 3. 都[Z不要"))})
 	f.blockedOn(t, "toolu_q1", "AskUserQuestion", `{"questions":[{"question":"颜色？","header":"颜色","multiSelect":false,"options":[{"label":"红","description":""},{"label":"绿","description":""}]}]}`)
 	f.ok(t, "c1", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "toolu_q1", Answers: []protocol.Answer{{Custom: "都\x1b[Z不\x03要"}}})
 	got := f.keyLog()

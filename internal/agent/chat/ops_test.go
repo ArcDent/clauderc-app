@@ -51,6 +51,68 @@ func TestAnswerRejectsChangedPending(t *testing.T) {
 	}
 }
 
+func TestAnswerChecksHighlightedRow(t *testing.T) {
+	t.Parallel()
+	const prompt = "哪种水果？"
+	const single = `{"questions":[{"question":"哪种水果？","options":[{"label":"苹果"},{"label":"香蕉和蓝莓的组合"}]}]}`
+	q := prompt + "\n❯ 1. 苹果\n  2. 香蕉和蓝莓的组合\n  3. Type something."
+	for _, tc := range []struct {
+		name, after string
+		ok          bool
+	}{
+		{"permission", editPrompt, false}, {"wrong row", q, false}, {"wrong label", prompt + "\n❯ 2. 桃子", false},
+		{"wrong pending", prompt + "\n❯ 2. 香蕉和蓝莓的组合", false},
+		{"wrapped", "│ 哪种\n│ 水果？\n│ ❯ 2. 香蕉和\n│ 蓝莓的组合", true},
+		{"truncated", prompt + "\n❯ 2. 香蕉和蓝…", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			change := `cat "$d/1"`
+			if tc.name == "wrong pending" {
+				change += `; printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"other","name":"Bash","input":{"command":"pwd"}}]}}' >> "$FAKE_ATTACH_TRANSCRIPT"`
+			}
+			f := newFixture(t, setup{opts: keyScreens(t, q, `B) `+change+` ;;`, tc.after)})
+			f.blockedOn(t, "ask", "AskUserQuestion", single)
+			r := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{1}}}})
+			want := down
+			if tc.ok {
+				want += "\r"
+			}
+			if (r.Error == nil) != tc.ok || r.Error != nil && r.Error.Code != protocol.CodePendingChanged || f.keyLog() != want {
+				t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
+			}
+		})
+	}
+	t.Run("custom", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, setup{opts: keyScreens(t, q, `B) n=$((${n:-0}+1)); cat "$d/$n" ;; x) cat "$d/3" ;;`, prompt+"\n❯ 2. 香蕉和蓝莓的组合", prompt+"\n❯ 3. Type something.", prompt+"\n❯ 3. mix")})
+		f.blockedOn(t, "ask", "AskUserQuestion", single)
+		f.ok(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Custom: "mix"}}})
+		if f.keyLog() != down+down+"mix\r" {
+			t.Fatal(f.keyLog())
+		}
+	})
+	t.Run("already checked", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, setup{screen: questionScreen("你喜欢哪些水果？", "❯ 1. [✔] 苹果")})
+		f.blockedOn(t, "ask", "AskUserQuestion", multiSelectInput)
+		r := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{0}}}})
+		if r.Error == nil || r.Error.Code != protocol.CodePendingChanged || f.keyLog() != "" {
+			t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
+		}
+	})
+	t.Run("review on cancel", func(t *testing.T) {
+		t.Parallel()
+		q1, q2, _ := answerScreens()
+		f := newFixture(t, setup{opts: stepAttach(t, q1, q2, questionScreen("Review your answers", "  1. Submit answers", "❯ 2. Cancel"))})
+		f.blockedOn(t, "ask", "AskUserQuestion", twoQuestionInput)
+		r := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{1}}, {Selected: []int{1}}}})
+		if r.Error == nil || r.Error.Code != protocol.CodePendingChanged || f.keyLog() != down+"\r"+down+"\r" {
+			t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
+		}
+	})
+}
+
 func TestAnswerPermission(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -63,6 +125,54 @@ func TestAnswerPermission(t *testing.T) {
 		if got := f.keyLog(); got != c.keys {
 			t.Errorf("%s: keys %q, want %q", c.decision, got, c.keys)
 		}
+	}
+}
+
+func TestAnswerNumberedQuestion(t *testing.T) {
+	t.Parallel()
+	const q = "按什么顺序？\n1. 先备份\n2. 再发布"
+	f := newFixture(t, setup{screen: q + "\n❯ 1. 确定"})
+	f.blockedOn(t, "ask", "AskUserQuestion", fmt.Sprintf(`{"questions":[{"question":%q,"options":[{"label":"确定"}]}]}`, q))
+	f.ok(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{0}}}})
+	if keys := f.keyLog(); keys != "\r" {
+		t.Fatal(keys)
+	}
+}
+
+func TestAnswerCustomBeforeTyping(t *testing.T) {
+	t.Parallel()
+	const question = "怎么命名？"
+	const form = `{"questions":[{"question":"怎么命名？","options":[{"label":"默认"}]}]}`
+	const first = question + "\n❯ 1. 默认\n  2. Type something."
+	const editing = question + "\n  1. 默认\n❯ 2. Type something."
+	for _, tc := range []struct {
+		name, after string
+		ok          bool
+	}{{"permission", editPrompt, false}, {"wrong row", first, false}, {"wrong pending", editing, false}, {"double space", editing, true}, {"spaces removed", editing, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			draw := `cat "$d/1"`
+			if tc.name == "wrong pending" {
+				draw += `; printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"other","name":"Bash","input":{"command":"pwd"}}]}}' >> "$FAKE_ATTACH_TRANSCRIPT"`
+			}
+			shown := "a  b"
+			if tc.name == "spaces removed" {
+				shown = "ab"
+			}
+			f := newFixture(t, setup{opts: keyScreens(t, first, `B) `+draw+` ;; b) cat "$d/2" ;;`, tc.after, question+"\n❯ 2. "+shown)})
+			f.blockedOn(t, "ask", "AskUserQuestion", form)
+			r := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Custom: "a  b"}}})
+			want := down
+			if tc.ok {
+				want += "a  b\r"
+			}
+			if tc.name == "spaces removed" {
+				want += "a  b"
+			}
+			if (r.Error == nil) != tc.ok || r.Error != nil && r.Error.Code != protocol.CodePendingChanged || f.keyLog() != want {
+				t.Fatalf("response=%+v keys=%q", r, f.keyLog())
+			}
+		})
 	}
 }
 
@@ -79,8 +189,13 @@ func TestAnswerQuestions(t *testing.T) {
 		{"two questions", twoQuestionInput, []protocol.Answer{{Selected: []int{1}}, {Selected: []int{1}}}, "\x1b[B\r\x1b[B\r\r"},
 	}
 	for _, c := range cases {
-		// One screen shows every step, so only the keys are looked at.
-		f := newFixture(t, setup{screen: questionScreen("你喜欢哪些水果？", "你喜欢哪种颜色？", "你喜欢哪种动物？", "Review your answers")})
+		q1, q2, review := answerScreens()
+		opts := stepAttach(t, q1, q2, review)
+		if c.name == "multi select" {
+			fruit := func(row string) string { return questionScreen("你喜欢哪些水果？", row) }
+			opts = keyScreens(t, fruit("❯ 1. [ ] 苹果"), `B|C) n=$((${n:-0}+1)); cat "$d/$n" ;;`, fruit("❯ 2. [ ] 香蕉"), fruit("❯ 3. [ ] 樱桃"), fruit("❯ 4. [ ] 葡萄"), review)
+		}
+		f := newFixture(t, setup{opts: opts})
 		f.blockedOn(t, "toolu_q1", "AskUserQuestion", c.input)
 		f.ok(t, "c1", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "toolu_q1", Answers: c.answers})
 		if got := f.keyLog(); got != c.keys {
@@ -197,6 +312,7 @@ func TestModelOpsLeaveComputerDraftAlone(t *testing.T) {
 		{"two lines", "电脑草稿\n第二行"},
 		{"30 lines", strings.Repeat("电脑草稿\n", 29) + "第30行"},
 		{"bash", "! ls -la"},
+		{"empty bash", "!"},
 	} {
 		for _, op := range []struct {
 			method protocol.Method
@@ -217,10 +333,76 @@ func TestModelOpsLeaveComputerDraftAlone(t *testing.T) {
 	}
 }
 
+func TestModelScreenChanges(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, keys string }{
+		{"edit", strings.TrimSuffix(openPicker, "\r")}, {"cursor", openPicker + up + esc},
+		{"no", openPicker + up + "s"}, {"other model", openPicker + up + "s\r"}, {"sticky", openPicker + up + "s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, setup{attachEnv: []string{"FAKE_ATTACH_MODEL_CHANGE=" + tc.name}})
+			r := f.call(t, "one", protocol.MethodChatSetModel, protocol.ChatSetModelRequest{SessionID: shortID, Model: "glm-5.3-flash[1M]"})
+			if (r.Error == nil) != (tc.name == "other model") || f.keyLog() != tc.keys {
+				t.Fatalf("response = %+v, keys = %q, want %q", r, f.keyLog(), tc.keys)
+			}
+			if tc.name == "sticky" && r.Error.Message != "电脑上的模型选择界面没有关上，请在终端视图里看一下" {
+				t.Fatal(r.Error)
+			}
+		})
+	}
+}
+
+func TestSetModelCurrentConfirmation(t *testing.T) {
+	t.Parallel()
+	const label = "Default (recommended)"
+	const picker = "Select model\n❯ 1. " + label + "\n\ns to use this session only"
+	const yes = "Switch model?\n❯ 1. Yes, switch to " + label + "\n  2. No"
+	const hooks = "Running PreModelSwitch hooks"
+	for _, tc := range []struct {
+		name, screen string
+		ok, late     bool
+	}{
+		{"latest No", yes + "\nSwitch model?\n  1. Yes, switch to Default\n❯ 2. No", false, false},
+		{"picker below old Yes", yes + "\n" + picker, false, false},
+		{"default display name", "Switch model?\n❯ 1. Yes, switch to Sonnet 5.5\n  2. No", true, false},
+		{"hooks stuck", hooks, false, false}, {"confirm after hooks", hooks, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			draw := `cat "$d/3"`
+			if tc.late {
+				draw += `; sleep 2.2; cat "$d/4"`
+			}
+			f := newFixture(t, setup{opts: keyScreens(t, inputScreen, `l) cat "$d/1" ;; "$(printf '\r')") if [ -z "$opened" ]; then opened=1;cat "$d/2";else cat "$d/0";fi ;; s) `+draw+` ;;`, handbackInput("/model"), picker, tc.screen, yes)})
+			r := f.call(t, "one", protocol.MethodChatSetModel, protocol.ChatSetModelRequest{SessionID: shortID, Model: label})
+			keys := openPicker + "s"
+			if tc.ok {
+				keys += "\r"
+			}
+			if (r.Error == nil) != tc.ok || r.Error != nil && r.Error.Message != "电脑上的模型选择界面没有关上，请在终端视图里看一下" || f.keyLog() != keys {
+				t.Fatalf("response=%+v keys=%q", r, f.keyLog())
+			}
+		})
+	}
+}
+
+func TestSetModelIgnoresAQuotedConfirmation(t *testing.T) {
+	t.Parallel()
+	const label = "Default (recommended)"
+	const picker = "Select model\n❯ 1. " + label + "\n\ns to use this session only"
+	quoted := "Switch model?\n❯ 1. Yes, switch to " + label + "\n  2. No\n" + inputScreen
+	f := newFixture(t, setup{opts: keyScreens(t, inputScreen, `l) cat "$d/1" ;; "$(printf '\r')") cat "$d/2" ;; s) cat "$d/3" ;;`, handbackInput("/model"), picker, quoted)})
+	r := f.call(t, "one", protocol.MethodChatSetModel, protocol.ChatSetModelRequest{SessionID: shortID, Model: label})
+	if r.Error != nil || f.keyLog() != openPicker+"s" {
+		t.Fatalf("response=%+v keys=%q, want success without Enter", r, f.keyLog())
+	}
+}
+
 func TestModelsAllowsOnlyASuggestion(t *testing.T) {
 	t.Parallel()
 	picker := "   Select model\n\n   ❯ 1. Opus 5.5\n\n   Enter to set as default · s to use this session only · Esc to cancel"
-	f := newFixture(t, setup{opts: keyScreens(t, suggestionScreen, `"$(printf '\r')") cat "$d/1" ;;`, picker)})
+	f := newFixture(t, setup{opts: keyScreens(t, suggestionScreen, `l) cat "$d/2" ;; "$(printf '\r')") opened=1; cat "$d/1" ;; "$(printf '\033')") [ -n "$opened" ] && cat "$d/0" ;;`, picker, handbackInput("/model"))})
 	var res protocol.ChatModelsResponse
 	if err := json.Unmarshal(f.ok(t, "c1", protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID}), &res); err != nil {
 		t.Fatal(err)
@@ -230,6 +412,15 @@ func TestModelsAllowsOnlyASuggestion(t *testing.T) {
 	}
 	if got := f.keyLog(); got != openPicker+"\x1b" {
 		t.Errorf("keys %q, want the picker opened and closed without clearing input", got)
+	}
+}
+
+func TestModelsReportsPickerStillOpen(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, setup{opts: keyScreens(t, inputScreen, `l) cat "$d/1" ;; "$(printf '\r')") cat "$d/2" ;;`, handbackInput("/model"), "Select model\n❯ 1. Opus\n\ns to use this session only")})
+	r := f.call(t, "one", protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID})
+	if r.Error == nil || r.Error.Message != "电脑上的模型选择界面没有关上，请在终端视图里看一下" || f.keyLog() != openPicker+esc {
+		t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
 	}
 }
 
@@ -533,18 +724,15 @@ func TestModelOpsRefusedWhilePickerOpen(t *testing.T) {
 	}
 }
 
-// When the picker does not show up after /model, Esc is pressed in case it
-// opens late, so it is never left open with Enter saving the default.
-func TestModelsLeavesWithEscWhenPickerNeverShows(t *testing.T) {
+func TestModelsDoesNotEscapeWhenPickerNeverShows(t *testing.T) {
 	t.Parallel()
-	// The recorded prompt screen never reacts to keys.
-	f := newFixture(t, setup{replay: "mode-default2"})
+	f := newFixture(t, setup{opts: keyScreens(t, inputScreen, `l) cat "$d/1" ;; "$(printf '\r')") cat "$d/0" ;;`, handbackInput("/model"))})
 	res := f.call(t, "c1", protocol.MethodChatModels, protocol.ChatModelsRequest{SessionID: shortID})
 	if res.Error == nil || res.Error.Message != "电脑上的模型选择界面没有出现，已取消" {
 		t.Errorf("error %+v", res.Error)
 	}
-	if got := f.keyLog(); got != openPicker+"\x1b" {
-		t.Fatalf("keys %q, want the picker opened and the last key Esc", got)
+	if got := f.keyLog(); got != openPicker {
+		t.Fatalf("keys %q, want only /model and Enter", got)
 	}
 }
 
@@ -646,7 +834,7 @@ func slowStepAttach(t *testing.T, delay time.Duration, screens ...string) func(*
 	if delay > 0 {
 		draw = fmt.Sprintf(`sleep %.3f; %s`, delay.Seconds(), draw)
 	}
-	return shellAttach(`d='` + dir + `'; cr=$(printf '\r'); i=0; cat "$d/0"; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "$cr" ]; then i=$((i+1)); [ -f "$d/$i" ] && { ` + draw + `; }; fi; done`)
+	return shellAttach(`d='` + dir + `'; cr=$(printf '\r'); i=0; cat "$d/0"; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "$cr" ]; then i=$((i+1)); [ -f "$d/$i" ] && { ` + draw + `; }; elif [ "$c" = B ]; then sed 's/❯ 1\./  1./;s/  2\./❯ 2./' "$d/$i"; fi; done`)
 }
 
 // A prompt that comes up while chat.interrupt waits for the terminal would
@@ -734,8 +922,7 @@ func TestAnswerLooksForEachQuestion(t *testing.T) {
 		err     string
 	}{
 		{"each question shows", []string{q1, q2, review}, "\x1b[B\r\x1b[B\r\r", ""},
-		// The prompt stays on the first question: Esc leaves it.
-		{"second question missing", []string{q1}, "\x1b[B\r\x1b", "回答到一半，电脑上的题目变了，已按 Esc 退出这次提问"},
+		{"second question missing", []string{q1}, "\x1b[B\r", changed},
 		// Answered on the computer meanwhile: the input box gets no key.
 		{"prompt closed", []string{q1, inputScreen}, "\x1b[B\r", changed},
 		// A permission prompt that came up gets no key, not even Esc.
@@ -786,7 +973,7 @@ func TestAnswerWaitsForTheNextQuestion(t *testing.T) {
 		{"drawn late", 1500 * time.Millisecond, []string{q1, q2, review},
 			"\x1b[B\r\x1b[B\r\r", "", 3 * time.Second, 0},
 		{"never drawn", 0, []string{q1},
-			"\x1b[B\r\x1b", "回答到一半，电脑上的题目变了，已按 Esc 退出这次提问", 3 * time.Second, 0},
+			"\x1b[B\r", "待确认的内容已变化，请看最新的请求再回答", 3 * time.Second, 0},
 		{"unreliable redraw", 0, []string{q1, "\x1b[?1049h\x1b[201;1H"},
 			"\x1b[B\r", "暂时无法确认电脑上的画面，操作没有完成", 3 * time.Second, 0},
 		// The keys of the first question take a second: waiting out the
@@ -831,7 +1018,7 @@ func TestAnswerClaude21331Screens(t *testing.T) {
 		t.Parallel()
 		// No \x1b[?25l: cursor stays visible as on a fresh `claude attach`.
 		screen := "────────\n ☐ 颜色\n\n 你喜欢哪种颜色？\n\n ❯ 1. 红\n   2. 绿\n   3. 蓝\n   4. Type something.\n────────\n   5. Chat about this\n Enter to select · ↑/↓ to navigate · Esc to cancel"
-		f := newFixture(t, setup{screen: screen})
+		f := newFixture(t, setup{opts: stepAttach(t, screen)})
 		f.blockedOn(t, "toolu_q1", "AskUserQuestion", `{"questions":[{"question":"你喜欢哪种颜色？","header":"颜色","multiSelect":false,"options":[{"label":"红"},{"label":"绿"},{"label":"蓝"}]}]}`)
 		f.ok(t, "c1", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "toolu_q1", Answers: []protocol.Answer{{Selected: []int{1}}}})
 		if got := f.keyLog(); got != "\x1b[B\r" {
@@ -882,7 +1069,7 @@ func TestAnswerClaude21331Screens(t *testing.T) {
 			}
 		}
 		// Clears the screen on Enter, pauses 150ms (shorter than tabGoneWait), then draws the next page.
-		opts := shellAttach(`d='` + dir + `'; cr=$(printf '\r'); i=0; cat "$d/0"; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "$cr" ]; then i=$((i+1)); if [ -f "$d/$i" ]; then printf '\033[2J\033[H'; sleep 0.15; cat "$d/$i"; fi; fi; done`)
+		opts := shellAttach(`d='` + dir + `'; cr=$(printf '\r'); i=0; cat "$d/0"; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "$cr" ]; then i=$((i+1)); if [ -f "$d/$i" ]; then printf '\033[2J\033[H'; sleep 0.15; cat "$d/$i"; fi; elif [ "$c" = B ]; then sed 's/❯ 1\./  1./;s/  2\./❯ 2./' "$d/$i"; fi; done`)
 		f := newFixture(t, setup{opts: opts})
 		f.blockedOn(t, "toolu_q1", "AskUserQuestion", twoQuestionInput)
 		f.ok(t, "c1", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{
@@ -900,24 +1087,21 @@ func TestAnswerClaude21331Screens(t *testing.T) {
 // however long the picker shows.
 func TestSetModelPickerIsNoPanelLeftOpen(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	picker := "\x1b[2J\x1b[H\x1b[?25l   Select model\r\n\r\n"
-	for i := 1; i <= 10; i++ {
-		mark := " "
-		if i == 10 {
-			mark = "❯"
+	frames := []string{handbackInput("/model")}
+	for cursor := 10; cursor >= 1; cursor-- {
+		picker := "\x1b[?25l   Select model\n\n"
+		for i := 1; i <= 10; i++ {
+			mark := " "
+			if i == cursor {
+				mark = "❯"
+			}
+			picker += fmt.Sprintf("   %s %d. Model %d  Custom model\n", mark, i, i)
 		}
-		picker += fmt.Sprintf("   %s %d. Model %d  Custom model\r\n", mark, i, i)
-	}
-	picker += "\r\n   Enter to set as default · s to use this session only · Esc to cancel\r\n"
-	for name, text := range map[string]string{"picker": picker, "input": "\x1b[2J\x1b[H\x1b[?25h────────\r\n❯ \r\n────────"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		frames = append(frames, picker+"\n   Enter to set as default · s to use this session only · Esc to cancel\n")
 	}
 	s := running()
 	// Enter opens the picker, s closes it.
-	s.opts = shellAttach(`d='` + dir + `'; cr=$(printf '\r'); p=0; cat "$d/input"; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = "$cr" ] && [ $p -eq 0 ]; then p=1; cat "$d/picker"; elif [ "$c" = s ] && [ $p -eq 1 ]; then p=0; cat "$d/input"; fi; done`)
+	s.opts = keyScreens(t, inputScreen, `l) cat "$d/1" ;; "$(printf '\r')") n=2; cat "$d/2" ;; A) n=$((n+1)); cat "$d/$n" ;; s) cat "$d/0" ;;`, frames...)
 	f := newFixture(t, s)
 	f.ok(t, "c1", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: shortID})
 	start := time.Now()

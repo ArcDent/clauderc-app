@@ -204,7 +204,7 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 	}
 	for n := 1; n <= ups; n++ {
 		if err := move(t, attach.UpKeys()[0], func(s string) (int, bool) { at, _, ok := listAt(s); return at, ok }, n-1, n, deadline, n == ups); err != nil {
-			return leave(late(err))
+			return leave(late(rewindMoveError(err)))
 		}
 	}
 	if !time.Now().Before(deadline) {
@@ -238,10 +238,8 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 		screen = t.Screen()
 		opts, _ = attach.ParseRewindOptions(screen)
 	}
-	if q := attach.RewindQuote(screen); !attach.RewindRowMatches(q, text) {
-		return leave(rewindFailed(fmt.Sprintf("回溯面板要回到的是「%s」之前，不是要回溯的那条消息，已按 Esc 退出", q)))
-	}
 	picked := opts.Picked
+	quote := attach.RewindQuote(screen)
 	from, to := 0, 0
 	for _, o := range opts.Options {
 		if o.Cursor {
@@ -264,17 +262,17 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 		}
 		for n := from + step; n != to+step && picked == ""; n += step {
 			if err := move(t, keys[0], func(s string) (int, bool) {
-				current, _ := attach.ParseRewindOptions(s)
-				if picked == "" {
-					picked = current.Picked
+				current, open := attach.ParseRewindOptions(s)
+				if open {
+					picked, quote = current.Picked, attach.RewindQuote(s)
 				}
-				if picked != "" {
+				if picked != "" && (open || !attach.RewindShown(s)) {
 					return n, true
 				}
 				cursor := optionCursor(current)
 				return cursor.Number, cursor.Cursor
 			}, n-step, n, deadline, true); err != nil {
-				return leave(late(err))
+				return leave(late(rewindMoveError(err)))
 			}
 		}
 	}
@@ -285,12 +283,16 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 		}
 		sent, err = t.SendIf(func(v attach.View) bool {
 			current, _ := attach.ParseRewindOptions(v.Text())
+			quote = attach.RewindQuote(v.Text())
 			picked, cur = current.Picked, optionCursor(current).Label
-			return picked == "" && cur == label
+			return picked == "" && cur == label && attach.RewindRowMatches(quote, text)
 		}, attach.EnterKeys()[0])
 		if err != nil {
 			return leave(err)
 		}
+	}
+	if !attach.RewindRowMatches(quote, text) {
+		return leave(rewindFailed(fmt.Sprintf("回溯面板要回到的是「%s」之前，不是要回溯的那条消息，已按 Esc 退出", quote)))
 	}
 	if !sent && picked != label {
 		if picked != "" {
@@ -306,16 +308,35 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 		return "", false, nil
 	}
 	// Restoring files first, Claude Code may take a while to fill the input.
-	if !t.WaitFor(inputFilled, until(rewindRestoredGrace)) {
+	var restoredBox inputRegion
+	if !t.WaitFor(func(s string) bool {
+		box, ok := inputBox(s)
+		if !ok || !box.closed || box.bash || !restoredTextMatches(box.body, text) {
+			return false
+		}
+		restoredBox = box
+		return true
+	}, until(rewindRestoredGrace)) {
+		if inputFilled(t.Screen()) {
+			return "已经回溯，但电脑输入框里不是这条消息，没有清空", false, nil
+		}
 		return "已经回溯，但 Claude Code 没把这条消息放回电脑上的输入框，聊天里的消息等下一条消息后再更新", false, nil
 	}
-	if clearInput(t, clearInputDeadline(t.Screen())) {
+	if restoredBox.hidden == "" && squash(restoredBox.body) == squash(text) && clearInput(t, clearInputDeadline(t.Screen()), &restoredBox) {
 		return "", true, nil
 	}
 	return "已经回溯，但没能清空电脑上的输入框，原消息还留在那里", true, nil
 }
 
 const idleClearTimeout = 5 * time.Second
+
+const clearCooldown = 3 * time.Second
+
+func waitClearCooldown(t *attach.Term) {
+	if left := time.Until(t.LastCtrlC().Add(clearCooldown)); left > 0 {
+		t.WaitFor(func(string) bool { return false }, left)
+	}
+}
 
 func clearInputDeadline(screen string) time.Time {
 	wait := idleClearTimeout
@@ -325,23 +346,16 @@ func clearInputDeadline(screen string) time.Time {
 	return time.Now().Add(wait)
 }
 
-func clearInput(t *attach.Term, deadline time.Time) bool {
-	empty, _ := clearInputSteps(t, deadline, nil)
-	return empty
-}
-
-// clearInputSteps in handback mode only checks for empty input and tries
-// one Ctrl+C. It must not remove part of the input with Ctrl+U.
-func clearInputSteps(t *attach.Term, deadline time.Time, handback *inputRegion) (empty, changed bool) {
+func clearInput(t *attach.Term, deadline time.Time, restored *inputRegion) bool {
 	t, cancel := t.WithDeadline(deadline)
 	defer cancel()
 	screen := t.Screen()
 	first, ok := inputBox(screen)
-	if !ok || !first.closed || handback != nil && first != *handback {
-		return false, false
+	if !ok || !first.closed {
+		return false
 	}
 	if first.empty() && !first.bash {
-		return true, false
+		return true
 	}
 	box := first
 	read := func(screen string) bool {
@@ -355,35 +369,28 @@ func clearInputSteps(t *attach.Term, deadline time.Time, handback *inputRegion) 
 		return t.SendIf(func(v attach.View) bool {
 			s := v.Text()
 			b, ok := inputBox(s)
-			return ok && b.closed && !attach.PickerOpen(s) && cond(s, b)
+			return ok && b.closed && (restored == nil || b == *restored) && !attach.PickerOpen(s) && cond(s, b)
 		}, step)
 	}
 	if !box.empty() && !screenWorking(screen) {
-		const cooldown = 3 * time.Second
-		if at := t.LastCtrlC().Add(cooldown); time.Now().Before(at) {
-			t.WaitFor(func(string) bool { return false }, time.Until(at))
-		}
+		waitClearCooldown(t)
 		sent, err := press(attach.ClearInputKeys()[0], func(s string, b inputRegion) bool {
-			return !b.empty() && !screenWorking(s) && time.Since(t.LastCtrlC()) >= cooldown && (handback == nil || b == *handback)
+			return !b.empty() && !screenWorking(s) && time.Since(t.LastCtrlC()) >= clearCooldown
 		})
 		if err != nil {
-			return inputEmpty(t.Screen()), false
+			return inputEmpty(t.Screen())
 		}
 		if sent {
 			t.WaitFor(func(s string) bool {
 				if !read(s) {
 					return false
 				}
-				changed = changed || box != first
 				return box.empty()
 			}, time.Second)
 		}
 	}
-	if handback != nil {
-		return inputEmpty(t.Screen()), changed
-	}
 	if !read(t.Screen()) {
-		return false, changed
+		return false
 	}
 	for unchanged := 0; !box.empty() && unchanged < 3; {
 		before := box
@@ -397,7 +404,14 @@ func clearInputSteps(t *attach.Term, deadline time.Time, handback *inputRegion) 
 		if box == before {
 			unchanged++
 		} else {
-			unchanged, changed = 0, true
+			if restored != nil && !box.empty() {
+				end := strings.LastIndexByte(before.body, '\n')
+				if end < 0 || box.bash || box.hidden != "" || strings.TrimRight(box.body, " \n") != strings.TrimRight(before.body[:end], " \n") {
+					break
+				}
+				*restored = box
+			}
+			unchanged = 0
 		}
 	}
 	if box.empty() && box.bash {
@@ -407,8 +421,25 @@ func clearInputSteps(t *attach.Term, deadline time.Time, handback *inputRegion) 
 			t.WaitFor(inputEmpty, time.Until(deadline))
 		}
 	}
-	empty = inputEmpty(t.Screen())
-	return empty, changed || empty
+	return inputEmpty(t.Screen())
+}
+
+type moveError int
+
+const (
+	moveTimeout moveError = iota
+	moveMissed
+	moveOvershot
+)
+
+func (e moveError) Error() string {
+	return [...]string{"cursor move timed out", "cursor did not move to target", "cursor overshot target"}[e]
+}
+func rewindMoveError(err error) error {
+	if e, ok := err.(moveError); ok {
+		return rewindFailed([...]string{"回溯超时，已按 Esc 退出", "回溯面板的光标没有跟着方向键移到下一行，已按 Esc 退出", "回溯面板的光标移过了头，已按 Esc 退出"}[e])
+	}
+	return err
 }
 
 // move presses an arrow once and waits, until deadline at most, for the
@@ -418,19 +449,19 @@ func clearInputSteps(t *attach.Term, deadline time.Time, handback *inputRegion) 
 // and checks that the cursor stayed put.
 func move(t *attach.Term, key attach.Step, at func(string) (int, bool), from, want int, deadline time.Time, settle bool) error {
 	if !time.Now().Before(deadline) {
-		return rewindFailed("回溯超时，已按 Esc 退出")
+		return moveTimeout
 	}
 	if _, err := t.SendIf(func(v attach.View) bool { n, ok := at(v.Text()); return ok && n == from }, key); err != nil {
 		return err
 	}
 	there := func(s string) bool { n, ok := at(s); return ok && n == want }
 	if !t.WaitFor(there, untilDeadline(deadline, rewindMoveWait)) {
-		return rewindFailed("回溯面板的光标没有跟着方向键移到下一行，已按 Esc 退出")
+		return moveMissed
 	}
 	if settle {
 		t.WaitQuiet(redrawQuiet, untilDeadline(deadline, redrawMax))
 		if !there(t.Screen()) {
-			return rewindFailed("回溯面板的光标移过了头，已按 Esc 退出")
+			return moveOvershot
 		}
 	}
 	return nil
