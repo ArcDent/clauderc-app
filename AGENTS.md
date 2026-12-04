@@ -19,6 +19,7 @@ clauderc-app/
 ├── design/screenshots/     README 和 npm 页面的封面图，即 ./gradlew testDebugUnitTest -Pscreens 合成的 readme-cover*.png
 ├── test/e2e/               中转服务器、目标机、模拟手机一起跑的端到端测试，用假的 claude
 ├── test/e2e/claude/        对真实 Claude Code 的回归测试，带 e2e 构建标签，手动运行
+├── test/release/           用假的 gh 检查发版脚本上传、核对和公开附件的顺序
 ├── npm/clauderc/           目标机 npm 主包的模板：package.json、node 启动脚本、npm 页面的说明
 ├── deploy/relay/           中转服务器镜像的 Dockerfile、拉镜像启动用的 compose.yaml 和容器启动脚本
 ├── .github/workflows/      check.yml：推 main 时跑提交前的检查并写缓存；release.yml：推 v* 标签时检查、构建，发布镜像、npm 包和 GitHub Release
@@ -26,6 +27,7 @@ clauderc-app/
 ├── scripts/ci-retry.sh     CI 里下载依赖遇到 429、5xx 时重跑 Gradle 命令，最多三次
 ├── scripts/build.sh        构建 8 个二进制和 APK，放进 dist/，默认 debug 版，APK=release 时出签名的正式版
 ├── scripts/npm-pack.sh     打目标机的 npm 包，主包加 4 个平台包，放进 dist/npm/，不发布
+├── scripts/publish-release.sh 上传 GitHub Release 附件，核对齐全后公开草稿
 ├── scripts/deploy-relay.sh 经 ssh 把 compose.yaml 传到服务器，拉取发布好的镜像启动
 └── scripts/e2e-claude/     第 4 组的 Python 实测脚本和结果，已由 test/e2e/claude 取代
 ```
@@ -69,6 +71,8 @@ APK=release scripts/build.sh 1.0.0   # 签名的正式版 APK，签名配置放�
 - 中转服务器镜像推到 `ghcr.io/<仓库所有者>/clauderc-relay`，带 amd64 和 arm64，正式版另打 `1.2` 和 `latest` 标签
 - 8 个二进制、APK、`compose.yaml` 和 `SHA256SUMS` 上传到同名的 GitHub Release，预发布版标成预发布
 - npm 包按先平台包、后主包的顺序发布，预发布版用 `next` 标签，已发布过的版本跳过
+
+`scripts/publish-release.sh` 上传附件。新发版先建草稿，草稿重跑时重新上传本次构建的附件，核对齐全且摘要一致后才公开。已公开的 Release 重跑只补缺少的附件，发现任何同名附件内容不同时停止，不上传或删除任何附件。
 
 APK 的 versionName 是标签去掉 `v`；versionCode 由主版本、次版本、修订号和后缀依次拼成，后三段各占两位，正式版后缀是 99，预发布取标签末尾的数字，所以正式版排在同号预发布之后，例如 `v1.2.3` 是 1020399。签名和 npm 用仓库 secrets：没有 `ANDROID_KEYSTORE_BASE64` 等四项就发 debug 版 APK，没有 `NPM_TOKEN` 就跳过 npm。
 

@@ -193,24 +193,20 @@ jobs:
           name: dist
           path: dist
 
-      - name: 创建 Release 并上传文件
+      - name: 准备 Release 附件
+        run: |
+          cp deploy/relay/compose.yaml dist/
+          cd dist
+          sha256sum agent-* relay-* *.apk compose.yaml >SHA256SUMS
+
+      - name: 上传附件并公开 Release
+        working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
-        run: |
-          cp deploy/relay/compose.yaml dist/
-          cd dist
-          sha256sum agent-* relay-* *.apk compose.yaml >SHA256SUMS
-          # A release drafted in the web UI for this tag gets the files added.
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            set -- --generate-notes --title "$TAG"
-            if [ "$PRERELEASE" = true ]; then set -- "$@" --prerelease; fi
-            gh release create "$TAG" --verify-tag "$@" agent-* relay-* *.apk compose.yaml SHA256SUMS
-          else
-            gh release upload "$TAG" agent-* relay-* *.apk compose.yaml SHA256SUMS --clobber
-          fi
+        run: ../scripts/publish-release.sh "$TAG"
 
   npm:
     name: npm 包
