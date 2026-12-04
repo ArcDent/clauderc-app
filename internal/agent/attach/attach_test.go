@@ -391,7 +391,7 @@ func TestCancelBlockedPasteReturnsAndSendsPasteEnd(t *testing.T) {
 	go func() {
 		sendDone <- c.Send(ctx, attach.SendKeys(strings.Repeat("a", 64<<10), nil, 0))
 	}()
-	// Wait past clearWait (400ms) so the paste step has started and blocked on the full PTY buffer.
+	// The child is not reading input, so the paste blocks on the PTY buffer.
 	select {
 	case err := <-sendDone:
 		t.Fatalf("64 KB paste did not block when terminal was not reading: %v", err)
@@ -412,6 +412,22 @@ func TestCancelBlockedPasteReturnsAndSendsPasteEnd(t *testing.T) {
 		t.Fatal("blocked paste did not return promptly after cancel")
 	}
 
+	// A later key cannot check its condition until the canceled write drains.
+	nextCtx, nextCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer nextCancel()
+	if err := c.Do(nextCtx, func(term *attach.Term) error {
+		sent, err := term.SendIf(func(attach.View) bool {
+			t.Error("checked the screen while the previous write was still blocked")
+			return true
+		}, attach.EnterKeys()[0])
+		if sent || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("SendIf = %v, %v, want false, deadline exceeded", sent, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Let the terminal start draining stdin; pasteEnd must close the bracketed paste, with no Enter.
 	if err := os.WriteFile(trigger, []byte("go"), 0o600); err != nil {
 		t.Fatal(err)
@@ -426,4 +442,181 @@ func TestCancelBlockedPasteReturnsAndSendsPasteEnd(t *testing.T) {
 	if strings.Contains(got, "\r") {
 		t.Fatalf("canceled paste still sent Enter")
 	}
+}
+
+func TestWaitForIgnoresSuggestion(t *testing.T) {
+	p := attach.NewPool(attach.Options{Command: func(string) []string {
+		return []string{"/bin/sh", "-c", `stty raw -echo; printf '────────\r\n❯\302\240\033[2msuggested text\033[22m\r\n────────\033[2;3H'; exec cat >/dev/null`}
+	}})
+	t.Cleanup(p.Close)
+	ctx := context.Background()
+	c, err := p.Acquire(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release("demo")
+	if !strings.Contains(strings.Join(c.View().Lines, "\n"), "suggested text") {
+		t.Fatal("terminal view lost the suggestion")
+	}
+	if err := c.Do(ctx, func(term *attach.Term) error {
+		if !term.WaitFor(func(screen string) bool {
+			return strings.Contains(screen, "❯\u00a0\n────────") && !strings.Contains(screen, "suggested text")
+		}, 100*time.Millisecond) {
+			t.Fatal("WaitFor did not see an empty input box")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSendIfSkipsKeys(t *testing.T) {
+	p, log := newPool(t, time.Minute)
+	ctx := context.Background()
+	c, err := p.Acquire(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release("demo")
+	if err := c.Do(ctx, func(term *attach.Term) error {
+		sent, err := term.SendIf(func(v attach.View) bool {
+			return strings.Contains(v.Text(), "Select model")
+		}, attach.EnterKeys()[0])
+		if err != nil || sent {
+			t.Fatalf("SendIf = %v, %v, want false, nil", sent, err)
+		}
+		return term.Send(attach.RedrawKeys())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitLog(t, log, "\f"); got != "\x1b[1;1R\f" {
+		t.Fatalf("keys = %q, want only the cursor reply and redraw", got)
+	}
+}
+
+func TestSendIfDoesNotBlockScreenReads(t *testing.T) {
+	dir := t.TempDir()
+	p := attach.NewPool(attach.Options{Command: func(string) []string {
+		return []string{"/bin/sh", "-c", `stty raw -echo; printf ready;
+			while [ ! -f "$1/output" ]; do sleep 0.02; done
+			dd if=/dev/zero bs=4096 count=32 2>/dev/null | tr '\000' ' '
+			printf '\033[2J\033[Houtput drained'
+			while [ ! -f "$1/input" ]; do sleep 0.02; done
+			exec cat >/dev/null`, "sh", dir}
+	}})
+	t.Cleanup(p.Close)
+	c, err := p.Acquire(context.Background(), "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release("demo")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	checked := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Do(ctx, func(term *attach.Term) error {
+			_, err := term.SendIf(func(v attach.View) bool {
+				close(checked)
+				return strings.Contains(v.Text(), "ready")
+			}, attach.Step{Keys: bytes.Repeat([]byte{'x'}, 64<<10)})
+			return err
+		})
+	}()
+	select {
+	case <-checked:
+	case <-ctx.Done():
+		t.Fatal("SendIf never checked the screen")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "output"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Read output while the child still isn't accepting input.
+	drained := make(chan struct{})
+	go func() {
+		for ctx.Err() == nil {
+			if strings.Contains(c.View().Text(), "output drained") {
+				close(drained)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	select {
+	case <-drained:
+	case err := <-done:
+		t.Fatalf("SendIf returned %v before the child read input", err)
+	case <-ctx.Done():
+		t.Fatal("screen reader could not drain the output")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "input"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCtrlCRecordedForManualAndConditionalWrites(t *testing.T) {
+	p, log := newPool(t, time.Minute, fakeattach.BusyEnv(), fakeattach.InputEnv("draft"))
+	ctx := context.Background()
+	c, err := p.Acquire(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release("demo")
+	start := time.Now()
+	if err := c.Send(ctx, attach.ClearInputKeys()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(ctx, func(term *attach.Term) error {
+		manual := term.LastCtrlC()
+		if manual.Before(start) {
+			t.Fatalf("last Ctrl+C = %v, want the manual key", manual)
+		}
+		if !term.WaitFor(func(s string) bool {
+			return !strings.Contains(s, "esc to interrupt") && strings.Contains(s, "draft")
+		}, time.Second) {
+			t.Fatal("first Ctrl+C did not interrupt the turn and preserve the draft")
+		}
+		if sent, err := term.SendIf(func(v attach.View) bool { return strings.Contains(v.Text(), "draft") }, attach.ClearInputKeys()[0]); !sent || err != nil {
+			t.Fatalf("SendIf = %v, %v", sent, err)
+		}
+		if !term.LastCtrlC().After(manual) {
+			t.Fatal("SendIf did not record Ctrl+C")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitLog(t, log, "\x03\x03")
+	waitGone(t, c.PID(), "second Ctrl+C did not detach")
+}
+
+func TestFakeAttachAppendsPastesAndClearsOneLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := newPool(t, time.Minute, fakeattach.TranscriptEnv(path)...)
+	ctx := context.Background()
+	c, err := p.Acquire(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release("demo")
+	if err := c.Do(ctx, func(term *attach.Term) error {
+		if err := term.Send([]attach.Step{{Keys: []byte("\x1b[200~first\x1b[201~\x1b[200~ second\nlast\x1b[201~\x15\x15")}}); err != nil {
+			return err
+		}
+		if !term.WaitFor(func(s string) bool {
+			return strings.Contains(s, "❯\u00a0first second\n\n") && !strings.Contains(s, "last")
+		}, time.Second) {
+			t.Fatalf("one display line should have been cleared: %q", term.Screen())
+		}
+		return term.Send(attach.EnterKeys())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitLog(t, path, `"content":"first second"`)
 }

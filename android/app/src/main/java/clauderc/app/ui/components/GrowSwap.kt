@@ -89,6 +89,9 @@ class GrowSwap internal constructor(
 
     val running: Boolean get() = snapshot != null
 
+    /** True while a change waits for the old picture. */
+    val waiting: Boolean get() = pending != null
+
     /** Maps [windowOrigin] through the live [LayoutCoordinates] so outer transforms (drawer card) stay pinned. */
     internal fun localCenter(): Offset = local(windowOrigin)
 

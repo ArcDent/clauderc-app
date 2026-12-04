@@ -2,6 +2,7 @@ package clauderc.app.sessions
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -171,5 +172,67 @@ class TrustSheetTest {
         compose.waitForIdle()
         compose.onNode(hasText("启动") and hasClickAction()).performClick()
         compose.waitUntil(5_000) { has("这个目录还没被信任") }
+    }
+
+    @Test fun notTrustedWhileClosingCreateMorphPanelShowsNoticeWithoutTrustSheet() = notTrustedAfterClosingPanel(100)
+
+    @Test fun notTrustedAfterCreateMorphPanelIsGoneShowsNoticeWithoutTrustSheet() = notTrustedAfterClosingPanel(600)
+
+    private fun notTrustedAfterClosingPanel(delayMillis: Long) {
+        val gate = CompletableDeferred<Unit>()
+        val localRelay = FakeRelay().apply {
+            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))))
+            respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
+            respond(Method.DIRS_RECENT, DirsRecentResponse.serializer(), DirsRecentResponse(listOf(dir)))
+            on(Method.SESSION_CREATE) {
+                gate.await()
+                throw RemoteException(ErrorCode.NOT_TRUSTED, "Claude Code 还没信任这个目录")
+            }
+        }
+        val notices = CopyOnWriteArrayList<String>()
+        val vm = CreateSessionViewModel("m-1", Fleet(localRelay, scope), localRelay, profileNames(tmp.root, storeScope), appScope = scope, onNotice = { notices += it })
+        var open by androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = clauderc.app.data.UiStyle.Ink) {
+                if (open) {
+                    val state by vm.state.collectAsState()
+                    CreateSessionMorphPanel(
+                        machineName = "工作室 Mac mini",
+                        state = state,
+                        anchor = null,
+                        onClose = { open = false },
+                        onSubmit = vm::submit,
+                        onDir = vm::setDir,
+                        onPickDir = vm::pickDir,
+                        onShowAllDirs = vm::showAllDirs,
+                        onName = vm::setName,
+                        onPrompt = vm::setPrompt,
+                        onTrust = vm::trustAndCreate,
+                        onDismissTrust = vm::dismissTrust,
+                        onClosing = vm::leave,
+                    )
+                }
+            }
+        }
+        compose.waitUntil(5_000) { has("new-repo") }
+        compose.onNodeWithText("启动").performClick()
+        compose.waitUntil(5_000) { localRelay.sent(Method.SESSION_CREATE).isNotEmpty() }
+
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithText("取消").performClick()
+            compose.mainClock.advanceTimeBy(delayMillis)
+            assertEquals(delayMillis < 330, has("新建会话 · 工作室 Mac mini"))
+            gate.complete(Unit)
+            compose.waitUntil(5_000) { notices.isNotEmpty() }
+            compose.mainClock.advanceTimeBy(60)
+            assertTrue(!has("这个目录还没被信任") && !has("信任并新建"))
+            assertEquals(null, vm.state.value.untrusted)
+            compose.mainClock.advanceTimeBy(600)
+            assertTrue(!has("这个目录还没被信任") && !has("信任并新建"))
+            assertEquals(listOf("目录未受信任，会话没有建成"), notices.toList())
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 }

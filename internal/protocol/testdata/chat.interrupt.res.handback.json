@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-080",
+  "method": "chat.interrupt",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "handback": {
+      "id": "hb-2a8f-1",
+      "text": "比较这两张示例图",
+      "images": [
+        {"id": "usr-00000000-0000-4000-8000-000000000001.0", "mediaType": "image/png"},
+        {"id": "usr-00000000-0000-4000-8000-000000000001.1", "mediaType": "image/jpeg"}
+      ]
+    }
+  }
+}

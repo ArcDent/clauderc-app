@@ -85,20 +85,24 @@ func TestParseLongRewindList(t *testing.T) {
 func TestParseRewindOptions(t *testing.T) {
 	for name, want := range map[string]string{
 		"rewind-options.txt":        "> 1 Restore code and conversation|2 Restore conversation|3 Restore code|4 Summarize from here|5 Summarize up to here|6 Never mind",
-		"rewind-options-picked.txt": "1 Restore code and conversation|> 2 Restore conversation|3 Restore code|4 Summarize from here|5 Summarize up to here|6 Never mind",
+		"rewind-options-picked.txt": "1 Restore code and conversation|2 Restore conversation|3 Restore code|4 Summarize from here|5 Summarize up to here|6 Never mind",
 		"rewind-options-nocode.txt": "> 1 Restore conversation|2 Summarize from here|3 Summarize up to here|4 Never mind",
 	} {
 		opts, ok := ParseRewindOptions(screenOf(t, name))
+		var picked string
+		if name == "rewind-options-picked.txt" {
+			picked = "Restore conversation"
+		}
 		var got []string
-		for _, o := range opts {
+		for _, o := range opts.Options {
 			s := fmt.Sprintf("%d %s", o.Number, o.Label)
 			if o.Cursor {
 				s = "> " + s
 			}
 			got = append(got, s)
 		}
-		if !ok || strings.Join(got, "|") != want {
-			t.Errorf("%s: %v %q", name, ok, got)
+		if !ok || strings.Join(got, "|") != want || opts.Picked != picked {
+			t.Errorf("%s: %v %q, picked %q, want %q", name, ok, got, opts.Picked, picked)
 		}
 		if _, ok := ParseRewindList(screenOf(t, name)); ok {
 			t.Errorf("%s: read as the list", name)

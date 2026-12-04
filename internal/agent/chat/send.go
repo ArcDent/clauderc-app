@@ -69,6 +69,7 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 		if h.opts.Waker == nil {
 			return protocol.ChatSendResponse{}, errStopped
 		}
+		h.handbacks.leaveInput(target, "", true, true)
 		if err := h.opts.Waker.Wake(ctx, target.SessionID, h.hold); err != nil {
 			// A Waker failure with a protocol code, such as a working
 			// directory that is gone, tells the phone why.
@@ -95,7 +96,7 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 	defer unlock()
 
 	if transcript.IsPanelCommand(body.Text) && len(paths) == 0 {
-		env := h.sendPanel(ctx, protocol.Envelope{}, conn, strings.TrimSpace(body.Text))
+		env := h.sendPanel(ctx, protocol.Envelope{}, target, conn, strings.TrimSpace(body.Text))
 		if env.Error != nil {
 			return protocol.ChatSendResponse{}, &opError{env.Error.Code, env.Error.Message}
 		}
@@ -106,7 +107,7 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 	w.f = openFollower(w.claudeDir, w.sessionID)
 	steps := attach.SendKeys(body.Text, paths, h.opts.ImageWait)
 	err = conn.Do(ctx, func(t *attach.Term) error {
-		if err := checkInput(t); err != nil {
+		if err := h.prepareSend(t, target); err != nil {
 			return err
 		}
 		return inputWriteError(sendInputKeys(t, steps, errPopped))
@@ -178,22 +179,33 @@ const panelTyped = 2 * time.Second
 // only once its panel closes, so the screen tells: the command must show in
 // the input box before Enter, and be gone from it after: its panel open in
 // place of the box, or the box empty when the command was queued.
-func (h *Handler) sendPanel(ctx context.Context, req protocol.Envelope, conn *attach.Conn, cmd string) protocol.Envelope {
+func (h *Handler) sendPanel(ctx context.Context, req protocol.Envelope, target discovery.Target, conn *attach.Conn, cmd string) protocol.Envelope {
 	steps := attach.SendKeys(cmd, nil, 0)
 	err := conn.Do(ctx, func(t *attach.Term) error {
-		if err := checkInput(t); err != nil {
+		if err := h.prepareSend(t, target); err != nil {
 			return err
 		}
 		if err := sendInputKeys(t, steps[:len(steps)-1], errPopped); err != nil {
 			return inputWriteError(err)
 		}
-		if !t.WaitFor(func(sc string) bool { return inInput(sc, cmd) }, panelTyped) {
-			return &opError{protocol.CodeNotDelivered, "命令没有出现在会话的输入框里，没有发出"}
+		if _, err := waitInput(t, errPopped); err != nil {
+			return err
 		}
-		if err := sendInputKeys(t, steps[len(steps)-1:], errPopped); err != nil {
+		notTyped := &opError{protocol.CodeNotDelivered, "命令没有出现在会话的输入框里，没有发出"}
+		if !t.WaitFor(func(sc string) bool { return inInput(sc, cmd) }, panelTyped) {
+			if _, err := waitInput(t, errPopped); err != nil {
+				return err
+			}
+			return notTyped
+		}
+		sent, err := pressInput(t, steps[len(steps)-1], errPopped, func(v attach.View) bool { return inInput(v.Text(), cmd) })
+		if err != nil {
 			return inputWriteError(err)
 		}
-		if !t.WaitFor(func(sc string) bool { return !inInput(sc, cmd) }, h.opts.DeliveryTimeout) {
+		if !sent {
+			return notTyped
+		}
+		if !t.WaitFor(func(sc string) bool { return inputTook(sc, cmd) }, h.opts.DeliveryTimeout) {
 			return &opError{protocol.CodeNotDelivered, fmt.Sprintf("命令按下回车后 %g 秒内还留在输入框里，可能没有送达", h.opts.DeliveryTimeout.Seconds())}
 		}
 		return nil
@@ -214,7 +226,7 @@ func tookCommand(ctx context.Context, conn *attach.Conn, cmd string) bool {
 	_ = conn.Do(ctx, func(t *attach.Term) error {
 		screen := t.Screen()
 		i, _ := statusLine(strings.Split(screen, "\n"))
-		took = i >= 0 && !inInput(screen, strings.TrimSpace(cmd))
+		took = i >= 0 && inputTook(screen, strings.TrimSpace(cmd))
 		return nil
 	})
 	return took
@@ -222,83 +234,163 @@ func tookCommand(ctx context.Context, conn *attach.Conn, cmd string) bool {
 
 // inInput reports whether Claude Code's input box holds exactly cmd.
 func inInput(screen, cmd string) bool {
-	text, ok := inputLine(screen)
+	text, ok := inputText(screen)
 	return ok && text == cmd
 }
 
-// inputLine returns what Claude Code's input box holds: the line starting
-// with its prompt right under a rule. Earlier messages in the conversation
-// above also start with ❯, but not under a rule. The prompt is ❯, or ! for
-// a shell command, and is followed by a no-break space.
-func inputLine(screen string) (string, bool) {
-	box, ok := inputBox(screen)
-	if !ok {
-		return "", false
+func inputTook(screen, cmd string) bool {
+	text, full := inputText(screen)
+	if full {
+		return text != cmd
 	}
-	return box[0], true
+	return !hasInputBox(screen)
 }
 
-// inputText returns what Claude Code's input box holds over all its
-// lines, which a long or multi-line message wraps onto.
+// inputText requires the whole input, not just the visible tail.
 func inputText(screen string) (string, bool) {
 	box, ok := inputBox(screen)
-	return strings.Join(box, "\n"), ok
+	if !ok || !box.closed || box.hidden != "" {
+		return "", false
+	}
+	lines := strings.Split(box.body, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimSpace(line)
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), true
 }
 
-// inputBox returns the lines of Claude Code's input box: the prompt line
-// under a rule and the lines under it down to the box's lower rule.
-func inputBox(screen string) ([]string, bool) {
+type inputRegion struct {
+	body, hidden string
+	bash, closed bool
+}
+
+func (b inputRegion) empty() bool {
+	return b.closed && b.hidden == "" && strings.TrimSpace(b.body) == ""
+}
+
+var scrolledInput = regexp.MustCompile(`^─+ ↑ ([0-9]+) more ─+`)
+
+func inputBox(screen string) (inputRegion, bool) {
 	lines := strings.Split(screen, "\n")
-	for i := len(lines) - 1; i > 0; i-- {
-		if !strings.HasPrefix(strings.TrimSpace(lines[i-1]), "─") {
+	for i := len(lines) - 2; i >= 0; i-- {
+		if !strings.HasPrefix(lines[i], "─") {
 			continue
 		}
-		for _, prompt := range []string{"❯", "!"} {
-			rest, ok := strings.CutPrefix(lines[i], prompt)
-			if !ok || rest != "" && !strings.HasPrefix(rest, "\u00a0") {
-				continue
-			}
-			box := []string{strings.TrimSpace(strings.ReplaceAll(rest, "\u00a0", " "))}
-			for _, l := range lines[i+1:] {
-				if strings.HasPrefix(strings.TrimSpace(l), "─") {
+		if match := scrolledInput.FindStringSubmatch(lines[i]); match != nil {
+			for j, line := range lines[i+1:] {
+				if j > 0 && line != "" && strings.Trim(line, "─") == "" {
+					return inputRegion{body: strings.Join(lines[i+1:i+1+j], "\n"), hidden: match[1], closed: true}, true
+				}
+				if line != "" && !strings.HasPrefix(line, "  ") {
 					break
 				}
-				box = append(box, strings.TrimSpace(l))
 			}
-			return box, true
+			continue
 		}
+		first := lines[i+1]
+		prompt, rest, _ := strings.Cut(first, "\u00a0")
+		if prompt != "❯" && prompt != "!" {
+			continue
+		}
+		end := i + 2
+		for end < len(lines) && (lines[end] == "" || strings.Trim(lines[end], "─") != "") {
+			end++
+		}
+		body := strings.Join(append([]string{strings.ReplaceAll(rest, "\u00a0", " ")}, lines[i+2:end]...), "\n")
+		return inputRegion{body: body, bash: prompt == "!", closed: end < len(lines)}, true
 	}
-	return nil, false
+	return inputRegion{}, false
 }
 
 var (
-	errOffInput = &opError{protocol.CodeInvalidParams, "会话停在面板或对话框上，先在终端里关掉再发"}
+	errOffInput        = &opError{protocol.CodeInvalidParams, "会话停在面板或对话框上，先在终端里关掉再发"}
+	errInputNotCleared = &opError{protocol.CodeNotDelivered, "电脑输入框没能清空，消息没有发出"}
 	// errPopped is a prompt or dialog that came up while a message was
 	// typed: Enter is not pressed, and the message stays in the input box
 	// under it.
 	errPopped = &opError{protocol.CodeInvalidParams, "会话弹出了待确认，消息没有发出"}
 )
 
-// checkInput requires the input box before typing. The /model picker
-// keeps its own error message.
-func checkInput(t *attach.Term) error {
-	if err := checkNoPicker(t); err != nil {
+func (h *Handler) prepareSend(t *attach.Term, target discovery.Target) error {
+	v, err := waitInput(t, errOffInput)
+	if err != nil {
 		return err
 	}
-	if !inputShown(t.View()) {
-		return errOffInput
+	deadline := clearInputDeadline(v.Text())
+	box, _ := inputBox(v.Text())
+	input := box.body
+	if box.hidden != "" || box.bash {
+		input = ""
+	}
+	clear := t
+	matching := box.closed && h.handbacks.leaveInput(target, input, false, false)
+	if matching {
+		// If the original is cleared, keep its offer even if the send is canceled.
+		var cancel context.CancelFunc
+		clear, cancel = t.Detached(time.Until(deadline))
+		defer cancel()
+	}
+	if !clearInput(clear, deadline) {
+		return errInputNotCleared
+	}
+	if matching {
+		h.handbacks.leaveInput(target, input, true, false)
 	}
 	return nil
+}
+
+// waitInput waits for a complete input frame without typing. missing says
+// whether the operation has already started typing.
+func waitInput(t *attach.Term, missing error) (attach.View, error) {
+	t.WaitFor(func(screen string) bool {
+		if hasInputBox(screen) || attach.PickerOpen(screen) || attach.RewindShown(screen) || attach.ConfirmOpen(screen) {
+			return true
+		}
+		_, dialog := attach.ParseDialog(screen)
+		return dialog
+	}, 500*time.Millisecond)
+	v := t.View()
+	return v, inputError(v, missing)
+}
+
+func inputError(v attach.View, missing error) error {
+	switch {
+	case v.Unreliable:
+		return attach.ErrUnreliableScreen
+	case attach.PickerOpen(v.Text()):
+		return errPickerOpen
+	case !inputShown(v):
+		return missing
+	}
+	return nil
+}
+
+func pressInput(t *attach.Term, step attach.Step, missing error, cond func(attach.View) bool) (bool, error) {
+	var screenErr error
+	sent, err := t.SendIf(func(v attach.View) bool {
+		screenErr = inputError(v, missing)
+		return screenErr == nil && (cond == nil || cond(v))
+	}, step)
+	if err != nil {
+		return sent, err
+	}
+	return sent, screenErr
 }
 
 // sendInputKeys checks again between writes: a prompt that came up while
 // typing would take the next key, including the Enter that accepts it.
 func sendInputKeys(t *attach.Term, steps []attach.Step, popped error) error {
-	for i := range steps {
-		if !inputShown(t.View()) {
-			return popped
+	for i, step := range steps {
+		if _, err := waitInput(t, popped); err != nil {
+			return err
 		}
-		if err := t.Send(steps[i : i+1]); err != nil {
+		var err error
+		if string(step.Keys) == "\r" {
+			_, err = pressInput(t, step, popped, nil)
+		} else {
+			err = t.Send(steps[i : i+1])
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -306,7 +398,7 @@ func sendInputKeys(t *attach.Term, steps []attach.Step, popped error) error {
 }
 
 func inputWriteError(err error) error {
-	if err == nil || err == errPopped || errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall) {
+	if err == nil || err == errPopped || err == errPickerOpen || errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall) {
 		return err
 	}
 	return &opError{protocol.CodeInternal, "向会话输入消息失败，请重试"}

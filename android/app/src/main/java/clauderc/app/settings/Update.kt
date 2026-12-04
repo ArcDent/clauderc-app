@@ -4,6 +4,7 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,7 @@ private const val LATEST_RELEASE_PATH = "/repos/ArcDent/clauderc-app/releases/la
 private const val ACCEPT_GITHUB_JSON = "application/vnd.github+json"
 private const val USER_AGENT = "clauderc-android"
 private const val PENDING_MAX_AGE_MILLIS = 10 * 60 * 1000L
+private const val VERIFIED_MAX_AGE_MILLIS = 10 * 60 * 1000L
 
 private val UpdateJson = Json { ignoreUnknownKeys = true }
 private val TagRegex = Regex("""^v([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})(?:-([0-9A-Za-z.-]+))?$""")
@@ -177,6 +179,7 @@ class UpdateController(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val createDirectories: (File) -> Unit = { Files.createDirectories(it.toPath()) },
 ) {
     private val _state = MutableStateFlow(UpdateState())
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -185,22 +188,23 @@ class UpdateController(
     private var generation = 0
     private var activeJob: Job? = null
     private var resumed = false
-    private var installing = false
+    private var awaitingPermissionDeparture = false
     private var pendingApk: PendingApk? = null
-    private var lastHandedOff: File? = null
+    private var verifiedUpdate = pendingUpdateStore.loadVerified()
     private val activeDownloads = mutableSetOf<File>()
 
     fun check(): Unit = synchronized(lock) {
         if (_state.value.isBusy) return
-        pendingUpdateStore.save(null)
         startCheck()
     }
 
     private fun startCheck(downloadMinVersion: Long? = null) {
         val token = ++generation
-        activeJob?.cancel()
-        _state.update { it.copy(phase = UpdatePhase.Checking, progress = 0f) }
-        activeJob = scope.launch(start = CoroutineStart.LAZY) { runCheck(token, downloadMinVersion) }
+        _state.update { it.copy(phase = UpdatePhase.Checking, progress = 0f, banner = null) }
+        activeJob = scope.launch(start = CoroutineStart.LAZY) {
+            if (downloadMinVersion == null) withContext(ioDispatcher) { pendingUpdateStore.save(null) }
+            runCheck(token, downloadMinVersion)
+        }
         activeJob?.start()
     }
 
@@ -216,43 +220,78 @@ class UpdateController(
         }
     }
 
-    fun onPause() = synchronized(lock) { resumed = false }
+    fun onPause() = synchronized(lock) {
+        resumed = false
+        awaitingPermissionDeparture = false
+    }
 
-    fun onResume(): Unit = synchronized(lock) {
-        resumed = true
-        installReady()
+    fun onBlur() = synchronized(lock) { awaitingPermissionDeparture = false }
+
+    fun onFocus() = resumePendingUpdate()
+
+    fun onResume() {
+        synchronized(lock) { resumed = true }
+        resumePendingUpdate()
+        resumeVerifiedUpdate()
+    }
+
+    private fun resumePendingUpdate() {
+        synchronized(lock) { if (!resumed || awaitingPermissionDeparture) return }
         val pending = pendingUpdateStore.load() ?: return
         pendingUpdateStore.save(null)
         if (clockMillis() - pending.savedAtMillis > PENDING_MAX_AGE_MILLIS ||
-            !host.canRequestPackageInstalls() || host.installedVersionCode() >= pending.versionCode || _state.value.isBusy
+            !host.canRequestPackageInstalls() || host.installedVersionCode() >= pending.versionCode
         ) return
-        val release = _state.value.release
-        when {
-            release == null -> startCheck(pending.versionCode)
-            release.versionCode == pending.versionCode -> startDownload(release)
-            else -> Unit
+        synchronized(lock) {
+            if (_state.value.isBusy) return
+            val release = _state.value.release
+            when {
+                release == null -> startCheck(pending.versionCode)
+                release.versionCode == pending.versionCode -> startDownload(release)
+            }
         }
+    }
+
+    private fun resumeVerifiedUpdate() {
+        val saved = synchronized(lock) {
+            if (_state.value.isBusy) return
+            verifiedUpdate ?: return
+        }
+        if (host.installedVersionCode() >= saved.versionCode) {
+            discardVerified(saved)
+        } else if (!saved.opened && clockMillis() - saved.verifiedAtMillis < VERIFIED_MAX_AGE_MILLIS &&
+            host.canRequestPackageInstalls()
+        ) {
+            synchronized(lock) {
+                if (!_state.value.isBusy && verifiedUpdate == saved) startSavedInstall(saved)
+            }
+        }
+    }
+
+    private fun startSavedInstall(saved: VerifiedUpdate) {
+        val token = ++generation
+        _state.update { it.copy(phase = UpdatePhase.Verifying, progress = 1f, banner = null) }
+        activeJob = scope.launch { if (!installVerified(token, saved)) finishVerification(token) }
     }
 
     fun dismissBanner() = synchronized(lock) { _state.update { it.copy(banner = null) } }
 
-    fun onBannerAction(): Unit = synchronized(lock) {
-        val banner = _state.value.banner ?: return
-        dismissBanner()
+    fun onBannerAction() {
+        val banner = synchronized(lock) {
+            val current = _state.value.banner ?: return
+            dismissBanner()
+            current
+        }
         when (banner.action) {
             UpdateBannerAction.OpenReleases -> openReleasePage(banner.actionUrl ?: DEFAULT_RELEASES_PAGE)
-            UpdateBannerAction.Retry, UpdateBannerAction.Redownload -> startDownloadOrRequestPermission()
-            UpdateBannerAction.RetryInstall, UpdateBannerAction.RetryVerify -> {
-                val apk = pendingApk ?: return
-                val release = _state.value.release ?: return
-                if (_state.value.isBusy) return
-                _state.update { it.copy(phase = UpdatePhase.Verifying, progress = 1f) }
-                if (banner.action == UpdateBannerAction.RetryInstall) installReady()
-                else {
-                    val token = generation
-                    activeJob = scope.launch { verifyDownload(token, release, apk.file) }
+            UpdateBannerAction.RetryInstall -> {
+                if (state.value.release != null) download()
+                else if (host.canRequestPackageInstalls()) synchronized(lock) {
+                    val saved = verifiedUpdate ?: return
+                    if (!_state.value.isBusy) startSavedInstall(saved)
                 }
             }
+            UpdateBannerAction.Retry, UpdateBannerAction.Redownload, UpdateBannerAction.RetryVerify -> download()
         }
     }
 
@@ -263,29 +302,53 @@ class UpdateController(
         }
     }
 
-    private fun startDownloadOrRequestPermission(): Unit = synchronized(lock) {
-        val cur = _state.value
-        val release = cur.release ?: return
-        if (cur.isBusy) return
+    private fun startDownloadOrRequestPermission() {
+        val release = synchronized(lock) {
+            if (_state.value.isBusy) return
+            _state.value.release ?: return
+        }
         if (!host.canRequestPackageInstalls()) {
             if (pendingUpdateStore.load() != null) return
+            synchronized(lock) {
+                awaitingPermissionDeparture = true
+                _state.update { it.copy(phase = UpdatePhase.Available, progress = 0f, banner = null) }
+            }
             pendingUpdateStore.save(PendingUpdate(release.versionCode, clockMillis()))
-            _state.update { it.copy(phase = UpdatePhase.Available, progress = 0f, banner = null) }
             if (!host.openUnknownSourcesSettings()) {
                 pendingUpdateStore.save(null)
+                synchronized(lock) { awaitingPermissionDeparture = false }
                 onToast("打不开授权页，请到系统设置里允许 clauderc 安装应用")
             }
             return
         }
         pendingUpdateStore.save(null)
-        startDownload(release)
+        synchronized(lock) {
+            if (!_state.value.isBusy && _state.value.release == release) startDownload(release)
+        }
     }
 
     private fun startDownload(release: ReleaseInfo) {
         val token = ++generation
-        pendingApk = null
-        _state.update { it.copy(phase = UpdatePhase.Downloading, release = release, progress = 0f, banner = null) }
-        activeJob = scope.launch(start = CoroutineStart.LAZY) { runDownloadAndVerify(token, release) }
+        val saved = verifiedUpdate?.takeIf { it.versionCode == release.versionCode }
+        val downloaded = pendingApk?.takeIf { it.versionCode == release.versionCode }
+        val reuse = saved != null || downloaded != null
+        _state.update {
+            it.copy(
+                phase = if (reuse) UpdatePhase.Verifying else UpdatePhase.Downloading,
+                release = release, progress = if (reuse) 1f else 0f, banner = null,
+            )
+        }
+        activeJob = scope.launch(start = CoroutineStart.LAZY) {
+            if (downloaded != null) {
+                verifyDownload(token, release, downloaded.file)
+                return@launch
+            }
+            if (saved != null) {
+                if (installVerified(token, saved)) return@launch
+                updateIfCurrent(token) { it.copy(phase = UpdatePhase.Downloading, progress = 0f) }
+            }
+            runDownloadAndVerify(token, release)
+        }
         activeJob?.start()
     }
 
@@ -316,9 +379,14 @@ class UpdateController(
         showBanner(token, null, message, UpdateBannerAction.OpenReleases, url, keepRelease = true)
 
     private fun Response.rateLimitReason(): String? {
+        if (code != 429 && code != 403) return null
         val retryAfter = header("retry-after")
-        if (code != 429 && (code != 403 || (retryAfter == null && header("x-ratelimit-remaining")?.trim() != "0"))) return null
-        return rateLimitMessage(retryAfter, header("x-ratelimit-reset"), clockMillis())
+        val exhausted = header("x-ratelimit-remaining")?.trim() == "0"
+        if (code == 403 && retryAfter == null && !exhausted &&
+            !body.string().contains("secondary rate limit", ignoreCase = true)
+        ) return null
+        val reset = if (exhausted || code == 429) header("x-ratelimit-reset") else null
+        return rateLimitMessage(retryAfter, reset, clockMillis())
     }
 
     private fun handleReleaseJson(token: Int, body: String, downloadMinVersion: Long?) {
@@ -335,6 +403,14 @@ class UpdateController(
             return
         }
         val installedCode = host.installedVersionCode()
+        val obsolete = synchronized(lock) {
+            verifiedUpdate?.takeIf { it.versionCode <= installedCode || it.versionCode < remoteCode }
+        }
+        if (obsolete != null) discardVerified(obsolete)
+        val obsoleteDownload = synchronized(lock) {
+            pendingApk?.takeIf { it.versionCode < remoteCode }?.also { pendingApk = null }
+        }
+        obsoleteDownload?.file?.parentFile?.deleteRecursively()
         if (remoteCode <= installedCode) {
             if (updateIfCurrent(token) { it.copy(phase = UpdatePhase.Idle, release = null, progress = 0f, banner = null) }) {
                 onToast(if (remoteCode == installedCode) "已是最新版本" else "已装的版本比最新正式版还新")
@@ -367,14 +443,17 @@ class UpdateController(
         }
     }
 
-    // Take the snapshot under lock so a new download can't create a directory in it.
-    private fun unusedUpdateFiles(): List<File> =
-        updatesDir.listFiles().orEmpty().filter { it !in activeDownloads && it != lastHandedOff && it != pendingApk?.file?.parentFile }
+    private fun unusedUpdateFiles(): List<File> {
+        val entries = updatesDir.listFiles().orEmpty()
+        return synchronized(lock) {
+            val savedDir = verifiedUpdate?.let { File(it.path).parentFile }
+            entries.filter { it !in activeDownloads && it != savedDir && it != pendingApk?.file?.parentFile }
+        }
+    }
 
     suspend fun cleanUpOnStart() = withContext(ioDispatcher) {
         val installed = host.installedVersionCode()
-        val stale = synchronized(lock) { unusedUpdateFiles() }
-        for (entry in stale) {
+        for (entry in unusedUpdateFiles()) {
             for (file in entry.walkBottomUp()) {
                 if (file.isDirectory || file.extension == "part" || (host.archiveVersionCode(file) ?: installed) <= installed) {
                     file.delete()
@@ -404,9 +483,10 @@ class UpdateController(
         val partFile = File(dir, "${release.assetName}.part")
         try {
             withContext(ioDispatcher) {
-                val stale = synchronized(lock) { if (token == generation) unusedUpdateFiles() else emptyList() }
+                val stale = unusedUpdateFiles()
+                kotlin.coroutines.coroutineContext.ensureActive()
                 stale.forEach { it.deleteRecursively() }
-                dir.mkdirs()
+                createDirectories(dir)
             }
             val req = Request.Builder().url(release.downloadUrl).header("User-Agent", USER_AGENT).build()
             executeCancellable(req) { res ->
@@ -459,11 +539,12 @@ class UpdateController(
         try {
             val expected = try {
                 resolveExpectedSha256(release)
-            } catch (_: IOException) {
+            } catch (e: IOException) {
                 synchronized(lock) {
                     if (generation != token) return
-                    pendingApk = PendingApk(apkFile)
-                    showBanner(token, UpdatePhase.Available, "取不到校验清单", UpdateBannerAction.RetryVerify, keepRelease = true)
+                    pendingApk = PendingApk(release.versionCode, apkFile)
+                    val message = (e as? RateLimited)?.message ?: "取不到校验清单"
+                    showBanner(token, UpdatePhase.Available, message, UpdateBannerAction.RetryVerify, keepRelease = true)
                 }
                 return
             }
@@ -482,59 +563,78 @@ class UpdateController(
                 ApkVerifyResult.InvalidPackage -> { failBadHash(token, apkFile); return }
                 ApkVerifyResult.SignatureMismatch -> {
                     apkFile.parentFile?.deleteRecursively()
-                    synchronized(lock) { if (generation == token) pendingApk = null }
+                    clearPendingApk(apkFile)
                     showBanner(
                         token, UpdatePhase.BadSig,
-                        "安装包的签名和已装的不一样，装不上。卸载重装会清掉全部配对",
+                        "安装包的签名不一致",
                         UpdateBannerAction.OpenReleases, release.releasePageUrl, keepRelease = true,
                     )
                     return
                 }
                 ApkVerifyResult.Ok -> Unit
             }
-            synchronized(lock) {
-                if (generation != token) return
-                pendingApk = PendingApk(apkFile, expected)
-                installReady()
+            val saved = VerifiedUpdate(release.version, release.versionCode, apkFile.path, expected, clockMillis(), opened = false)
+            withContext(ioDispatcher) {
+                val previous = synchronized(lock) { verifiedUpdate }
+                saveVerified(saved)
+                if (previous != null && previous.path != saved.path) File(previous.path).parentFile?.deleteRecursively()
+                clearPendingApk(apkFile)
             }
-        } catch (e: CancellationException) {
-            apkFile.parentFile?.deleteRecursively()
-            throw e
+            synchronized(lock) {
+                if (!resumed) {
+                    finishVerification(token)
+                    return
+                }
+            }
+            installVerified(token, saved, justDownloaded = true)
         } catch (_: IOException) {
             failBadHash(token, apkFile)
         }
     }
 
-    private fun installReady() {
-        val apk = pendingApk ?: return
-        val expected = apk.sha256 ?: return
-        if (!resumed || installing || _state.value.phase != UpdatePhase.Verifying) return
-        val token = generation
-        installing = true
-        scope.launch(ioDispatcher) {
-            val matches = try {
-                sha256Hex(apk.file).equals(expected, ignoreCase = true)
-            } catch (_: IOException) {
-                false
+    private fun saveVerified(value: VerifiedUpdate?) {
+        pendingUpdateStore.saveVerified(value)
+        synchronized(lock) { verifiedUpdate = value }
+    }
+
+    private fun discardVerified(saved: VerifiedUpdate) {
+        saveVerified(null)
+        File(saved.path).parentFile?.deleteRecursively()
+    }
+
+    // A missing cached file is a cache miss. A file lost during fresh verification fails the check.
+    private suspend fun installVerified(token: Int, saved: VerifiedUpdate, justDownloaded: Boolean = false): Boolean {
+        val file = File(saved.path)
+        val matches = withContext(ioDispatcher) {
+            if (!justDownloaded && !file.isFile) {
+                discardVerified(saved)
+                return@withContext null
             }
-            if (!matches) {
-                synchronized(lock) {
-                    installing = false
-                    failBadHash(token, apk.file)
-                }
-            } else withContext(mainDispatcher) {
-                synchronized(lock) {
-                    installing = false
-                    if (!resumed || generation != token) return@withContext
-                    if (host.openApkInstaller(apk.file)) {
-                        lastHandedOff = apk.file.parentFile
-                        pendingApk = null
-                        _state.update { it.copy(phase = UpdatePhase.Available, progress = 0f, banner = null) }
-                    } else {
-                        showBanner(token, UpdatePhase.Available, "打不开安装界面", UpdateBannerAction.RetryInstall, keepRelease = true)
-                    }
+            val valid = try { sha256Hex(file).equals(saved.sha256, ignoreCase = true) } catch (_: IOException) { false }
+            if (!valid) {
+                discardVerified(saved)
+                showBadHash(token)
+            }
+            valid
+        }
+        if (matches == null) return false
+        if (!matches) return true
+        withContext(mainDispatcher) {
+            if (synchronized(lock) { resumed }) {
+                if (!saved.opened) saveVerified(saved.copy(opened = true))
+                if (!host.openApkInstaller(file)) {
+                    showBanner(token, null, "打不开安装界面", UpdateBannerAction.RetryInstall, keepRelease = true)
+                    return@withContext
                 }
             }
+            finishVerification(token)
+        }
+        return true
+    }
+
+    private fun finishVerification(token: Int) {
+        updateIfCurrent(token) {
+            it.copy(phase = if (it.release == null) UpdatePhase.Idle else UpdatePhase.Available, progress = 0f, banner = null)
         }
     }
 
@@ -543,15 +643,24 @@ class UpdateController(
         val sumsUrl = release.checksumsUrl ?: return null
         val req = Request.Builder().url(sumsUrl).header("User-Agent", USER_AGENT).build()
         val text = executeCancellable(req) { res ->
+            res.rateLimitReason()?.let { throw RateLimited(it) }
             if (res.code != 200) throw IOException("HTTP ${res.code}")
             res.body.string()
         }
         return parseSha256Sums(text, release.assetName)
     }
 
-    private fun failBadHash(token: Int, apkFile: File) = synchronized(lock) {
+    private fun failBadHash(token: Int, apkFile: File) {
         apkFile.parentFile?.deleteRecursively()
-        if (generation == token) pendingApk = null
+        clearPendingApk(apkFile)
+        showBadHash(token)
+    }
+
+    private fun clearPendingApk(file: File) = synchronized(lock) {
+        if (pendingApk?.file == file) pendingApk = null
+    }
+
+    private fun showBadHash(token: Int) {
         showBanner(token, UpdatePhase.BadHash, "安装包校验不过，已删除", UpdateBannerAction.Redownload, keepRelease = true)
     }
 
@@ -601,6 +710,6 @@ class UpdateController(
             }
         }
 
-    private class PendingApk(val file: File, val sha256: String? = null)
+    private class PendingApk(val versionCode: Long, val file: File)
     private class RateLimited(message: String) : IOException(message)
 }

@@ -88,10 +88,10 @@ import clauderc.app.ui.components.CardCorner
 import clauderc.app.ui.components.GroupBlock
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.MorphOverlay
+import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.SectionHeading
-import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.captureAnchor
 import clauderc.app.ui.components.groupItem
@@ -240,7 +240,7 @@ fun CommitMorphPanel(
                 val show = current.value
                 when {
                     current.error != null -> Text(current.error, Modifier.padding(20.dp), color = c.danger, fontSize = Clauderc.fontSizes.label)
-                    show == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
+                    show == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { PageSpinner(inPanel = true) }
                     else -> LazyColumn(
                         Modifier.fillMaxWidth().testTag("inkCommitList"),
                         contentPadding = PaddingValues(bottom = 16.dp),
@@ -396,7 +396,7 @@ fun CommitScreen(hash: String, state: Loadable<GitShowResponse>, onBack: () -> U
         val show = state.value
         when {
             state.error != null -> Text(state.error, Modifier.padding(sp.page), color = c.danger, fontSize = Clauderc.fontSizes.label)
-            show == null -> Box(Modifier.fillMaxWidth().padding(sp.sp8), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
+            show == null -> Box(Modifier.fillMaxWidth().padding(sp.sp8), contentAlignment = Alignment.Center) { PageSpinner() }
             else -> LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(bottom = sp.sp8)) {
                 item {
                     val subject = show.message.substringBefore('\n')
@@ -667,7 +667,7 @@ private fun DiffBody(state: Loadable<GitDiffResponse>, lines: List<DiffLine>, fr
     val changed = lines.count { it.kind != DiffKind.Hunk }
     when {
         state.error != null -> Text(state.error, Modifier.padding(sp.page), color = c.danger, fontSize = Clauderc.fontSizes.label)
-        diff == null -> Box(Modifier.fillMaxWidth().padding(sp.sp8), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
+        diff == null -> Box(Modifier.fillMaxWidth().padding(sp.sp8), contentAlignment = Alignment.Center) { PageSpinner(inPanel = !framed) }
         diff.binary -> Text("二进制文件已更改，不显示内容", Modifier.padding(sp.page), fontSize = Clauderc.fontSizes.label, color = c.fg2)
         (diff.collapsed || changed > GitLimits.DIFF_COLLAPSE_LINES) && !expanded -> GroupBlock(Modifier.padding(top = if (card && framed) sp.sp4 else 0.dp), padding = sp.sp5) {
             Column(

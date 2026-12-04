@@ -1,6 +1,9 @@
 package clauderc.app.settings
 
+import androidx.activity.ComponentActivity
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,17 +26,34 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import clauderc.app.ClaudercApp
 import clauderc.app.MainActivity
 import clauderc.app.data.AccentChoice
+import clauderc.app.data.Appearance
+import clauderc.app.data.Credential
+import clauderc.app.data.CredentialStore
 import clauderc.app.data.PlateInk
 import clauderc.app.data.PlateNavStyle
+import clauderc.app.data.SecretCipher
+import clauderc.app.data.ThemeStore
 import clauderc.app.data.ThemeMode
 import clauderc.app.data.UiStyle
+import clauderc.app.net.RelayHub
+import clauderc.app.testing.FakeRelay
+import clauderc.app.testing.mount
+import clauderc.app.testing.recreateDuringClose
+import clauderc.app.ui.theme.ClaudercTheme
 import clauderc.app.ui.theme.PlateLightColors
 import clauderc.app.ui.theme.TileDarkColors
 import clauderc.app.ui.theme.TileLightColors
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -236,7 +256,8 @@ class SettingsTest {
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w390dp-h844dp")
 class ConnectionSettingsTest {
-    @get:Rule val compose = androidx.compose.ui.test.junit4.v2.createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val tmp = org.junit.rules.TemporaryFolder()
 
     @Test fun pairedRelayShowsConnectedAndClearAllAsksBeforeClearing() {
         var cleared = 0
@@ -262,5 +283,69 @@ class ConnectionSettingsTest {
         compose.onNodeWithText("清除").performClick()
         compose.waitForIdle()
         assertEquals(1, cleared)
+    }
+
+    @Test fun clearingAllPairingsSurvivesImmediateRotationInEveryStyle() {
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val cipher = object : SecretCipher {
+            override fun encrypt(plain: ByteArray) = plain
+            override fun decrypt(sealed: ByteArray) = sealed
+        }
+        val credentials = CredentialStore(PreferenceDataStoreFactory.create(scope = scope, produceFile = { tmp.root.resolve("credentials.preferences_pb") }), cipher)
+        val theme = ThemeStore(PreferenceDataStoreFactory.create(scope = scope, produceFile = { tmp.root.resolve("theme.preferences_pb") }))
+        val lines = java.util.concurrent.CopyOnWriteArrayList<FakeRelay>()
+        val hub = RelayHub(scope) { FakeRelay().also { lines += it } }
+        scope.launch { credentials.credentials.collect(hub::setCredentials) }
+        try {
+            for (style in UiStyle.entries) {
+                val allowClear = CompletableDeferred<Unit>()
+                val clears = java.util.concurrent.atomic.AtomicInteger()
+                fun mount() = compose.mount {
+                    val links by hub.links.collectAsState()
+                    val look by theme.appearance.collectAsState(Appearance(style = style))
+                    ClaudercTheme(darkTheme = false, style = look.style) {
+                        SettingsScreen(
+                            look, null, false, { _, _ -> }, { _, _ -> }, { _, _ -> },
+                            relays = links,
+                            onClearAll = {
+                                scope.launch {
+                                    clears.incrementAndGet()
+                                    allowClear.await()
+                                    credentials.clear()
+                                }
+                            },
+                        )
+                    }
+                }
+                runBlocking {
+                    theme.setStyle(style)
+                    credentials.add(Credential("wss://relay-a.example.com", "d-1", "t-1"))
+                    credentials.add(Credential("wss://relay-b.example.com", "d-2", "t-2"))
+                }
+                compose.waitUntil(5_000) { hub.links.value.size == 2 }
+                mount()
+                for (button in listOf("取消", "清除")) {
+                    compose.onNodeWithTag("settingsClearPairingsRow").performScrollTo().performClick()
+                    compose.onNodeWithText("清除全部配对？").assertIsDisplayed()
+                    compose.mainClock.autoAdvance = false
+                    compose.onNodeWithText(button).performClick()
+                    compose.recreateDuringClose()
+                    mount()
+                    if (button == "取消") {
+                        assertEquals("cancel keeps credentials in $style", 2, runBlocking { credentials.all().size })
+                        assertEquals(0, clears.get())
+                    }
+                }
+                allowClear.complete(Unit)
+                compose.waitUntil("both relays disconnected in $style", 5_000) { hub.links.value.isEmpty() }
+                assertEquals(0, runBlocking { credentials.all().size })
+                assertEquals(1, clears.get())
+                compose.waitUntil(5_000) { lines.takeLast(2).all { it.closed } }
+                assertEquals("style unchanged in $style", style, runBlocking { theme.appearance.first().style })
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            scope.cancel()
+        }
     }
 }

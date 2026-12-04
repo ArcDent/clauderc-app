@@ -4,12 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
+import clauderc.app.data.HandbackRecord
 import clauderc.app.net.ConnectionState
 import clauderc.app.net.NotConnectedException
 import clauderc.app.net.Relay
 import clauderc.app.net.RemoteException
 import clauderc.app.net.call
-import clauderc.app.sessions.CREATE_SESSION_TIMEOUT_MILLIS
 import clauderc.app.protocol.Answer
 import clauderc.app.protocol.AutoResume
 import clauderc.app.protocol.ChatAutoResumeRequest
@@ -17,6 +17,8 @@ import clauderc.app.protocol.ChatAutoResumeResponse
 import clauderc.app.protocol.ChatAnswerRequest
 import clauderc.app.protocol.ChatCloseRequest
 import clauderc.app.protocol.ChatCommandsResponse
+import clauderc.app.protocol.ChatHandbackRequest
+import clauderc.app.protocol.ChatHandbackResponse
 import clauderc.app.protocol.ChatImageRequest
 import clauderc.app.protocol.ChatImageResponse
 import clauderc.app.protocol.ChatInterruptResponse
@@ -42,6 +44,8 @@ import clauderc.app.protocol.Command
 import clauderc.app.protocol.Decision
 import clauderc.app.protocol.Empty
 import clauderc.app.protocol.ErrorCode
+import clauderc.app.protocol.Handback
+import clauderc.app.protocol.HandbackResult
 import clauderc.app.protocol.Image
 import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.Limit
@@ -56,11 +60,15 @@ import clauderc.app.protocol.SessionIdRequest
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.ToolImage
 import clauderc.app.protocol.ToolResult
+import clauderc.app.sessions.CREATE_SESSION_TIMEOUT_MILLIS
+import java.io.IOException
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -78,11 +86,11 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val attachmentIds = AtomicLong()
 
@@ -125,13 +133,32 @@ data class Outgoing(
 )
 
 /** A send that failed; [out] goes back to the composer unless the transcript showed it meanwhile. */
-data class SendFailure(val message: String, val out: Outgoing?, val kept: Job? = null)
+data class SendFailure(val message: String, val out: Outgoing?)
 
 /**
  * Text put back into the composer; [id] tells two restores of the same text apart.
  * [replace] replaces whatever was typed (a rewind); [append] adds to what is already there (a failed send or an interrupted message).
  */
-data class Restore(val id: Long, val text: String, val replace: Boolean = false, val append: Boolean = false)
+data class Restore(
+    val id: Long,
+    val text: String,
+    val replace: Boolean = false,
+    val append: Boolean = false,
+    val initialText: String = "",
+    val applyDraft: (suspend ((Restore) -> String?) -> Unit)? = null,
+)
+
+private fun appendDraft(text: String, fragment: String): String = when {
+    fragment.isBlank() -> text
+    text.isBlank() -> fragment
+    else -> "$text\n$fragment"
+}
+
+private fun removeKeptText(draft: String, kept: String): String = when {
+    draft.trim() == kept.trim() -> ""
+    draft.trimStart().startsWith("${kept.trim()}\n") -> draft.trimStart().substring(kept.trim().length + 1)
+    else -> draft
+}
 
 /** Drops the outgoing messages that [delivered] user items or slash command rows show, oldest first. */
 fun settleOutgoing(outgoing: List<Outgoing>, delivered: List<ChatItem>): List<Outgoing> {
@@ -202,14 +229,24 @@ class ChatCache(private val capacity: Int = 8) {
         val outgoing = MutableStateFlow<List<Outgoing>>(emptyList())
         val failed = MutableStateFlow<List<SendFailure>>(emptyList())
         val draftLock = Mutex()
-        private val keptDrafts = HashMap<Long, Job>()
-        private val localImages = HashMap<String, WholeImage>()
+        @Volatile internal var draftPage: ChatViewModel? = null
+        internal var unsaved: String? = null
+        internal var saving: Job? = null
+        internal var draftBase = ""
+        internal val draftParts = mutableListOf<String>()
+        internal var returnedImages = emptyList<Attachment>()
 
-        @Synchronized fun putKept(id: Long, job: Job?) {
-            if (job != null) keptDrafts[id] = job
+        /** Under [draftLock], records the fragments applied and the text the composer now shows. */
+        fun consumed(fragments: List<String>, text: String) {
+            draftParts.subList(0, fragments.size).clear()
+            unsaved = text
         }
 
-        @Synchronized fun takeKept(id: Long): Job? = keptDrafts.remove(id)
+        internal val sending = LinkedHashMap<String, Outgoing>()
+        internal var keptDraft: Outgoing? = null
+        internal val handbackLock = Mutex()
+        internal val finishedHandbacks = HashSet<String>()
+        private val localImages = HashMap<String, WholeImage>()
 
         @Synchronized fun putLocalImages(map: Map<String, WholeImage>) {
             localImages.putAll(map)
@@ -247,6 +284,7 @@ data class ChatUiState(
     val state: SessionState = SessionState.Idle,
     val model: String = "",
     val permissionMode: String = "",
+    val switchingMode: Boolean = false,
     val pending: Pending? = null,
     val commands: List<Command> = emptyList(),
     /** Null until requested; empty with [modelsError] when the agent cannot list them. */
@@ -270,7 +308,7 @@ data class ChatUiState(
     val fullResults: Map<String, ToolResult> = emptyMap(),
     /** The tool_use ids whose whole result is on its way. */
     val fetchingResults: Set<String> = emptySet(),
-    /** Pictures of tool results fetched with chat.image for the viewer, by picture id. */
+    /** Sent originals and pictures fetched for the viewer, by picture id. */
     val wholeImages: Map<String, WholeImage> = emptyMap(),
     val fetchingImages: Set<String> = emptySet(),
     /** Pictures chat.image could not bring; opening one again tries again. */
@@ -442,9 +480,6 @@ class ChatViewModel(
     /** True while chat.interrupt is on its way; another tap sends nothing. */
     @Volatile private var interrupting = false
 
-    /** True while chat.setPermissionMode is on its way; another tap sends nothing. */
-    private var switchingMode = false
-
     /** True while chat.open is outstanding. */
     private var opening = false
 
@@ -459,27 +494,35 @@ class ChatViewModel(
     private var stateRev = 0L
     private var pendingRev = 0L
     private var tasksRev = 0L
+    /** An in-flight mode switch can outlive the connection that supplied its revision. */
+    private var stateRevEpoch = 0L
 
     /** Subscription id returned by the latest chat.open, echoed in chat.close on leave. */
     @Volatile private var subId: String? = null
 
-    /** Typed text not saved as the draft yet, and the wait before it is. */
-    @Volatile private var unsaved: String? = null
-    @Volatile private var saving: Job? = null
+    private var initialDraft: String? = null
 
     /** The picture the viewer shows, or null; read where a save ends, off the main thread. */
     @Volatile private var viewing: String? = null
+    private var viewerImageIds: Set<String>? = null
 
     /** True once the page has closed; app-scoped completions report through [onNotice] instead of [_messages]. */
     @Volatile private var cleared = false
 
     init {
-        // The draft goes back into the composer, the cursor after it; not when it is a message still on its way or already being restored from a failure.
-        if (drafts != null && agentId == null) {
+        if (agentId == null) {
             viewModelScope.launch {
-                val d = drafts.draft(machineId, sessionId).first()
-                if (d.isNotBlank() && outbox.outgoing.value.none { it.text == d.trim() } && outbox.failed.value.isEmpty()) {
-                    _state.update { if (it.restore == null) it.copy(restore = Restore(cache.nextId(), d)) else it }
+                outbox.draftLock.withLock {
+                    outbox.draftPage = this@ChatViewModel
+                    val stored = draftBase()
+                    val keptSend = drafts?.keptSend(machineId, sessionId)
+                    val waitingForHandback = keptSend?.let { id -> drafts.handbacks(machineId, sessionId).firstOrNull { it.localSend == id } }
+                    val text = if (waitingForHandback == null || outbox.keptDraft != null || outbox.unsaved != null) stored
+                        else removeKeptText(stored, waitingForHandback.text)
+                    initialDraft = text.takeIf {
+                        it.isNotBlank() && outbox.outgoing.value.none { out -> out.text == it.trim() } && outbox.failed.value.isEmpty()
+                    }
+                    showDraftParts()
                 }
             }
         }
@@ -682,6 +725,7 @@ class ChatViewModel(
     }
 
     private fun resetRevs() {
+        stateRevEpoch++
         itemsRev = 0L
         stateRev = 0L
         pendingRev = 0L
@@ -695,6 +739,9 @@ class ChatViewModel(
                 val res = withContext(background) {
                     relay.call(Method.CHAT_OPEN, machineId, ChatOpenRequest(sessionId, agentId = agentId), ChatOpenRequest.serializer(), ChatOpenResponse.serializer())
                 }
+                val handbacks = res.handbacks.orEmpty()
+                val pendingHandbackTexts = handbacks.map { it.text } +
+                    if (agentId == null) drafts?.handbacks(machineId, sessionId).orEmpty().map { it.text } else emptyList()
                 if (!res.subId.isNullOrEmpty()) subId = res.subId
                 val rev = res.rev ?: 0L
                 val itemsFresh = rev == 0L || rev >= itemsRev
@@ -722,6 +769,7 @@ class ChatViewModel(
                         for (item in o) {
                             when {
                                 item.id in matched -> if (item.uncertain) uncertainFound += item
+                                item.uncertain && item.text in pendingHandbackTexts -> add(item)
                                 item.uncertain -> uncertainLost += item
                                 item.delivered && !item.beforeOpen -> Unit
                                 item.beforeOpen -> add(item.copy(afterSeq = maxOf(item.afterSeq, tip), beforeOpen = false))
@@ -773,9 +821,11 @@ class ChatViewModel(
                     )
                 }
                 for (lost in uncertainLost) {
-                    takeBack(SendFailure("消息没有送到，请重试", lost, outbox.takeKept(lost.id)))
+                    fail(lost, "消息没有送到，请重试", alreadyRemoved = true)
                 }
+                retryHandbacks(handbacks)
             } catch (e: RemoteException) {
+                if (e.code == ErrorCode.SESSION_NOT_FOUND) retryHandbacks(sessionMissing = true)
                 val transient = e.code == ErrorCode.MACHINE_OFFLINE || e.code == ErrorCode.MACHINE_BUSY || e.code == ErrorCode.TIMEOUT
                 if (!transient) opened = true
                 _state.update { it.copy(loading = false, opened = if (transient) it.opened else true) }
@@ -831,10 +881,6 @@ class ChatViewModel(
         val images = if (command) emptyList() else s.attachments
         // While a rewind is under way the text would land in Claude Code's /rewind panel.
         if (!s.online || s.sending || s.rewinding || (text.isBlank() && images.isEmpty())) return false
-        if (!command) {
-            saving?.cancel()
-            unsaved = null
-        }
         val stopped = s.state == SessionState.Stopped
         val out = Outgoing(cache.nextId(), text.trim(), images, afterSeq = s.items.lastOrNull()?.seq ?: 0, beforeOpen = !opened, draft = !command)
         outbox.outgoing.update { it + out }
@@ -844,7 +890,7 @@ class ChatViewModel(
                 attachments = if (command) it.attachments else emptyList(), attachError = if (command) it.attachError else null,
             )
         }
-        val job = appScope.launch { deliver(out, text, draft = !command, wake = stopped) }
+        val job = appScope.launch(start = CoroutineStart.UNDISPATCHED) { deliver(out, text, wake = stopped) }
         viewModelScope.launch {
             job.join()
             _state.update { it.copy(sending = false) }
@@ -852,35 +898,48 @@ class ChatViewModel(
         return true
     }
 
-    private suspend fun deliver(out: Outgoing, text: String, draft: Boolean, wake: Boolean = false) {
-        // The text stays the draft until the send succeeds, so a failed one is not lost with the page.
-        val kept = if (draft) drafts?.let { d -> appScope.launch { outbox.draftLock.withLock { d.set(machineId, sessionId, text) } } } else null
-        outbox.putKept(out.id, kept)
+    private suspend fun deliver(out: Outgoing, text: String, wake: Boolean) {
         try {
+            outbox.draftLock.withLock {
+                if (out.draft) {
+                    // Until delivery is known, keep the sent text separate from any unapplied fragments.
+                    outbox.saving?.cancel()
+                    outbox.unsaved = null
+                    outbox.keptDraft = out.copy(text = text)
+                    initialDraft = null
+                    if (_state.value.restore?.applyDraft != null) showDraftParts()
+                    writeDraft("")
+                }
+            }
+            val handbacks = retryHandbacks()
+            if (handbacks != null) withTimeoutOrNull(5_000) { handbacks.join() }
             val images = withContext(background) { out.attachments.map { Image("image/jpeg", Base64.getEncoder().encodeToString(it.jpeg)) } }
+            outbox.draftLock.withLock { outbox.sending[out.clientReqId] = out }
             val res = relay.call(
                 Method.CHAT_SEND, machineId, ChatSendRequest(sessionId, text, images.ifEmpty { null }, clientReqId = out.clientReqId), ChatSendRequest.serializer(), ChatSendResponse.serializer(),
                 timeoutMillis = SEND_IMAGES_TIMEOUT_MILLIS.takeIf { images.isNotEmpty() || wake },
             )
-            val queued = res.queued == true
-            outbox.outgoing.update { o -> o.map { if (it.id == out.id) it.copy(queued = queued, delivered = !queued, uncertain = false) else it } }
-            outbox.takeKept(out.id)?.join()
-            if (draft) drafts?.let { d -> outbox.draftLock.withLock { d.clear(machineId, sessionId, text) } }
+            outbox.draftLock.withLock {
+                if (outbox.sending.remove(out.clientReqId) == null) return
+                val queued = res.queued == true
+                outbox.outgoing.update { o -> o.map { if (it.id == out.id) it.copy(queued = queued, delivered = !queued, uncertain = false) else it } }
+                clearKeptDraft(out.clientReqId)
+            }
         } catch (e: RemoteException) {
             if (e.code == ErrorCode.MACHINE_OFFLINE) {
                 markUncertain(out, reopenIfOnline = false)
             } else {
-                fail(out, if (e.code == ErrorCode.NOT_DELIVERED) "消息没有送达，请重试" else e.message ?: "发送失败", draft, outbox.takeKept(out.id))
+                fail(out, if (e.code == ErrorCode.NOT_DELIVERED) "消息没有送达，请重试" else e.message ?: "发送失败")
             }
         } catch (e: TimeoutCancellationException) {
             markUncertain(out, reopenIfOnline = true)
         } catch (e: NotConnectedException) {
             markUncertain(out, reopenIfOnline = false)
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             markUncertain(out, reopenIfOnline = false)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            fail(out, "发送失败：${e.message}", draft, outbox.takeKept(out.id))
+            fail(out, "发送失败：${e.message}")
         }
     }
 
@@ -908,39 +967,44 @@ class ChatViewModel(
     }
 
     private fun clearSettledDraft(out: Outgoing) {
-        val kept = outbox.takeKept(out.id)
-        if (!out.draft || drafts == null || agentId != null) return
-        appScope.launch {
-            kept?.join()
-            outbox.draftLock.withLock { drafts.clear(machineId, sessionId, out.text) }
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            outbox.draftLock.withLock {
+                outbox.sending.remove(out.clientReqId)
+                clearKeptDraft(out.clientReqId)
+            }
         }
     }
 
-    private fun fail(out: Outgoing, message: String, draft: Boolean, kept: Job? = null) {
-        // The transcript may have shown it already; then there is nothing to take back.
-        val local = outbox.outgoing.getAndUpdate { o -> o.filter { it.id != out.id } }.any { it.id == out.id }
-        val keptOut = out.takeIf { local }
-        val all = outbox.failed.updateAndGet { it + SendFailure(message, keptOut, kept) }
-        if (draft && keptOut != null && keptOut.text.isNotEmpty() && drafts != null && agentId == null) {
-            val combined = all.mapNotNull { it.out?.text?.takeIf(String::isNotEmpty) }.joinToString("\n")
-            if (combined.isNotEmpty()) {
-                appScope.launch {
-                    kept?.join()
-                    outbox.draftLock.withLock { drafts.set(machineId, sessionId, combined) }
-                }
+    private suspend fun clearKeptDraft(reqId: String) {
+        if (outbox.keptDraft?.clientReqId == reqId) {
+            val base = draftBase()
+            outbox.keptDraft = null
+            writeDraft(base)
+        }
+    }
+
+    private suspend fun fail(out: Outgoing, message: String, alreadyRemoved: Boolean = false) {
+        outbox.draftLock.withLock {
+            if (outbox.sending.remove(out.clientReqId) == null) return
+            val local = alreadyRemoved || outbox.outgoing.getAndUpdate { o -> o.filter { it.id != out.id } }.any { it.id == out.id }
+            if (local && out.draft && drafts != null && agentId == null) {
+                val base = draftBase()
+                if (outbox.keptDraft?.clientReqId == out.clientReqId) outbox.keptDraft = null
+                mergeDraft(base, out.text, out.attachments)
+                outbox.failed.update { it + SendFailure(message, null) }
+            } else {
+                clearKeptDraft(out.clientReqId)
+                outbox.failed.update { it + SendFailure(message, out.takeIf { local }) }
             }
         }
     }
 
     private fun takeBack(f: SendFailure) {
         val out = f.out
-        var merged: String? = null
         _state.update { s ->
             val nextRestore = if (out != null && out.text.isNotEmpty()) {
                 val prev = s.restore
-                val joined = prev != null && !prev.replace && prev.text.isNotBlank()
-                val text = if (joined) "${prev.text}\n${out.text}" else out.text
-                if (joined) merged = text
+                val text = appendDraft(prev?.takeUnless { it.replace }?.text.orEmpty(), out.text)
                 Restore(cache.nextId(), text, append = true)
             } else {
                 s.restore
@@ -950,14 +1014,6 @@ class ChatViewModel(
                 attachments = if (out != null) (out.attachments + s.attachments).fitting() else s.attachments,
                 restore = nextRestore,
             )
-        }
-        merged?.let { text ->
-            if (agentId == null) drafts?.let { d ->
-                appScope.launch {
-                    f.kept?.join()
-                    outbox.draftLock.withLock { d.set(machineId, sessionId, text) }
-                }
-            }
         }
         _messages.trySend(f.message)
     }
@@ -1033,7 +1089,7 @@ class ChatViewModel(
     /** Fetches a picture for the viewer, once; a failure marks it so the viewer can say so. */
     fun loadImage(id: String) {
         val s = _state.value
-        if (id in s.wholeImages || id in s.fetchingImages) return
+        if (viewerImageIds?.contains(id) == false || id in s.wholeImages || id in s.fetchingImages) return
         if (!s.online) {
             _state.update { it.copy(failedImages = it.failedImages + id) }
             return
@@ -1041,25 +1097,36 @@ class ChatViewModel(
         _state.update { it.copy(fetchingImages = it.fetchingImages + id, failedImages = it.failedImages - id) }
         viewModelScope.launch {
             val whole = runCatching {
-                withContext(background) {
-                    val res = relay.call(Method.CHAT_IMAGE, machineId, ChatImageRequest(sessionId, id, agentId), ChatImageRequest.serializer(), ChatImageResponse.serializer())
-                    WholeImage(java.util.Base64.getDecoder().decode(res.data), res.mediaType)
-                }
+                fetchImage(id)
             }.getOrNull()
             _state.update { s ->
+                val keep = viewerImageIds?.contains(id) != false
                 s.copy(
                     fetchingImages = s.fetchingImages - id,
-                    wholeImages = if (whole != null) s.wholeImages + (id to whole) else s.wholeImages,
-                    failedImages = if (whole == null) s.failedImages + id else s.failedImages,
+                    wholeImages = if (keep && whole != null && id !in s.wholeImages) s.wholeImages + (id to whole) else s.wholeImages,
+                    failedImages = if (keep && whole == null) s.failedImages + id else s.failedImages,
                 )
             }
         }
     }
 
-    /** The viewer shows the picture [id], or closed with null: what it saved can be saved again the next time it opens. */
-    fun viewImage(id: String?) {
+    private suspend fun fetchImage(id: String): WholeImage = withContext(background) {
+        val res = relay.call(Method.CHAT_IMAGE, machineId, ChatImageRequest(sessionId, id, agentId), ChatImageRequest.serializer(), ChatImageResponse.serializer())
+        WholeImage(Base64.getDecoder().decode(res.data), res.mediaType)
+    }
+
+    /** Drops viewer downloads outside [nearby], leaving the chat's sent originals alone. */
+    fun viewImage(id: String?, nearby: Set<String> = setOfNotNull(id)) {
         viewing = id
-        if (id == null) _state.update { it.copy(savedImages = emptySet()) }
+        viewerImageIds = nearby
+        val sent = outbox.localImagesSnapshot()
+        _state.update { s ->
+            s.copy(
+                wholeImages = s.wholeImages.filterKeys { it in nearby || it in sent },
+                failedImages = s.failedImages.intersect(nearby),
+                savedImages = if (id == null) emptySet() else s.savedImages,
+            )
+        }
     }
 
     /**
@@ -1094,43 +1161,146 @@ class ChatViewModel(
         appScope.launch {
             try {
                 val res = relay.call(Method.CHAT_INTERRUPT, machineId, SessionIdRequest(sessionId), SessionIdRequest.serializer(), ChatInterruptResponse.serializer())
-                val restored = res.restored?.takeIf { it.isNotBlank() }
-                if (restored != null) {
-                    if (drafts != null && agentId == null) {
-                        outbox.draftLock.withLock {
-                            saving?.cancel()
-                            val typed = unsaved
-                            unsaved = null
-                            val existing = typed ?: drafts.draft(machineId, sessionId).first()
-                            val prev = _state.value.restore
-                            val base = when {
-                                existing.isNotBlank() -> existing
-                                prev != null && !prev.replace && prev.text.isNotBlank() -> prev.text
-                                else -> null
-                            }
-                            drafts.set(machineId, sessionId, if (base != null) "$base\n$restored" else restored)
-                        }
+                if (res.handback != null) {
+                    retryHandbacks(listOf(res.handback))
+                } else if (!res.restored.isNullOrBlank()) {
+                    outbox.draftLock.withLock {
+                        val local = matchingSend(res.restored)
+                        val base = settleHandback(local, res.restored)
+                        mergeDraft(base, res.restored, emptyList())
+                        showHandback()
                     }
-                    _state.update { s ->
-                        val prev = s.restore
-                        val joined = prev != null && !prev.replace && prev.text.isNotBlank()
-                        val text = if (joined) "${prev.text}\n$restored" else restored
-                        s.copy(
-                            notice = if (s.notice == INTERRUPTED) null else s.notice,
-                            restore = Restore(cache.nextId(), text, append = true),
-                        )
-                    }
-                    if (cleared) onNotice("已中断，原消息已放进草稿")
                 }
+                res.notice?.takeIf { it.isNotBlank() }?.let(::reportHandback)
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                val reason = "中断失败：${e.message}"
                 _state.update { if (it.notice == INTERRUPTED) it.copy(notice = null) else it }
+                val reason = "中断失败：${e.message}"
                 if (cleared) onNotice(reason) else _messages.send(reason)
             } finally {
                 interrupting = false
             }
         }
+    }
+
+    private fun retryHandbacks(announced: List<Handback> = emptyList(), sessionMissing: Boolean = false): Job? {
+        val store = drafts ?: return null
+        if (agentId != null) return null
+        return appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (announced.isNotEmpty()) outbox.draftLock.withLock {
+                for (handback in announced) {
+                    if (handback.id in outbox.finishedHandbacks) continue
+                    store.putHandback(
+                        machineId, sessionId,
+                        HandbackRecord(handback.id, UUID.randomUUID().toString(), handback.text, handback.images.orEmpty(), matchingSend(handback.text)),
+                    )
+                }
+            }
+            outbox.handbackLock.withLock {
+                for (record in store.handbacks(machineId, sessionId)) {
+                    if (sessionMissing) finishHandback(store, record, emptyList(), ChatHandbackResponse(HandbackResult.UNKNOWN))
+                    else confirmHandback(store, record)
+                }
+            }
+        }
+    }
+
+    private suspend fun matchingSend(text: String): String? =
+        outbox.outgoing.value.lastOrNull {
+            it.text == text.trim() && (it.delivered || it.queued || it.uncertain || it.clientReqId in outbox.sending)
+        }?.clientReqId ?: outbox.sending.values.lastOrNull { it.text == text.trim() }?.clientReqId
+            ?: drafts?.keptSend(machineId, sessionId)?.takeIf {
+                outbox.keptDraft == null && outbox.unsaved == null && removeKeptText(draftBase(), text) != draftBase()
+            }
+
+    private suspend fun confirmHandback(store: DraftStore, record: HandbackRecord) {
+        val local = outbox.draftLock.withLock {
+            (outbox.sending[record.localSend] ?: outbox.outgoing.value.firstOrNull { it.clientReqId == record.localSend })?.attachments.orEmpty()
+        }
+        val bytes = outbox.localImagesSnapshot()
+        val images = record.images.mapIndexedNotNull { index, image ->
+            try {
+                val whole = bytes[image.id] ?: run {
+                    local.getOrNull(index)?.let { return@mapIndexedNotNull it }
+                    fetchImage(image.id)
+                }
+                val jpeg = if (whole.mediaType == "image/jpeg") whole.bytes else compressing.withLock { withContext(background) { compress(whole.bytes) } }
+                Attachment(image.id, jpeg)
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                null
+            }
+        }
+        val query = images.size != record.images.size
+        try {
+            repeat(4) { attempt ->
+                val result = try {
+                    requestHandback(record, query)
+                } catch (e: RemoteException) {
+                    if (query || e.code != ErrorCode.INTERNAL) throw e
+                    val status = requestHandback(record, query = true)
+                    if (status.result == HandbackResult.PENDING) {
+                        if (attempt < 3) delay(2_000)
+                        return@repeat
+                    }
+                    status
+                }
+                finishHandback(store, record, images, result)
+                return
+            }
+        } catch (e: RemoteException) {
+            if (e.code == ErrorCode.UNKNOWN_METHOD || e.code == ErrorCode.SESSION_NOT_FOUND) {
+                finishHandback(store, record, images, ChatHandbackResponse(HandbackResult.UNKNOWN))
+            }
+        } catch (_: TimeoutCancellationException) {
+        } catch (_: IOException) {
+        }
+    }
+
+    private suspend fun requestHandback(record: HandbackRecord, query: Boolean): ChatHandbackResponse = relay.call(
+        Method.CHAT_HANDBACK, machineId, ChatHandbackRequest(sessionId, record.id, record.claim, query.takeIf { it }),
+        ChatHandbackRequest.serializer(), ChatHandbackResponse.serializer(),
+    )
+
+    private suspend fun finishHandback(store: DraftStore, record: HandbackRecord, images: List<Attachment>, res: ChatHandbackResponse) {
+        when (res.result) {
+            HandbackResult.TAKEN, HandbackResult.UNKNOWN -> outbox.draftLock.withLock {
+                val base = settleHandback(record.localSend, record.text)
+                if (store.mergeHandback(machineId, sessionId, record.id, draftWithNewPart(base, record.text), outbox.keptDraft?.clientReqId)) {
+                    outbox.finishedHandbacks += record.id
+                    addDraftPart(base, record.text, images)
+                    showHandback()
+                    if (images.size < record.images.size) reportHandback("图没能找回")
+                }
+            }
+            HandbackResult.VOID, HandbackResult.PENDING -> outbox.draftLock.withLock {
+                store.removeHandback(machineId, sessionId, record.id)
+                if (res.result == HandbackResult.VOID) outbox.finishedHandbacks += record.id
+                reportHandback("原话还在电脑输入框里")
+            }
+        }
+        res.notice?.takeIf { it.isNotBlank() }?.let(::reportHandback)
+    }
+
+    private suspend fun settleHandback(reqId: String?, text: String): String {
+        val base = draftBase()
+        if (reqId == null) return base
+        outbox.sending.remove(reqId)
+        outbox.outgoing.update { list -> list.filterNot { it.clientReqId == reqId } }
+        if (outbox.keptDraft?.clientReqId == reqId) {
+            outbox.keptDraft = null
+            return base
+        }
+        // On restart, distinguish the retained send from independently typed text with the same words.
+        if (outbox.unsaved != null || outbox.draftParts.isNotEmpty() || drafts?.keptSend(machineId, sessionId) != reqId) return base
+        val remaining = removeKeptText(base, text)
+        if (remaining != base && outbox.draftPage?.initialDraft == base) outbox.draftPage?.initialDraft = remaining
+        return remaining
+    }
+
+    private fun reportHandback(text: String) {
+        val page = outbox.draftPage?.takeUnless { it.cleared }
+        if (page == null) onNotice(text) else page._messages.trySend(text)
     }
 
     fun loadModels() {
@@ -1153,13 +1323,20 @@ class ChatViewModel(
     fun setModel(option: ModelOption) {
         val before = _state.value
         val label = option.label.ifEmpty { option.id }
+        val request = ChatSetModelRequest(sessionId, option.id)
         _state.update { s -> s.copy(model = label, models = s.models?.map { it.copy(current = it.id == option.id) }) }
-        viewModelScope.launch {
+        appScope.launch(Dispatchers.Main.immediate) {
             try {
-                relay.call(Method.CHAT_SET_MODEL, machineId, ChatSetModelRequest(sessionId, option.id), ChatSetModelRequest.serializer(), Empty.serializer())
+                relay.call(Method.CHAT_SET_MODEL, machineId, request, ChatSetModelRequest.serializer(), Empty.serializer())
             } catch (e: Exception) {
-                _state.update { s -> if (s.model == label) s.copy(model = before.model, models = before.models) else s }
-                _messages.send("切换模型失败：${e.message}")
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                val reason = "切换模型失败：${e.message}"
+                if (cleared) {
+                    onNotice(reason)
+                } else {
+                    _state.update { s -> if (s.model == label) s.copy(model = before.model, models = before.models) else s }
+                    _messages.send(reason)
+                }
             }
         }
     }
@@ -1213,17 +1390,23 @@ class ChatViewModel(
     }
 
     fun setPermissionMode(mode: String) {
-        if (switchingMode) return
-        switchingMode = true
-        viewModelScope.launch {
+        if (_state.value.switchingMode) return
+        val request = ChatSetPermissionModeRequest(sessionId, mode)
+        val sentRev = stateRev
+        val sentEpoch = stateRevEpoch
+        _state.update { it.copy(switchingMode = true) }
+        appScope.launch(Dispatchers.Main.immediate) {
             try {
-                relay.call(Method.CHAT_SET_PERMISSION_MODE, machineId, ChatSetPermissionModeRequest(sessionId, mode), ChatSetPermissionModeRequest.serializer(), Empty.serializer())
-                _state.update { it.copy(permissionMode = mode) }
+                relay.call(Method.CHAT_SET_PERMISSION_MODE, machineId, request, ChatSetPermissionModeRequest.serializer(), Empty.serializer())
+                if (!cleared && stateRevEpoch == sentEpoch && stateRev == sentRev) {
+                    _state.update { it.copy(permissionMode = request.mode) }
+                }
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                _messages.send("切换权限模式失败：${e.message}")
+                val reason = "切换权限模式失败：${e.message}"
+                if (cleared) onNotice(reason) else _messages.send(reason)
             } finally {
-                switchingMode = false
+                if (!cleared) _state.update { it.copy(switchingMode = false) }
             }
         }
     }
@@ -1325,15 +1508,18 @@ class ChatViewModel(
     /** The composer's text changed: kept as the draft once typing pauses for half a second. */
     fun typed(text: String) {
         if (drafts == null || agentId != null) return
-        unsaved = text
-        saving?.cancel()
-        saving = viewModelScope.launch {
-            delay(DRAFT_SAVE_MILLIS)
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
             outbox.draftLock.withLock {
-                if (unsaved == text) {
-                    unsaved = null
-                    drafts.set(machineId, sessionId, text)
+                // A newer page of this session that has closed leaves the draft to the page it uncovered.
+                if (outbox.draftPage == null && !cleared) outbox.draftPage = this@ChatViewModel
+                if (outbox.draftPage !== this@ChatViewModel) return@withLock
+                outbox.unsaved = text
+                val uncovered = outbox.draftParts.isNotEmpty() && _state.value.restore == null
+                if (initialDraft != null || uncovered) {
+                    initialDraft = null
+                    showDraftParts()
                 }
+                saveDraftAfter(DRAFT_SAVE_MILLIS)
             }
         }
     }
@@ -1341,15 +1527,92 @@ class ChatViewModel(
     /** The composer has dealt with the [Restore] of [id]: it goes, so the page shown again does not put it back. */
     fun restored(id: Long) = _state.update { if (it.restore?.id == id) it.copy(restore = null) else it }
 
+    // All draft helpers below run under draftLock. The persisted text includes parts the UI has not applied yet.
+    private suspend fun draftBase(): String = outbox.unsaved ?: when {
+        outbox.keptDraft != null || outbox.draftParts.isNotEmpty() -> outbox.draftBase
+        else -> drafts?.draft(machineId, sessionId)?.first().orEmpty()
+    }
+
+    private fun draftWithParts(base: String) = outbox.draftParts.fold(appendDraft(outbox.keptDraft?.text.orEmpty(), base), ::appendDraft)
+
+    private suspend fun writeDraft(base: String) {
+        drafts?.set(machineId, sessionId, draftWithParts(base), keptSend = outbox.keptDraft?.clientReqId)
+        outbox.draftBase = base
+    }
+
+    private suspend fun flushDraft() {
+        val text = outbox.unsaved ?: return
+        writeDraft(text)
+        outbox.unsaved = null
+    }
+
+    private fun saveDraftAfter(millis: Long) {
+        outbox.saving?.cancel()
+        outbox.saving = appScope.launch {
+            delay(millis)
+            outbox.draftLock.withLock { flushDraft() }
+        }
+    }
+
+    private suspend fun mergeDraft(base: String, text: String, images: List<Attachment>) {
+        drafts?.set(machineId, sessionId, draftWithNewPart(base, text), keptSend = outbox.keptDraft?.clientReqId)
+        addDraftPart(base, text, images)
+    }
+
+    private fun draftWithNewPart(base: String, text: String) = appendDraft(draftWithParts(base), text)
+
+    private fun addDraftPart(base: String, text: String, images: List<Attachment>) {
+        outbox.draftBase = base
+        outbox.unsaved = null
+        outbox.saving?.cancel()
+        if (text.isNotBlank()) outbox.draftParts += text
+        outbox.returnedImages += images
+        outbox.draftPage?.showDraftParts()
+    }
+
+    private fun showDraftParts() {
+        if (cleared) return
+        val parts = outbox.draftParts.toList()
+        val initial = initialDraft.orEmpty()
+        val restore = if (initial.isBlank() && parts.isEmpty()) null else {
+            val id = cache.nextId()
+            Restore(id, if (parts.isEmpty()) initial else parts.joinToString("\n"), append = parts.isNotEmpty(), initialText = initial) { apply ->
+                outbox.draftLock.withLock {
+                    if (cleared || outbox.draftPage !== this || _state.value.restore?.id != id) return@withLock
+                    val current = _state.value.restore!!
+                    val text = apply(current)
+                    initialDraft = null
+                    _state.update { it.copy(restore = null) }
+                    if (text != null) {
+                        outbox.consumed(parts, text)
+                        saveDraftAfter(0)
+                    }
+                }
+            }
+        }
+        val images = outbox.returnedImages
+        outbox.returnedImages = emptyList()
+        _state.update { s ->
+            val all = s.attachments + images
+            val fitting = all.fitting()
+            s.copy(restore = restore, attachments = fitting, attachError = if (fitting.size < all.size) "图没能找回" else s.attachError)
+        }
+    }
+
+    private fun showHandback() {
+        val page = outbox.draftPage?.takeUnless { it.cleared }
+        page?._state?.update { if (it.notice == INTERRUPTED) it.copy(notice = null) else it }
+        if (page == null) onNotice("已中断，原消息已放进草稿")
+    }
+
     override fun onCleared() {
         cleared = true
         // Leaving the page keeps what was typed in the last half second too.
-        if (unsaved != null) drafts?.let { d ->
-            appScope.launch {
-                outbox.draftLock.withLock {
-                    val text = unsaved ?: return@withLock
-                    unsaved = null
-                    d.set(machineId, sessionId, text)
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            outbox.draftLock.withLock {
+                if (outbox.draftPage === this@ChatViewModel) {
+                    outbox.draftPage = null
+                    flushDraft()
                 }
             }
         }

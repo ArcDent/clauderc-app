@@ -1,5 +1,6 @@
 package clauderc.app.sessions
 
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -8,7 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,7 +26,9 @@ import clauderc.app.testing.FakeRelay
 import clauderc.app.testing.branchSessions
 import clauderc.app.testing.decode
 import clauderc.app.testing.machine
+import clauderc.app.testing.mount
 import clauderc.app.testing.profileNames
+import clauderc.app.testing.recreateDuringClose
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.theme.ClaudercTheme
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +52,7 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w390dp-h1400dp")
 class BranchSheetTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val tmp = TemporaryFolder()
 
     private val app = "/Users/me/github/clauderc-app"
@@ -86,9 +89,8 @@ class BranchSheetTest {
     /** A directory title's branch button. */
     private fun branchButton(name: String) = hasText(name) and hasClickAction()
 
-    private fun show() {
-        val vm = SessionsViewModel("m-1", Fleet(relay, fleetScope), relay, profileNames(tmp.root, storeScope))
-        compose.setContent {
+    private fun show(vm: SessionsViewModel = SessionsViewModel("m-1", Fleet(relay, fleetScope), relay, profileNames(tmp.root, storeScope), appScope = fleetScope)) {
+        compose.mount {
             ClaudercTheme(darkTheme = false) {
                 val state by vm.state.collectAsState()
                 SessionsScreen(
@@ -103,7 +105,42 @@ class BranchSheetTest {
                 )
             }
         }
-        compose.waitUntil(5_000) { has("工具视图重写") && has(branchButton("dev")) && has(branchButton("fix-reconnect")) }
+        compose.waitUntil(5_000) { has("工具视图重写") && has(branchButton(current.getValue(app))) && has(branchButton(current.getValue(relaySvc))) }
+    }
+
+    @Test fun branchSelectionAndBusyConfirmationSurviveRecreationOnce() {
+        val vm = SessionsViewModel("m-1", Fleet(relay, fleetScope), relay, profileNames(tmp.root, storeScope), appScope = fleetScope)
+        show(vm)
+        compose.onNode(branchButton("dev")).performClick()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasContentDescription("切换到 feat-tools")).performClick()
+        compose.recreateDuringClose()
+        show(vm)
+        assertEquals(GitSwitchRequest(app, "feat-tools"), relay.sent(Method.GIT_SWITCH).single().decode(GitSwitchRequest.serializer()))
+
+        for (button in listOf("取消", "仍然切换")) {
+            compose.onNode(branchButton("fix-reconnect")).performClick()
+            compose.onNode(hasContentDescription("切换到 main")).performClick()
+            compose.waitUntil(5_000) { has("claude 正在这个目录工作") }
+            compose.waitForIdle()
+            // Rotating without an answer keeps the question.
+            compose.activityRule.scenario.recreate()
+            show(vm)
+            compose.onNodeWithText("仍然切换").assertIsDisplayed()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithText(button).performClick()
+            compose.recreateDuringClose()
+            show(vm)
+            if (button == "取消") {
+                assertEquals(1, relay.sent(Method.GIT_SWITCH).size)
+                compose.onNodeWithText("仍然切换").assertDoesNotExist()
+            } else {
+                compose.onNodeWithText("仍然切换").assertDoesNotExist()
+                assertEquals(GitSwitchRequest(relaySvc, "main"), relay.sent(Method.GIT_SWITCH).last().decode(GitSwitchRequest.serializer()))
+                assertEquals(2, relay.sent(Method.GIT_SWITCH).size)
+            }
+        }
     }
 
     @Test fun titleShowsTheBranchAndTheSheetNarrowsTheRows() {

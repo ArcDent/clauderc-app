@@ -18,7 +18,7 @@ func TestShortAlternateDialogKeepsViewportHeight(t *testing.T) {
 				t.Fatalf("short dialog changed viewport: %d×%d, unreliable=%v", v.Width, v.Height, v.Unreliable)
 			}
 			if height < MinRows {
-				term := Term{c: &Conn{screen: s}, ctx: context.Background()}
+				term := Term{c: &Conn{screen: s, writeSem: make(chan struct{}, 1)}, ctx: context.Background()}
 				if err := term.Send(AllowKeys()); !errors.Is(err, ErrScreenTooSmall) {
 					t.Errorf("short dialog in small viewport: %v, want ErrScreenTooSmall", err)
 				}
@@ -35,7 +35,7 @@ func TestShortDialogStillAcceptsSmallerViewport(t *testing.T) {
 	if v := s.View(); v.Unreliable || v.Width != 100 || v.Height != 20 {
 		t.Fatalf("smaller viewport after dialog: %d×%d, unreliable=%v", v.Width, v.Height, v.Unreliable)
 	}
-	term := Term{c: &Conn{screen: s}, ctx: context.Background()}
+	term := Term{c: &Conn{screen: s, writeSem: make(chan struct{}, 1)}, ctx: context.Background()}
 	if err := term.Send(AllowKeys()); !errors.Is(err, ErrScreenTooSmall) {
 		t.Errorf("smaller viewport after dialog: %v, want ErrScreenTooSmall", err)
 	}

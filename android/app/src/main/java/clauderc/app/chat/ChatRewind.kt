@@ -64,6 +64,7 @@ import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.TextTone
+import clauderc.app.ui.components.inkMorphConfirm
 import androidx.compose.ui.draw.clip
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
@@ -271,6 +272,7 @@ internal fun RewindSheet(item: ChatItem, files: List<String>, onDismiss: () -> U
     }
     ClaudercSheet(onDismiss = onDismiss) {
         val close = LocalMorphClose.current
+        val confirm = inkMorphConfirm()
         SheetHead(
             "回溯到这条消息之前",
             (if (files.isEmpty()) "这条消息之后没改过文件，只回对话。" else "选一种回去的方式。") + "对话回去后，这条消息填回输入框。",
@@ -306,7 +308,7 @@ internal fun RewindSheet(item: ChatItem, files: List<String>, onDismiss: () -> U
             TextAction("回溯", onClick = {
                 val selected = mode
                 val rewind = { onRewind(selected) }
-                if (close != null) close(rewind) else { onDismiss(); rewind() }
+                if (confirm != null) confirm(rewind) else if (close != null) close(rewind) else { onDismiss(); rewind() }
             })
         }
     }

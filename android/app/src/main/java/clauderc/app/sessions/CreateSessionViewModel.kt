@@ -260,15 +260,17 @@ class CreateSessionViewModel(
                     reconcileCreate(request, existingIds)
                     return@launch
                 }
+                if (e.code == ErrorCode.NOT_TRUSTED) {
+                    handleNotTrusted(request.cwd, trust, e.message)
+                    return@launch
+                }
                 val msg = when (e.code) {
-                    ErrorCode.NOT_TRUSTED -> e.message ?: "目标目录还没被信任"
                     ErrorCode.DIR_NOT_FOUND -> "目标机上没有这个目录"
                     else -> e.message ?: "启动失败"
                 }
                 _state.update {
                     val done = it.copy(submitting = false, untrusted = null, trusting = false)
                     when (e.code) {
-                        ErrorCode.NOT_TRUSTED -> if (trust) done.copy(note = note(e.message ?: "启动失败")) else done.copy(untrusted = request.cwd)
                         ErrorCode.DIR_NOT_FOUND -> done.copy(badFields = done.badFields + CreateField.Dir, note = note("目标机上没有这个目录"))
                         else -> done.copy(note = note(e.message ?: "启动失败"))
                     }
@@ -316,6 +318,20 @@ class CreateSessionViewModel(
     }
 
     @Synchronized
+    private fun handleNotTrusted(cwd: String, trust: Boolean, errorMessage: String?) {
+        val left = cleared
+        _state.update {
+            val done = it.copy(submitting = false, untrusted = null, trusting = false)
+            when {
+                left -> done
+                trust -> done.copy(note = note(errorMessage ?: "启动失败"))
+                else -> done.copy(untrusted = cwd)
+            }
+        }
+        if (left) onNotice("目录未受信任，会话没有建成")
+    }
+
+    @Synchronized
     private fun reportCreated(id: String) {
         if (cleared || !_created.trySend(id).isSuccess) onNotice("已新建会话")
     }
@@ -323,6 +339,9 @@ class CreateSessionViewModel(
     @Synchronized
     fun leave() {
         cleared = true
+        if (_state.value.untrusted != null) {
+            _state.update { it.copy(untrusted = null) }
+        }
     }
 
     override fun onCleared() {

@@ -436,6 +436,146 @@ class InkTransitionTest {
         assertEquals(0, selected)
     }
 
+    private class DrawerPages {
+        val selection = Selection()
+        var machineId by mutableStateOf("m-1")
+        var settingsTaps = 0
+        lateinit var nav: NavHostController
+        lateinit var grow: GrowSwap
+    }
+
+    /** The drawer, held open, over one plain page per tab and a chat page. */
+    private fun drawerPages(capture: (suspend () -> ImageBitmap?)? = null): DrawerPages {
+        val p = DrawerPages()
+        val dirs = dirGroups(listOf("app", "api").map { session(it, it, SessionState.Working, "default", cwd = "/Users/me/github/$it") })
+        p.selection.openSessionDir("/Users/me/github/app")
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                p.nav = rememberNavController()
+                val scope = rememberCoroutineScope()
+                val layer = rememberGraphicsLayer()
+                p.grow = if (capture == null) rememberGrowSwap(page = true) else remember { GrowSwap(scope, layer, page = true) { capture() } }
+                InkDrawerPages(
+                    open = true, machine = machine(p.machineId, p.machineId), dirs = dirs, totalSessions = 2,
+                    selection = p.selection, nav = p.nav, onScanPairAt = {}, onClose = {}, pageGrow = p.grow,
+                ) { _, _ ->
+                    ClaudercNavHost(p.nav, startDestination = HomeRoute, instantPop = { true }) {
+                        composable<HomeRoute> {
+                            val tab by p.selection.tab.collectAsState()
+                            when (tab) {
+                                MainTab.Sessions -> Box(Modifier.fillMaxSize().background(Color.Red))
+                                MainTab.Git -> Box(Modifier.fillMaxSize().background(Color.Green))
+                                MainTab.Settings -> Box(Modifier.fillMaxSize().background(Color.Blue).testTag("settingsPage"))
+                            }
+                        }
+                        composable<ChatRoute> { Box(Modifier.fillMaxSize().background(Color.Yellow)) }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        shot()
+        compose.mainClock.autoAdvance = false
+        return p
+    }
+
+    private fun tapDir(name: String) =
+        compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("inkDrawer"))).performTouchInput { click(center) }
+
+    /** The colour of the page's middle, as the drawer leaves it. */
+    private fun DrawerPages.pageColor(): Color {
+        val at = grow.coordinates!!.let { it.localToWindow(Offset(it.size.width * 0.2f, it.size.height * 0.9f)) }
+        return shot().at(at.x.toInt(), at.y.toInt())
+    }
+
+    @Test fun movingOnEndsTheGrowingPageAtOnce() {
+        val p = drawerPages()
+        tapDir("api")
+        flushFrame()
+        assertTrue(p.grow.running)
+        assertEquals("/Users/me/github/api", p.selection.sessionDir.value)
+        compose.runOnUiThread { p.selection.tab.value = MainTab.Settings }
+        compose.mainClock.advanceTimeByFrame()
+        assertFalse("another tab", p.grow.running)
+        assertColorClose("no old picture over the new tab", Color.Blue, p.pageColor())
+
+        compose.mainClock.advanceTimeBy(500)
+        tapDir("app")
+        flushFrame()
+        assertTrue(p.grow.running)
+        compose.runOnUiThread { p.machineId = "m-2" }
+        compose.mainClock.advanceTimeByFrame()
+        assertFalse("another machine", p.grow.running)
+
+        compose.mainClock.advanceTimeBy(500)
+        tapDir("api")
+        flushFrame()
+        assertTrue(p.grow.running)
+        compose.runOnUiThread { p.nav.navigate(ChatRoute("m-2", "s")) }
+        compose.mainClock.advanceTimeByFrame()
+        assertFalse("away from home", p.grow.running)
+    }
+
+    @Test fun movingOnBeforeTheOldPictureIsTakenDropsTheWaitingDir() {
+        val picture = CompletableDeferred<ImageBitmap?>()
+        val p = drawerPages { picture.await() }
+        tapDir("api")
+        compose.runOnUiThread { p.selection.tab.value = MainTab.Settings }
+        compose.mainClock.advanceTimeByFrame()
+        picture.complete(shot())
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(MainTab.Settings, p.selection.tab.value)
+        assertEquals("/Users/me/github/app", p.selection.sessionDir.value)
+    }
+
+    @Test fun tappingTheShownDirAgainCancelsTheOneStillWaiting() {
+        val picture = CompletableDeferred<ImageBitmap?>()
+        val p = drawerPages { picture.await() }
+        tapDir("api")
+        assertEquals("/Users/me/github/app", p.selection.sessionDir.value)
+        tapDir("app")
+        picture.complete(shot())
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals("/Users/me/github/app", p.selection.sessionDir.value)
+        assertFalse(p.grow.running)
+    }
+
+    @Test fun draggingTheBrushTabsWhileTheyGrowLeavesOneLayerOfTabs() {
+        val list = SessionList(
+            sessions = (1..20).map { i -> session("work-$i", "活跃任务 $i", SessionState.Working, "default", minutesAgo = i.toLong()) },
+            profiles = sampleProfiles,
+        )
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                Box(Modifier.fillMaxSize().background(InkLightColors.bg)) {
+                    SessionsScreen(
+                        state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
+                        onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        shot()
+        compose.mainClock.autoAdvance = false
+        val rest = compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("brushTab:1").performTouchInput { click(center) }
+        flushFrame()
+        compose.mainClock.advanceTimeBy(48)
+        compose.onNodeWithTag("sessionList").performTouchInput {
+            down(rest.center)
+            repeat(6) { moveBy(Offset(0f, -12f)) }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        val moved = compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot
+        assertTrue("the tabs moved up: $rest -> $moved", moved.top < rest.top - 10f)
+        val first = shot()
+        compose.mainClock.advanceTimeBy(600)
+        val settled = shot()
+        assertEquals("nothing of the old picture under the tabs", 0, diffPixels(first, settled, 0, moved.bottom.toInt() + 2, first.width, rest.bottom.toInt()))
+        compose.onNodeWithTag("sessionList").performTouchInput { up() }
+    }
+
     @Test fun inkBrushTabsReportsPressedPointAndAccessibilityCenterFallback() {
         var pickedTabAt = Offset.Zero
         var selectedBrush by mutableStateOf(0)
@@ -966,7 +1106,7 @@ class InkTransitionTest {
         compose.setContent {
             ClaudercTheme(darkTheme = false, style = style) {
                 Box(Modifier.fillMaxSize().background(Clauderc.colors.bg)) {
-                    GitScreen(gitState, GitActions(onTab = { gitState = gitState.copy(tab = it) }, onRequest = { requested += it }), currentMachineId = "m-1")
+                    GitScreen(gitState, GitActions(onTab = { gitState = gitState.copy(tab = it) }, onRequest = { op, _ -> requested += op }), currentMachineId = "m-1")
                 }
             }
         }

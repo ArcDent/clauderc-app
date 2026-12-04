@@ -1,22 +1,31 @@
 package clauderc.app.ui.components
 
 import android.view.View
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -35,8 +44,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -130,6 +139,35 @@ class MorphOverlayTest {
         compose.waitForIdle()
         assertFalse("panel should dismiss after shrink animation", open)
         assertTrue("follow-up action should run once closed", followed)
+    }
+
+    @Test fun aPanelClosedRightAfterItOpenedNeverShowsItsBody() {
+        var open by mutableStateOf(true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                if (open) {
+                    MorphOverlay(onDismiss = { open = false }) {
+                        val close = LocalMorphClose.current
+                        LaunchedEffect(Unit) {
+                            withFrameMillis { }
+                            withFrameMillis { close?.invoke(null) }
+                        }
+                        Box(Modifier.fillMaxWidth().height(300.dp).background(Color.Red).testTag("body"))
+                    }
+                }
+            }
+        }
+        repeat(30) { frame ->
+            compose.mainClock.advanceTimeByFrame()
+            if (!open) return@repeat
+            val pixels = compose.onNode(isDialog()).captureToImage().toPixelMap()
+            val redder = (0 until pixels.width step 8).any { x ->
+                (0 until pixels.height step 8).any { y -> pixels[x, y].let { it.red - it.green > 0.05f } }
+            }
+            assertFalse("body showed at frame $frame", redder)
+        }
+        assertFalse(open)
     }
 
     @Test fun inkSheetAndDialogDispatchThroughMorphOverlay() {

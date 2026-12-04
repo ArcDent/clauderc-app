@@ -1003,7 +1003,6 @@ func TestPermissionMode(t *testing.T) {
 
 func TestInterrupt(t *testing.T) {
 	task := fmt.Sprintf(longTask, "山")
-	const marker = "[Request interrupted by user]"
 	const followUp = "只回复 AFTER"
 	open := func(t *testing.T, s *session) (res protocol.ChatOpenResponse) {
 		t.Helper()
@@ -1020,46 +1019,25 @@ func TestInterrupt(t *testing.T) {
 		}
 	}
 	t.Run("beforeOutput", func(t *testing.T) {
-		for range 2 {
-			s := launch(t, "interrupt_before_output")
-			m := s.mark()
-			s.send(task)
-			u := s.waitUser(task, m, 15*time.Second)
-			waitFor(t, 30*time.Second, "工作中", func() bool { return s.state() == protocol.StateWorking })
-			var res protocol.ChatInterruptResponse
-			s.x.must(t, protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: s.id}, &res)
-			waitFor(t, 10*time.Second, "中断后空闲", func() bool { return s.state() == protocol.StateIdle })
-			late := func() bool {
-				return slices.ContainsFunc(s.entries()[u:], func(e map[string]any) bool {
-					return e["type"] == "assistant" || e["type"] == "user" && text(e) == marker
-				})
-			}
-			// The output or marker can reach the file just after the session goes idle.
-			for until := time.Now().Add(time.Second); res.Restored == "" && !late() && time.Now().Before(until); {
-				time.Sleep(100 * time.Millisecond)
-			}
-			if late() {
-				t.Log("Esc 到达前模型已经输出，换一个新会话")
-				continue
-			}
-			if res.Restored != task {
-				t.Fatalf("中断恢复了 %q，想要 %q", res.Restored, task)
-			}
-			if slices.ContainsFunc(open(t, s).Items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemUser && it.Text == task }) {
-				t.Error("中断恢复的原话还留在聊天里")
-			}
-			s.term(t, 15*time.Second, func(term *attach.Term) {
-				if !term.WaitFor(emptyPrompt, 5*time.Second) {
-					t.Errorf("中断后终端输入框未清空：\n%s", term.Screen())
-				}
-			})
-			replyAfter(t, s)
-			waitFor(t, 10*time.Second, "后续消息出现在聊天里", func() bool {
-				return slices.ContainsFunc(open(t, s).Items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemUser && it.Text == followUp })
-			})
-			return
+		s, res := interruptBeforeOutput(t, "interrupt_before_output", task, func(s *session) { s.send(task) })
+		if res.Handback == nil || res.Handback.Text != task {
+			t.Fatalf("交还内容 %+v，want %q", res.Handback, task)
 		}
-		t.Skip("两个新会话都在 Esc 到达前已有模型输出，未能复现早中断")
+		s.term(t, 15*time.Second, func(term *attach.Term) {
+			if !term.WaitFor(func(sc string) bool {
+				input, ok := inputLine(strings.Split(sc, "\n"))
+				return ok && input == task
+			}, 5*time.Second) {
+				t.Fatalf("确认交还前，终端输入框里没有原话：\n%s", term.Screen())
+			}
+		})
+		waitFor(t, 10*time.Second, "确认交还前聊天里仍有原话", func() bool { return hasChatUser(s, task) })
+		confirmHandback(t, s, res.Handback.ID)
+		if hasChatUser(s, task) {
+			t.Error("确认交还后，聊天里仍有原话")
+		}
+		replyAfter(t, s)
+		waitFor(t, 10*time.Second, "后续消息出现在聊天里", func() bool { return hasChatUser(s, followUp) })
 	})
 	t.Run("afterOutput", func(t *testing.T) {
 		s := launch(t, "interrupt_after_output")
@@ -1083,8 +1061,8 @@ func TestInterrupt(t *testing.T) {
 		start := time.Now()
 		var res protocol.ChatInterruptResponse
 		s.x.must(t, protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: s.id}, &res)
-		if res.Restored != "" {
-			t.Errorf("模型输出后中断不应恢复原话：%q", res.Restored)
+		if res.Handback != nil {
+			t.Errorf("模型输出后中断不应交还原话：%+v", res.Handback)
 		}
 		waitFor(t, time.Until(start.Add(10*time.Second)), "中断后空闲", func() bool { return s.state() == protocol.StateIdle })
 		if took := time.Since(start); took > 10*time.Second {
@@ -1092,7 +1070,7 @@ func TestInterrupt(t *testing.T) {
 		}
 		// claude agents may report idle before the marker reaches the file.
 		waitFor(t, 15*time.Second, "中断标记写进记录", func() bool {
-			return slices.ContainsFunc(s.entries()[u:], func(e map[string]any) bool { return e["type"] == "user" && text(e) == marker })
+			return slices.ContainsFunc(s.entries()[u:], func(e map[string]any) bool { return e["type"] == "user" && text(e) == interruptMarker })
 		})
 		waitFor(t, 10*time.Second, "聊天出现中断条目", func() bool {
 			return slices.ContainsFunc(open(t, s).Items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemInterrupted })

@@ -13,13 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,9 +28,9 @@ import clauderc.app.protocol.SessionState
 import clauderc.app.sessions.display
 import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.BarTitle
+import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
-import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.theme.Clauderc
@@ -54,8 +53,9 @@ const val AGENT_ENDED = "子代理已结束"
 fun AgentScreen(state: ChatUiState, header: AgentHeader, actions: ChatActions, snack: SnackState = remember { SnackState() }) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    var viewing by remember { mutableStateOf<ViewerImages?>(null) }
-    val openImage: OpenImage = { v -> viewing = viewerImages(state.items, v) }
+    val viewerSelection = rememberViewerSelection(state)
+    val viewing = viewerSelection.images
+    val openImage: OpenImage = { v -> viewerSelection.open(state.items, v) }
     val thumbSpots = remember { ThumbSpots() }
     val working = state.state == SessionState.Working
     val ended = !state.loading && !working
@@ -63,7 +63,7 @@ fun AgentScreen(state: ChatUiState, header: AgentHeader, actions: ChatActions, s
     val loadReveal = rememberLoadReveal(loading = initialLoading, ready = !initialLoading)
     CompositionLocalProvider(LocalThumbSpots provides thumbSpots) {
     Box(Modifier.fillMaxSize().page()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(if (viewing == null) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() })) {
             AppBar(
                 navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = actions.onBack) },
                 title = {
@@ -87,7 +87,7 @@ fun AgentScreen(state: ChatUiState, header: AgentHeader, actions: ChatActions, s
             )
             if (initialLoading) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Spinner(color = c.fg3)
+                    PageSpinner()
                 }
             } else {
                 Column(Modifier.weight(1f).fillMaxWidth()) {
@@ -109,7 +109,7 @@ fun AgentScreen(state: ChatUiState, header: AgentHeader, actions: ChatActions, s
                 }
             }
         }
-        viewing?.let { v -> ChatImageViewer(v, state, actions, onClosed = { viewing = null }) }
+        viewing?.let { v -> ChatImageViewer(v, state, actions, onSelected = viewerSelection::select, onClosed = viewerSelection::close) }
         // Drawn after the viewer, so a snackbar shows over it.
         SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = 24.dp, onCamera = viewing != null)
     }

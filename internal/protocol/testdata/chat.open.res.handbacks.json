@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-082",
+  "method": "chat.open",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "items": [
+      {"seq": 1, "kind": "user", "text": "写一篇短文"}
+    ],
+    "hasMore": false,
+    "state": "idle",
+    "model": "claude-opus-4-1",
+    "permissionMode": "default",
+    "pending": null,
+    "handbacks": [{"id": "hb-2a8f-2", "text": "写一篇短文"}]
+  }
+}

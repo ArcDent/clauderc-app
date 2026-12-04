@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-084",
+  "method": "chat.handback",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {"result": "unknown"}
+}

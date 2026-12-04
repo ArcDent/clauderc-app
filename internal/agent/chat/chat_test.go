@@ -357,11 +357,11 @@ func TestOpenUnknownSession(t *testing.T) {
 	}
 }
 
-func TestSendClearsInputThenPastes(t *testing.T) {
+func TestSendPastesMultilineIntoEmptyInput(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, setup{})
 	f.ok(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "第一行\n第二行"})
-	if got, want := f.keyLog(), "\x15\x1b[200~第一行\n第二行\x1b[201~\r"; got != want {
+	if got, want := f.keyLog(), "\x1b[200~第一行\n第二行\x1b[201~\r"; got != want {
 		t.Fatalf("keys = %q, want %q", got, want)
 	}
 }
@@ -372,7 +372,7 @@ func TestSendWhileBusyIsDeliveredByEnqueue(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, setup{status: "busy", state: "working", attachEnv: []string{fakeattach.DeliverEnv("enqueue")}})
 	f.ok(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "排队的消息"})
-	if got, want := f.keyLog(), "\x15\x1b[200~排队的消息\x1b[201~\r"; got != want {
+	if got, want := f.keyLog(), "\x1b[200~排队的消息\x1b[201~\r"; got != want {
 		t.Fatalf("keys = %q, want %q", got, want)
 	}
 	b, _ := os.ReadFile(f.transcript)
@@ -437,15 +437,17 @@ func TestSendsAtOnceConfirmedEachByItsOwn(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := c.s
 			// Records are written by the first Enter after text that matches.
-			s.opts = shellAttach(`printf '────────\r\n❯\302\240'; cr=$(printf '\r'); n=0; buf=; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; buf="$buf$c"; if [ "$c" = "$cr" ]; then case "$buf" in ` + c.match + `) n=$((n+1)); { [ "` + c.a + `" != "` + c.b + `" ] || [ $n -eq 1 ]; } && printf '%s\n' '` + c.record + `' >> "$FAKE_ATTACH_TRANSCRIPT";; esac; buf=; fi; done`)
+			s.opts = shellAttach(`printf '────────\r\n❯\302\240\r\n────────'; cr=$(printf '\r'); n=0; buf=; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; buf="$buf$c"; if [ "$c" = "$cr" ]; then case "$buf" in ` + c.match + `) n=$((n+1)); { [ "` + c.a + `" != "` + c.b + `" ] || [ $n -eq 1 ]; } && printf '%s\n' '` + c.record + `' >> "$FAKE_ATTACH_TRANSCRIPT";; esac; buf=; fi; done`)
 			f := newFixture(t, s)
 			first := make(chan protocol.Envelope, 1)
 			go func() {
 				first <- f.h.Handle(context.Background(), req("r-a", "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: c.a}))
 			}()
 			// The second goes once the first is being typed.
-			for b, _ := os.ReadFile(f.keys); !strings.Contains(string(b), c.a); b, _ = os.ReadFile(f.keys) {
-				time.Sleep(10 * time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			if !waitLoggedKey(ctx, f.keys, c.a) {
+				t.Fatal("first send did not start pasting")
 			}
 			second := f.call(t, "c2", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: c.b})
 			if res := <-first; res.Error != nil {
@@ -557,6 +559,7 @@ func TestSendCommandScreen(t *testing.T) {
 func TestSendUnknownCommand(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, setup{attachEnv: []string{fakeattach.DeliverEnv("unknown")}})
+	f.openTerm(t, "term")
 	start := time.Now()
 	res := f.call(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "/todolist-workflow 先用这个"})
 	if res.Error == nil || res.Error.Code != protocol.CodeInvalidParams {
@@ -605,7 +608,7 @@ func TestSendImages(t *testing.T) {
 		}
 		paths = append(paths, found)
 	}
-	want := "\x15\x1b[200~" + paths[0] + "\x1b[201~\x1b[200~" + paths[1] + "\x1b[201~\x1b[200~ 这是什么\x1b[201~\r"
+	want := "\x1b[200~" + paths[0] + "\x1b[201~\x1b[200~" + paths[1] + "\x1b[201~\x1b[200~ 这是什么\x1b[201~\r"
 	if got := f.keyLog(); got != want {
 		t.Fatalf("keys = %q, want %q", got, want)
 	}
@@ -782,7 +785,7 @@ func TestSendWakesStoppedSession(t *testing.T) {
 	if len(w.calls) != 1 || w.calls[0] != sessionID {
 		t.Fatalf("Wake calls = %q, want [%q]", w.calls, sessionID)
 	}
-	if got, want := f.keyLog(), "\x15\x1b[200~继续\x1b[201~\r"; got != want {
+	if got, want := f.keyLog(), "\x1b[200~继续\x1b[201~\r"; got != want {
 		t.Fatalf("keys = %q, want %q", got, want)
 	}
 }
@@ -860,7 +863,7 @@ func TestSendWakesThroughAttach(t *testing.T) {
 		t.Errorf("claude calls besides agents = %q, want none", l)
 	}
 	// The chat's attach redrew the screen when it started.
-	if got, want := f.keyLog(), "\x15\x1b[200~继续\x1b[201~\r"; !strings.HasSuffix(got, want) {
+	if got, want := f.keyLog(), "\x1b[200~继续\x1b[201~\r"; !strings.HasSuffix(got, want) {
 		t.Fatalf("keys = %q, want them to end in %q", got, want)
 	}
 }
@@ -924,11 +927,11 @@ func TestSendCleansControlBytes(t *testing.T) {
 	}
 	f.ok(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "hi\x1b[201~\x15/model opus\r"})
 	got := f.keyLog()
-	if want := "\x15\x1b[200~hi[201~/model opus\x1b[201~\r"; got != want {
+	if want := "\x1b[200~hi[201~/model opus\x1b[201~\r"; got != want {
 		t.Errorf("keys %q, want %q", got, want)
 	}
-	body := strings.TrimSuffix(strings.TrimPrefix(got, "\x15\x1b[200~"), "\x1b[201~\r")
-	if strings.ContainsAny(body, "\x1b\x15\r") || strings.Count(got, "\x15") != 1 || strings.Count(got, "\r") != 1 {
+	body := strings.TrimSuffix(strings.TrimPrefix(got, "\x1b[200~"), "\x1b[201~\r")
+	if strings.ContainsAny(body, "\x1b\x15\r") || strings.Count(got, "\x15") != 0 || strings.Count(got, "\r") != 1 {
 		t.Errorf("control bytes typed: %q", got)
 	}
 }
@@ -953,7 +956,7 @@ func TestAnswerCustomCleansControlBytes(t *testing.T) {
 func TestBlockedButBusyIsWorking(t *testing.T) {
 	t.Parallel()
 	// Interrupt first: chat.open starts an attach that types Ctrl+L.
-	f := newFixture(t, setup{status: "busy", state: "blocked"})
+	f := newFixture(t, setup{status: "busy", state: "blocked", attachEnv: []string{fakeattach.BusyEnv()}})
 	f.ok(t, "c1", protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: shortID})
 	if got := f.keyLog(); got != "\x1b" {
 		t.Fatalf("interrupt keys %q, want Esc", got)

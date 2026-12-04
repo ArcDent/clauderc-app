@@ -365,6 +365,8 @@ type ChatOpenResponse struct {
 	// SubID identifies this phone's subscription; echo it in chat.close so a
 	// late close from an older page does not drop a newer open.
 	SubID string `json:"subId,omitempty"`
+	// Handbacks is only sent for the main session, not for a subagent.
+	Handbacks []Handback `json:"handbacks,omitempty"`
 }
 
 // TaskStatus is where a task of Claude Code's task list stands.
@@ -452,12 +454,51 @@ type ChatInterruptRequest struct {
 	SessionID string `json:"sessionId"`
 }
 
-// ChatInterruptResponse reports whether Claude Code restored the interrupted message.
+// ChatInterruptResponse can offer the interrupted message for handback.
 type ChatInterruptResponse struct {
-	// Restored is the original message Claude Code put back in the input box
-	// after an interrupt before any model output. The device puts it in the draft.
-	Restored string `json:"restored,omitempty"`
+	// Restored is only set by v1.3.8 agents.
+	Restored string    `json:"restored,omitempty"`
+	Handback *Handback `json:"handback,omitempty"`
+	Notice   string    `json:"notice,omitempty"`
 }
+
+// Handback is an interrupted message offered back to the phone.
+type Handback struct {
+	ID     string          `json:"id"`
+	Text   string          `json:"text"`
+	Images []HandbackImage `json:"images,omitempty"`
+}
+
+// HandbackImage names an original picture the phone can fetch with chat.image.
+type HandbackImage struct {
+	ID        string `json:"id"`
+	MediaType string `json:"mediaType"`
+}
+
+// ChatHandbackRequest confirms a handback or asks for its result.
+type ChatHandbackRequest struct {
+	SessionID string `json:"sessionId"`
+	ID        string `json:"id"`
+	Claim     string `json:"claim"`
+	// Query asks for the result without clearing the input box.
+	Query bool `json:"query,omitempty"`
+}
+
+// ChatHandbackResponse answers chat.handback.
+type ChatHandbackResponse struct {
+	Result HandbackResult `json:"result"`
+	Notice string         `json:"notice,omitempty"`
+}
+
+// HandbackResult is the outcome of confirming or querying a handback.
+type HandbackResult string
+
+const (
+	HandbackTaken   HandbackResult = "taken"
+	HandbackVoid    HandbackResult = "void"
+	HandbackPending HandbackResult = "pending"
+	HandbackUnknown HandbackResult = "unknown"
+)
 
 // ChatModelsRequest asks for the models of the session's /model picker.
 type ChatModelsRequest struct {

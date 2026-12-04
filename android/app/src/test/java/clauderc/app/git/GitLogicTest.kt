@@ -1,6 +1,10 @@
 package clauderc.app.git
 
+import androidx.lifecycle.viewModelScope
 import clauderc.app.data.Fleet
+import clauderc.app.net.ConnectionState
+import clauderc.app.net.NotConnectedException
+import clauderc.app.net.RemoteException
 import clauderc.app.protocol.DirBusyResponse
 import clauderc.app.protocol.DirRequest
 import clauderc.app.protocol.DirsRecentResponse
@@ -15,6 +19,7 @@ import clauderc.app.protocol.GitLogResponse
 import clauderc.app.protocol.GitPushRequest
 import clauderc.app.protocol.GitStatusResponse
 import clauderc.app.protocol.MachinesListResponse
+import clauderc.app.protocol.Machine
 import clauderc.app.protocol.Method
 import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionList
@@ -23,11 +28,18 @@ import clauderc.app.testing.decode
 import clauderc.app.testing.machine
 import clauderc.app.ui.theme.DarkColors
 import clauderc.app.ui.theme.LightColors
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -78,7 +90,7 @@ class GitLogicTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel(dir: String? = "/p/clauderc-app") = GitViewModel("m-1", dir, relay, Fleet(relay, scope))
+    private fun viewModel(dir: String? = "/p/clauderc-app") = GitViewModel("m-1", dir, relay, Fleet(relay, scope), appScope = scope)
 
     @Test fun mergeNodeHasTwoLinesInDifferentLaneColors() {
         val rows = timelineGeometry(sampleLog.commits, headBranch = "main")
@@ -213,6 +225,101 @@ class GitLogicTest {
         vm.dismissFailure()
         vm.request(GitOp.Push())
         assertEquals("目标机缺少 git 凭证", vm.state.value.failure!!.title)
+    }
+
+    @Test fun confirmedPushFinishesAfterLeavingAndNamesTheOriginalDirectory() = runTest(dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(true))
+        relay.on(Method.GIT_PUSH) {
+            answer.await()
+            kotlinx.serialization.json.JsonObject(emptyMap())
+        }
+        val notices = mutableListOf<String>()
+        val vm = GitViewModel("m-1", "/p/clauderc-app", relay, Fleet(relay, scope), appScope = scope, onNotice = { notices += it })
+        vm.request(GitOp.Push())
+        vm.confirm()
+        vm.setDir("/p/notes")
+        vm.setPageVisibility { false }
+        vm.viewModelScope.cancel()
+        answer.complete(Unit)
+        runCurrent()
+
+        assertEquals(GitPushRequest("/p/clauderc-app"), relay.sent(Method.GIT_PUSH).single().decode(GitPushRequest.serializer()))
+        assertEquals(listOf("推送成功：clauderc-app"), notices)
+    }
+
+    @Test fun busyAnswerAfterLeavingSaysTheOperationDidNotRunAndKeepsTheQuestion() = runTest(dispatcher) {
+        val busy = CompletableDeferred<Unit>()
+        relay.on(Method.DIR_BUSY) {
+            busy.await()
+            ProtocolJson.encodeToJsonElement(DirBusyResponse.serializer(), DirBusyResponse(true))
+        }
+        val notices = mutableListOf<String>()
+        val vm = GitViewModel("m-1", "/p/clauderc-app", relay, Fleet(relay, scope), appScope = scope, onNotice = { notices += it })
+        vm.request(GitOp.Pull)
+        vm.setPageVisibility { false }
+        busy.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("还没拉取：clauderc-app，claude 正在这个目录工作"), notices)
+        assertTrue(relay.sent(Method.GIT_PULL).isEmpty())
+        assertTrue(vm.state.value.confirm is GitConfirm.Busy)
+        vm.confirm()
+        runCurrent()
+        assertEquals(1, relay.sent(Method.GIT_PULL).size)
+    }
+
+    @Test fun disconnectDuringCommitRefreshesStatusAndTimelineOnReconnectWithoutWritingAgain() = runTest(dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        relay.on(Method.GIT_COMMIT) {
+            answer.await()
+            throw NotConnectedException()
+        }
+        val vm = viewModel()
+        vm.request(GitOp.Commit("fix reconnect"))
+        val reads = listOf(Method.GIT_STATUS, Method.GIT_LOG)
+        val before = reads.map { relay.sent(it).size }
+        relay.state.value = ConnectionState.Idle
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(before, reads.map { relay.sent(it).size })
+        relay.state.value = ConnectionState.Connected
+        runCurrent()
+
+        assertEquals(before.map { it + 1 }, reads.map { relay.sent(it).size })
+        assertEquals(GitCommitRequest("/p/clauderc-app", "fix reconnect"), relay.sent(Method.GIT_COMMIT).single().decode(GitCommitRequest.serializer()))
+        assertNull(vm.state.value.failure)
+        assertEquals("结果未知，已重新读取", vm.messages.first())
+    }
+
+    @Test fun missingWriteAnswersOnlyRereadAndWaitForAnOfflineMachine() = runTest(dispatcher) {
+        val vm = viewModel()
+        val online = machine("m-1", "mac")
+        val writes: List<suspend () -> Nothing> = listOf(
+            { withTimeout(1) { awaitCancellation() } },
+            { throw IOException("socket closed") },
+            {
+                relay.event(Method.MACHINE_STATUS, "m-1", Machine.serializer(), online.copy(online = false))
+                throw RemoteException(ErrorCode.MACHINE_OFFLINE, "目标机离线")
+            },
+        )
+        val methods = listOf(Method.GIT_STATUS, Method.GIT_LOG)
+        for ((i, fail) in writes.withIndex()) {
+            val before = methods.map { relay.sent(it).size }
+            relay.on(Method.GIT_STAGE) { fail() }
+            vm.request(GitOp.Stage("AGENTS.md"))
+            advanceTimeBy(2)
+            runCurrent()
+            if (i == 2) {
+                assertEquals(before, methods.map { relay.sent(it).size })
+                relay.event(Method.MACHINE_STATUS, "m-1", Machine.serializer(), online)
+            }
+            runCurrent()
+            assertEquals(before.map { it + 1 }, methods.map { relay.sent(it).size })
+            assertEquals("结果未知，已重新读取", vm.messages.first())
+            assertEquals(i + 1, relay.sent(Method.GIT_STAGE).size)
+            assertNull(vm.state.value.failure)
+        }
     }
 
     @Test fun aLateStatusForThePreviousDirectoryIsDropped() = runTest(dispatcher) {

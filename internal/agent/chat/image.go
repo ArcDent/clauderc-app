@@ -35,6 +35,14 @@ func (h *Handler) image(ctx context.Context, req protocol.Envelope) protocol.Env
 	if !picture.ValidID(body.ID) {
 		return failWith(req, errBadImageID)
 	}
+	if body.AgentID == "" {
+		if im, ok := h.handbacks.image(body.SessionID, body.ID); ok {
+			if len(im.Data) > protocol.MaxImageBytes {
+				return failWith(req, errImageTooLarge)
+			}
+			return agent.Reply(req, im)
+		}
+	}
 	if strings.HasPrefix(body.ID, picture.IDPrefix) {
 		mediaType, data, err := picture.Open(picture.Dir(), body.ID)
 		switch {

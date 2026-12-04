@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"clauderc/internal/agent/chat"
+	"clauderc/internal/agent/fakeattach"
 	"clauderc/internal/protocol"
 )
 
@@ -95,6 +96,32 @@ func TestPermissionModeFailureReportsActual(t *testing.T) {
 	}
 }
 
+func TestPermissionModePollAfterPrompt(t *testing.T) {
+	t.Parallel()
+	// The request's command quotes a mode name, but hides the status line.
+	prompt := strings.Replace(editPrompt, " Edit file", " Edit file\n  ⏵⏵ bypass permissions on", 1)
+	opts := keyScreens(t, inputScreen+"\n  ⏸ manual mode on",
+		`Z) n=$((${n:-0}+1)); cat "$d/$n" ;; "$(printf '\r')") cat "$d/3" ;;`,
+		inputScreen+"\n  ⏵⏵ accept edits on", prompt, inputScreen+"\n  ⏸ plan mode on")
+	f := newFixture(t, setup{opts: opts})
+	f.ok(t, "c1", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: shortID})
+	res := f.call(t, "c1", protocol.MethodChatSetPermissionMode, protocol.ChatSetPermissionModeRequest{SessionID: shortID, Mode: protocol.PermissionAuto})
+	if res.Error == nil || res.Error.Message != "会话弹出了待确认，这次操作没有做完，请先处理它" {
+		t.Fatalf("mode change error: %+v", res.Error)
+	}
+	if got := strings.Count(f.keyLog(), "\x1b[Z"); got != 2 {
+		t.Fatalf("sent %d Shift+Tab keys, want two", got)
+	}
+	f.openTerm(t, "term")
+	f.ok(t, "term", protocol.MethodTermKey, protocol.TermKeyRequest{SessionID: shortID, Key: protocol.TermKeyEnter})
+	f.nextState(t, 10*time.Second, func(s protocol.ChatStateEvent) bool {
+		if s.PermissionMode == protocol.PermissionBypass || s.PermissionMode == protocol.PermissionAuto {
+			t.Errorf("reported mode %q without its status line", s.PermissionMode)
+		}
+		return s.PermissionMode == protocol.PermissionPlan
+	})
+}
+
 func TestInterruptBeforeOutput(t *testing.T) {
 	t.Parallel()
 	const msg = "帮我看看这个报错，找出终端模拟器没画出输入框的原因"
@@ -104,27 +131,25 @@ func TestInterruptBeforeOutput(t *testing.T) {
 	const previous = "❯ 之前的问题\n" + marker
 	for _, c := range []struct {
 		name, text, before, after string
-		restored, canceled, stuck bool
+		offered, canceled         bool
 	}{
-		{"wrapped", msg, previous + "❯ " + msg + "\n" + box(""), previous + box("帮我看看这个报错，\n 找出终端模拟器没画出输入框的原因"), true, false, false},
-		{"clipped", msg, box(""), box("帮我看看这个报错，找出终端模拟器没画出输入框…"), true, false, false},
-		{"suggestion", msg, suggestionScreen, box(msg), true, false, false},
-		{"collapsed paste", multiline, box(""), box("[Pasted text #1 +13 lines]"), true, false, false},
-		{"canceled", msg, box(""), box(msg), true, true, false},
-		{"clear changes nothing", msg, box(""), box(msg), true, false, true},
-		{"after output", msg, box(""), "❯ " + msg + "\n⏺ output\n" + marker + box(""), false, false, false},
-		{"existing draft", msg, box("my draft"), box(msg), false, false, false},
-		{"different content", msg, box(""), box("帮我看看另一个报错"), false, false, false},
+		{"wrapped", msg, previous + "❯ " + msg + "\n" + box(""), previous + box("帮我看看这个报错，\n  找出终端模拟器没画出输入框的原因"), true, false},
+		{"clipped", msg, box(""), box("帮我看看这个报错，找出终端模拟器没画出输入框…"), true, false},
+		{"suggestion", msg, suggestionScreen + "\x1b[4;1H  esc to interrupt\x1b[2;3H", box(msg), true, false},
+		{"collapsed paste", multiline, box(""), box("[Pasted text #1 +13 lines]"), true, false},
+		{"canceled", msg, box(""), box(msg), true, true},
+		{"after output", msg, box(""), "❯ " + msg + "\n⏺ output\n" + marker + box(""), false, false},
+		{"existing draft", msg, box("my draft"), box(msg), false, false},
+		{"different content", msg, box(""), box("帮我看看另一个报错"), false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s := running()
-			onEsc := `"$(printf '\033')") sleep 0.15; cat "$d/1" ;; `
-			afterClear := box("")
-			if c.stuck {
-				afterClear = c.after + "\n  ⏸ manual mode on"
+			before := c.before
+			if c.name != "suggestion" {
+				before += "\n  ⏸ manual mode on · ← for agents · esc to interrupt"
 			}
-			s.opts = keyScreens(t, c.before, onEsc+`"$(printf '\177')") cat "$d/2" ;;`, c.after, afterClear)
+			s.opts = keyScreens(t, before, `"$(printf '\033')") sleep 0.15; cat "$d/1" ;;`, c.after)
 			f := newFixture(t, s)
 			f.appendTranscript(t, fmt.Sprintf(`{"type":"user","uuid":"current-prompt","message":{"role":"user","content":%q}}`+"\n", c.text))
 			open := func(client string) (res protocol.ChatOpenResponse) {
@@ -149,32 +174,26 @@ func TestInterruptBeforeOutput(t *testing.T) {
 			if r.Error != nil {
 				t.Fatal(r.Error)
 			}
-			if c.name == "after output" && time.Since(timeStart) > time.Second {
+			if c.name == "after output" && time.Since(timeStart) > 2*time.Second {
 				t.Errorf("normal interrupt took %v", time.Since(timeStart))
 			}
 			var res protocol.ChatInterruptResponse
 			if err := json.Unmarshal(r.Body, &res); err != nil {
 				t.Fatal(err)
 			}
-			var want string
-			keys := "\x1b"
-			if c.restored {
-				want = c.text
-				keys += "\x15\x7f"
-			}
-			if res.Restored != want {
-				t.Errorf("restored = %q, want %q", res.Restored, want)
+			if res.Restored != "" || (res.Handback != nil) != c.offered || c.offered && (res.Handback.ID == "" || res.Handback.Text != c.text) {
+				t.Errorf("interrupt = %+v, handback = %+v, want offer = %v", res, res.Handback, c.offered)
 			}
 			items := open("c2").Items
 			hasMessage := slices.ContainsFunc(items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemUser && it.Text == c.text })
-			if hasMessage == c.restored {
-				t.Errorf("chat.open has the message = %v, want %v", hasMessage, !c.restored)
+			if !hasMessage {
+				t.Error("chat.open lost the message before confirmation")
 			}
-			if got := strings.ReplaceAll(f.keyLog(), "\f", ""); got != keys {
-				t.Errorf("typed %q, want %q", got, keys)
+			if got := strings.ReplaceAll(f.keyLog(), "\f", ""); got != "\x1b" {
+				t.Errorf("typed %q, want only Esc", got)
 			}
-			if c.restored && !c.stuck && !slices.Contains(f.openTerm(t, "term").Lines, "❯ ") {
-				t.Error("input box was not cleared")
+			if c.offered && !slices.ContainsFunc(f.openTerm(t, "term").Lines, func(line string) bool { return strings.HasPrefix(line, "❯ ") && line != "❯ " }) {
+				t.Error("input box was cleared before confirmation")
 			}
 		})
 	}
@@ -189,4 +208,160 @@ func waitLoggedKey(ctx context.Context, log, key string) bool {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return false
+}
+
+func TestSendRecognizesScrolledInput(t *testing.T) {
+	t.Parallel()
+	frame, err := os.ReadFile("testdata/input-scrolled.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, screen, want string
+	}{
+		{"input", string(frame), ""},
+		{"conversation", strings.Replace(string(frame), "  行17", "not an indented input row", 1), "会话停在面板或对话框上，先在终端里关掉再发"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The fake computer clears the draft on a clear key and records the
+			// message when it receives Enter.
+			f := newFixture(t, setup{opts: keyScreens(t, tc.screen,
+				`"$(printf '\025')"|"$(printf '\003')") cat "$d/1" ;; "$(printf '\r')") printf '%s\n' '{"type":"user","message":{"role":"user","content":"继续"}}' >> "$FAKE_ATTACH_TRANSCRIPT" ;;`, inputScreen)})
+			res := f.call(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "继续"})
+			if tc.want == "" {
+				if res.Error != nil {
+					t.Fatal(res.Error)
+				}
+			} else if res.Error == nil || res.Error.Message != tc.want || f.keyLog() != "" {
+				t.Fatalf("response = %+v, keys = %q", res.Error, f.keyLog())
+			}
+		})
+	}
+}
+
+func TestInputOperationsWaitForFrame(t *testing.T) {
+	t.Parallel()
+	for _, op := range []struct {
+		method protocol.Method
+		body   any
+		key    string
+	}{
+		{protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "继续"}, "\r"},
+		{protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: shortID}, "\x1b"},
+		{protocol.MethodChatSetPermissionMode, protocol.ChatSetPermissionModeRequest{SessionID: shortID, Mode: protocol.PermissionAcceptEdits}, "\x1b[Z"},
+		{protocol.MethodChatSetModel, protocol.ChatSetModelRequest{SessionID: shortID, Model: "Opus 5.5"}, "s"},
+	} {
+		for _, recoverFrame := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/recover=%t", op.method, recoverFrame), func(t *testing.T) {
+				t.Parallel()
+				s := running()
+				if op.method == protocol.MethodChatInterrupt {
+					s.attachEnv = []string{fakeattach.BusyEnv()}
+				}
+				s.opts = func(o *chat.Options) {
+					o.Attach.Quiet = 20 * time.Millisecond
+					fake := o.Attach.Command
+					o.Attach.Command = func(id string) []string {
+						script := `stty raw -echo; printf '\033[?2026h'; `
+						if recoverFrame {
+							script += `sleep 0.2; printf '\033[?2026l'; exec "$@"`
+						} else {
+							script += `printf '\033[9999;1Hbad\033[?2026l'; exec cat > "$FAKE_ATTACH_LOG"`
+						}
+						return append([]string{"/bin/sh", "-c", script, "sh"}, fake(id)...)
+					}
+				}
+				f := newFixture(t, s)
+				start := time.Now()
+				res := f.call(t, "c1", op.method, op.body)
+				if recoverFrame {
+					if res.Error != nil || !strings.Contains(f.keyLog(), op.key) {
+						t.Fatalf("response = %+v, keys = %q", res.Error, f.keyLog())
+					}
+					return
+				}
+				if elapsed := time.Since(start); elapsed < 500*time.Millisecond {
+					t.Errorf("returned after %v, want at least 500ms to let the frame finish", elapsed)
+				}
+				if res.Error == nil || res.Error.Code != protocol.CodeNotDelivered || res.Error.Message != "暂时无法确认电脑上的画面，操作没有完成" || f.keyLog() != "" {
+					t.Fatalf("response = %+v, keys = %q", res.Error, f.keyLog())
+				}
+			})
+		}
+	}
+}
+
+func TestSendClearsComputerDraft(t *testing.T) {
+	t.Parallel()
+	const paste = "\x1b[200~继续\x1b[201~\r"
+	for _, tc := range []struct {
+		name, draft, keys string
+		busy, stuck       bool
+	}{
+		{"30 lines", strings.Repeat("旧草稿\n", 29) + "第30行", "\x03" + paste, false, false},
+		{"working", "旧草稿\n第二行", "\x15\x15\x15" + paste, true, false},
+		{"bash", "! ls", "\x03\x7f" + paste, false, false},
+		{"empty bash", "!", "\x7f" + paste, false, false},
+		{"empty", "", paste, false, false},
+		{"unchanged", "旧草稿", "\x03\x15\x15\x15", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := setup{attachEnv: []string{fakeattach.InputEnv(tc.draft)}}
+			if tc.busy {
+				s.status, s.state = "busy", "working"
+				s.attachEnv = append(s.attachEnv, fakeattach.BusyEnv(), fakeattach.DeliverEnv("enqueue"))
+			}
+			if tc.stuck {
+				s.attachEnv = append(s.attachEnv, fakeattach.RewindStickyEnv())
+			}
+			f := newFixture(t, s)
+			res := f.call(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "继续"})
+			if tc.stuck {
+				if res.Error == nil || res.Error.Code != protocol.CodeNotDelivered || res.Error.Message != "电脑输入框没能清空，消息没有发出" {
+					t.Fatalf("error = %+v, want clear failure", res.Error)
+				}
+			} else {
+				var sent protocol.ChatSendResponse
+				if res.Error != nil || json.Unmarshal(res.Body, &sent) != nil || sent.Queued != tc.busy {
+					t.Fatalf("response = %s, error = %+v", res.Body, res.Error)
+				}
+				sc := strings.Join(f.openTerm(t, "term").Lines, "\n")
+				if !strings.Contains(sc, "\n❯\u00a0\n") || tc.busy && !strings.Contains(sc, "esc to interrupt") {
+					t.Fatalf("screen after send = %q", sc)
+				}
+			}
+			if got := f.keyLog(); got != tc.keys {
+				t.Errorf("keys = %q, want %q", got, tc.keys)
+			}
+			log, err := os.ReadFile(f.transcript)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := strings.TrimSuffix(string(log), "\n")
+			last = last[strings.LastIndexByte(last, '\n')+1:]
+			want := `"content":"继续"`
+			if tc.stuck && strings.Contains(last, "继续") || !tc.stuck && !strings.Contains(last, want) {
+				t.Errorf("last record = %s", last)
+			}
+		})
+	}
+}
+
+func TestSendWaitsBetweenClearKeys(t *testing.T) {
+	t.Parallel()
+	const text = "继续"
+	draft := strings.Replace(inputScreen, "❯\u00a0", "❯\u00a0旧草稿", 1)
+	opts := keyScreens(t, draft, `"$(printf '\003')") cat "$d/1" ;; "$(printf '\r')") cat "$d/0"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"继续"}}' >> "$FAKE_ATTACH_TRANSCRIPT" ;;`, inputScreen)
+	f := newFixture(t, setup{opts: opts})
+	body := protocol.ChatSendRequest{SessionID: shortID, Text: text}
+	f.ok(t, "c1", protocol.MethodChatSend, body)
+	start := time.Now()
+	f.ok(t, "c1", protocol.MethodChatSend, body)
+	if time.Since(start) < 2500*time.Millisecond {
+		t.Error("second send did not wait for the Ctrl+C cooldown")
+	}
+	if got, want := f.keyLog(), strings.Repeat("\x03\x1b[200~继续\x1b[201~\r", 2); got != want {
+		t.Errorf("keys = %q, want %q", got, want)
+	}
 }

@@ -134,7 +134,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -165,6 +167,7 @@ import clauderc.app.ui.contextPercent
 import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.BarSubButton
 import clauderc.app.ui.components.BarTitle
+import clauderc.app.ui.components.BusyRing
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.ClaudercDialog
 import clauderc.app.ui.components.FieldError
@@ -172,6 +175,7 @@ import clauderc.app.ui.components.FieldLabel
 import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.MorphOverlay
+import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.PopMenu
 import clauderc.app.ui.components.PopMenuItem
 import clauderc.app.ui.components.SwapIn
@@ -179,6 +183,7 @@ import clauderc.app.ui.components.Switch
 import clauderc.app.ui.components.UnderlineField
 import clauderc.app.ui.components.captureAnchor
 import clauderc.app.ui.components.inkMorphClose
+import clauderc.app.ui.components.inkMorphConfirm
 import clauderc.app.ui.components.rememberAnchorBox
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.components.swapIn
@@ -239,8 +244,8 @@ class ChatActions(
     val onImage: (String) -> Unit = {},
     /** Saves the picture in the viewer into the phone's gallery, from its bytes on the phone when it has them. */
     val onSaveImage: (ToolImage, ByteArray?) -> Unit = { _, _ -> },
-    /** The viewer shows the picture by this id, or closed with null. */
-    val onViewer: (String?) -> Unit = {},
+    /** The current picture and its neighbors, or null and an empty set when the viewer closes. */
+    val onViewer: (String?, Set<String>) -> Unit = { _, _ -> },
     /** Opens the session's terminal view. */
     val onOpenTerm: () -> Unit = {},
     /** Opens the read-only page of a subagent from its Agent row. */
@@ -294,8 +299,10 @@ fun ChatScreen(
     // The seq of the user's message whose rewind sheet is open; saved across rotation.
     var rewindingSeq by rememberSaveable { mutableStateOf<Long?>(null) }
     val rewinding = rewindingSeq?.let { seq -> state.items.firstOrNull { it.seq == seq } }
-    var viewing by remember { mutableStateOf<ViewerImages?>(null) }
-    val openImage: OpenImage = { v -> viewing = viewerImages(state.items, v) }
+    val viewerSelection = rememberViewerSelection(state)
+    val viewing = viewerSelection.images
+    val openImage: OpenImage = { v -> viewerSelection.open(state.items, v) }
+    val behindViewer = if (viewing == null) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
     val thumbSpots = remember { ThumbSpots() }
     val openModels = { actions.onLoadModels(); sheet = ChatSheet.Model }
     val haptic = LocalHapticFeedback.current
@@ -509,7 +516,7 @@ fun ChatScreen(
                                     modelLabel(state.model).ifEmpty { "模型" }, onClick = openModels, enabled = state.online,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, modifier = Modifier.testTag("chatModeButton"))
+                                BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, busy = state.switchingMode, modifier = Modifier.testTag("chatModeButton"))
                                 contextPercent(state.session?.context)?.let {
                                     Text("上下文 $it%", fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1)
                                 }
@@ -522,7 +529,7 @@ fun ChatScreen(
                                 modelLabel(state.model).ifEmpty { "模型" }, onClick = openModels, enabled = state.online,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, modifier = Modifier.testTag("chatModeButton"))
+                            BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, busy = state.switchingMode, modifier = Modifier.testTag("chatModeButton"))
                             contextPercent(state.session?.context)?.let {
                                 Text("上下文 $it%", fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1)
                             }
@@ -582,22 +589,26 @@ fun ChatScreen(
     // The composer's text, with its cursor so a picked command can put it after itself, is kept here and not
     // in the composer, which leaves while the panel takes its place.
     val input = rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    // A failed send hands its text back, unless something new was typed meanwhile.
-    // A rewind puts its message back whatever was typed: that message is what the conversation goes on from.
-    // What comes back into the composer is saved as the draft too, as if typed. Taken or not, it is then let
-    // go, so the page shown again after the terminal or a rebuild does not put it back over what is there.
+    // Applying a persisted fragment and acknowledging it share the draft lock, so a stale restore cannot append it twice.
     LaunchedEffect(state.restore) {
         val r = state.restore ?: return@LaunchedEffect
-        val next = when {
-            input.value.text.isBlank() || r.replace -> r.text
-            r.append -> "${input.value.text}\n${r.text}"
-            else -> null
+        fun apply(restore: Restore): String? {
+            val prior = input.value.text.ifBlank { restore.initialText }
+            val next = when {
+                prior.isBlank() || restore.replace -> restore.text
+                restore.append -> "$prior\n${restore.text}"
+                input.value.text.isBlank() -> prior
+                else -> null
+            }
+            if (next != null) input.value = TextFieldValue(next, TextRange(next.length))
+            return next
         }
-        if (next != null) {
-            input.value = TextFieldValue(next, TextRange(next.length))
-            actions.onDraft(next)
+        if (r.applyDraft != null) {
+            r.applyDraft.invoke(::apply)
+        } else {
+            apply(r)?.let(actions.onDraft)
+            actions.onRestored(r.id)
         }
-        actions.onRestored(r.id)
     }
     // Track answering a pending request in this chat so we can offer a one-tap jump to the next pending session.
     var sawPending by rememberSaveable(state.session?.id) { mutableStateOf(false) }
@@ -689,10 +700,10 @@ fun ChatScreen(
             var dockHeight by remember { mutableIntStateOf(0) }
             val density = LocalDensity.current
             Box(Modifier.fillMaxSize().imePadding()) {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().then(behindViewer)) {
                     if (initialLoading) {
                         Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() }, bottom = with(density) { dockHeight.toDp() }), contentAlignment = Alignment.Center) {
-                            Spinner(color = c.fg3)
+                            PageSpinner()
                         }
                     } else {
                         MessageList(
@@ -715,17 +726,18 @@ fun ChatScreen(
                     Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
+                        .then(behindViewer)
                         .onSizeChanged { barHeight = it.height }
                         .then(if (ui == UiStyle.Clear) Modifier.glassPane(glass, rimTop = false) else Modifier)
                         .testTag("chatTopBar"),
                 ) { bar() }
             }
         } else {
-            Column(Modifier.fillMaxSize().imePadding()) {
+            Column(Modifier.fillMaxSize().imePadding().then(behindViewer)) {
                 bar()
                 Column(Modifier.weight(1f).fillMaxWidth()) {
                     if (initialLoading) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(color = c.fg3) }
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { PageSpinner() }
                     } else {
                         MessageList(state, actions, openImage, Modifier.weight(1f), snack = snack, onRewind = { rewindingSeq = it.seq }, reveal = loadReveal)
                     }
@@ -733,7 +745,7 @@ fun ChatScreen(
                 }
             }
         }
-        viewing?.let { v -> ChatImageViewer(v, state, actions, onClosed = { viewing = null }) }
+        viewing?.let { v -> ChatImageViewer(v, state, actions, onSelected = viewerSelection::select, onClosed = viewerSelection::close) }
         // Drawn after the viewer, so a snackbar shows over it.
         SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = if (viewing != null) 24.dp else 84.dp, onCamera = viewing != null)
     }
@@ -798,6 +810,7 @@ fun ChatScreen(
         }
         ChatSheet.Model -> ClaudercSheet(onDismiss = { sheet = null }, anchor = ctlAnchor, fromTop = ui == UiStyle.Ink) {
             val close = inkMorphClose()
+            val confirm = inkMorphConfirm()
             SheetHead("模型")
             val models = state.models
             when {
@@ -807,8 +820,14 @@ fun ChatScreen(
                     MenuItem(
                         m.label.ifEmpty { m.id },
                         onClick = {
-                            val set = { if (!m.current) actions.onSetModel(m) }
-                            if (close != null) close(set) else { sheet = null; set() }
+                            if (m.current) {
+                                if (close != null) close(null) else sheet = null
+                            } else if (confirm != null) {
+                                confirm { actions.onSetModel(m) }
+                            } else {
+                                sheet = null
+                                actions.onSetModel(m)
+                            }
                         },
                         supporting = m.description.ifEmpty { null },
                         checked = m.current,
@@ -922,7 +941,7 @@ private fun ClearChatControlDrop(
             val current = state.permissionMode
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current.isNotEmpty() && current !in PermissionMode.switchable) {
-                    InkCtlChip(permissionModeLabel(current), selected = true, enabled = false, onClick = {})
+                    InkCtlChip(permissionModeLabel(current), selected = true, enabled = false, busy = state.switchingMode, onClick = {})
                 }
                 PermissionMode.switchable.forEach { mode ->
                     InkCtlChip(
@@ -930,6 +949,7 @@ private fun ClearChatControlDrop(
                         selected = mode == current,
                         enabled = state.online,
                         danger = mode == PermissionMode.BYPASS,
+                        busy = mode == current && state.switchingMode,
                         onClick = { if (mode != current) onSetMode(mode) },
                     )
                 }
@@ -1007,7 +1027,7 @@ private fun PlateChatControlSlip(
             val current = state.permissionMode
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current.isNotEmpty() && current !in PermissionMode.switchable) {
-                    PlateCtlChip(permissionModeLabel(current), selected = true, enabled = false, onClick = {})
+                    PlateCtlChip(permissionModeLabel(current), selected = true, enabled = false, busy = state.switchingMode, onClick = {})
                 }
                 PermissionMode.switchable.forEach { mode ->
                     PlateCtlChip(
@@ -1015,6 +1035,7 @@ private fun PlateChatControlSlip(
                         selected = mode == current,
                         enabled = state.online,
                         danger = mode == PermissionMode.BYPASS,
+                        busy = mode == current && state.switchingMode,
                         onClick = { if (mode != current) onSetMode(mode) },
                     )
                 }
@@ -1029,7 +1050,7 @@ private fun PlateChatControlSlip(
 }
 
 @Composable
-private fun PlateCtlChip(label: String, selected: Boolean, enabled: Boolean, danger: Boolean = false, onClick: () -> Unit) {
+private fun PlateCtlChip(label: String, selected: Boolean, enabled: Boolean, danger: Boolean = false, busy: Boolean = false, onClick: () -> Unit) {
     val c = Clauderc.colors
     val press = remember { MutableInteractionSource() }
     val sweep = if (selected) 0f else pressProgress(press, PressKind.Chip, sweep = true).value
@@ -1050,14 +1071,18 @@ private fun PlateCtlChip(label: String, selected: Boolean, enabled: Boolean, dan
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            fontFamily = MonoFamily,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = fg,
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                modifier = Modifier.busyName(busy),
+                fontFamily = MonoFamily,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = fg,
+                maxLines = 1,
+            )
+            BusyRing(busy, 16.dp, 6.dp, fg)
+        }
     }
 }
 
@@ -1131,7 +1156,7 @@ private fun InkChatControlPanel(
                 val current = state.permissionMode
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (current.isNotEmpty() && current !in PermissionMode.switchable) {
-                        InkCtlChip(permissionModeLabel(current), selected = true, enabled = false, onClick = {})
+                        InkCtlChip(permissionModeLabel(current), selected = true, enabled = false, busy = state.switchingMode, onClick = {})
                     }
                     PermissionMode.switchable.forEach { mode ->
                         InkCtlChip(
@@ -1139,6 +1164,7 @@ private fun InkChatControlPanel(
                             selected = mode == current,
                             enabled = state.online,
                             danger = mode == PermissionMode.BYPASS,
+                            busy = mode == current && state.switchingMode,
                             onClick = { if (mode != current) onSetMode(mode) },
                         )
                     }
@@ -1155,7 +1181,7 @@ private fun InkChatControlPanel(
 }
 
 @Composable
-private fun InkCtlChip(label: String, selected: Boolean, enabled: Boolean, danger: Boolean = false, onClick: () -> Unit) {
+private fun InkCtlChip(label: String, selected: Boolean, enabled: Boolean, danger: Boolean = false, busy: Boolean = false, onClick: () -> Unit) {
     val c = Clauderc.colors
     val press = remember { MutableInteractionSource() }
     val tone = when {
@@ -1179,20 +1205,32 @@ private fun InkCtlChip(label: String, selected: Boolean, enabled: Boolean, dange
             .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            fontSize = 13.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = when {
-                selected && danger -> if (c.isDark) c.onInverse else Color.White
-                selected -> c.onInverse
-                !enabled -> c.fg3
-                danger -> c.danger
-                else -> c.fg
-            },
-            maxLines = 1,
-        )
+        val fg = when {
+            selected && danger -> if (c.isDark) c.onInverse else Color.White
+            selected -> c.onInverse
+            !enabled -> c.fg3
+            danger -> c.danger
+            else -> c.fg
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                modifier = Modifier.busyName(busy),
+                fontSize = 13.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = fg,
+                maxLines = 1,
+            )
+            BusyRing(busy, 16.dp, 6.dp, if (Clauderc.style == UiStyle.Ink && !danger) c.accent else fg)
+        }
     }
+}
+
+/** The name of the chip being changed stands back while its [BusyRing] turns. */
+@Composable
+private fun Modifier.busyName(busy: Boolean): Modifier {
+    val faint by animateFloatAsState(if (busy) 0.54f else 1f, tween(Clauderc.motion.durS), label = "busyName")
+    return graphicsLayer { alpha = faint }
 }
 
 @Composable

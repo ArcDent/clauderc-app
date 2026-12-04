@@ -10,16 +10,43 @@ import android.content.pm.SigningInfo
 import android.provider.Settings
 import android.system.ErrnoException
 import android.system.OsConstants
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -28,13 +55,13 @@ import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.ClaudercTheme
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileSystemException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +92,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w390dp-h844dp")
@@ -87,20 +115,27 @@ class UpdateTest {
         val installedApks = mutableListOf<File>()
         val openedUrls = mutableListOf<String>()
         var settingsOpened = 0
+        var beforeInstall: (File) -> Unit = {}
 
         override fun installedVersionCode(): Long = versionCode
         override fun canRequestPackageInstalls(): Boolean = canInstall
         override fun archiveVersionCode(file: File): Long? = file.readText().toLongOrNull()
         override fun openUnknownSourcesSettings(): Boolean { settingsOpened++; return true }
-        override fun openApkInstaller(apkFile: File): Boolean = installedApks.add(apkFile)
+        override fun openApkInstaller(apkFile: File): Boolean {
+            beforeInstall(apkFile)
+            return installedApks.add(apkFile)
+        }
         override fun openBrowser(url: String): Boolean = openedUrls.add(url)
         override fun copyText(text: String) = error("Browser opened")
     }
 
     private class MemoryPendingStore : PendingUpdateStore {
         private var pending: PendingUpdate? = null
+        private var verified: VerifiedUpdate? = null
         override fun load() = pending
         override fun save(value: PendingUpdate?) { pending = value }
+        override fun loadVerified() = verified
+        override fun saveVerified(value: VerifiedUpdate?) { verified = value }
     }
 
     @Before fun setUp() {
@@ -125,10 +160,12 @@ class UpdateTest {
         apiBase: String = server.url("/").toString().trimEnd('/'),
         downloadPrefix: String = server.url("/releases/download/").toString(),
         nowMillis: Long = 1_700_000_000_000L,
+        clock: () -> Long = { nowMillis },
         store: PendingUpdateStore = MemoryPendingStore(),
         foreground: Boolean = true,
         io: CoroutineDispatcher = Dispatchers.IO,
         main: CoroutineDispatcher = Dispatchers.Default,
+        createDirectories: (File) -> Unit = { Files.createDirectories(it.toPath()) },
     ) = UpdateController(
         http = client,
         scope = scope,
@@ -139,9 +176,10 @@ class UpdateTest {
         onToast = { toasts += it },
         apiBaseUrl = apiBase,
         allowedDownloadPrefix = downloadPrefix,
-        clockMillis = { nowMillis },
+        clockMillis = clock,
         ioDispatcher = io,
         mainDispatcher = main,
+        createDirectories = createDirectories,
     ).also { if (foreground) it.onResume() }
 
     private fun releaseJson(
@@ -304,53 +342,162 @@ class UpdateTest {
         assertTrue("returning from installer shows no success toast", toasts.isEmpty())
     }
 
-    @Test fun finishedInBackgroundOpensInstallerOnReturn() = runBlocking {
-        server.enqueue(MockResponse.Builder().code(200).body(releaseJson()).build())
-        server.enqueue(MockResponse.Builder().code(200).body(String(apkBytes)).build())
-        val host = FakeHost()
-        val checked = CompletableDeferred<Unit>()
-        val c = controller(host = host, foreground = false, verifier = { _, _ -> ApkVerifyResult.Ok.also { checked.complete(Unit) } })
+    private suspend fun UpdateController.checkAndDownload() {
+        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+        server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        check()
+        awaitState { it.phase == UpdatePhase.Available }
+        download()
+        awaitState { it.phase == UpdatePhase.Available }
+    }
 
+    @Test fun savedPackageSurvivesControllerRestartAndAutomaticallyOpensOnce() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = PrefsPendingUpdateStore(context)
+        val now = 1_700_000_000_000L
+        controller(store = store, foreground = false).checkAndDownload()
+        val file = updatesDir.walk().single { it.extension == "apk" }
+        val saved = VerifiedUpdate("1.3.7", 1030799L, file.path, apkSha256, now, opened = false)
+        val restoredStore = PrefsPendingUpdateStore(context)
+        assertEquals(saved, restoredStore.loadVerified())
+
+        val host = FakeHost()
+        val restored = controller(host, store = restoredStore, foreground = false, nowMillis = now + 300_000)
+        restored.cleanUpOnStart()
+        assertTrue(file.exists())
+        assertNull(restored.state.value.release)
+        host.beforeInstall = { assertEquals(saved.copy(opened = true), restoredStore.loadVerified()) }
+        restored.onResume()
+        restored.awaitState { it.phase == UpdatePhase.Idle }
+        restored.onResume()
+        assertEquals(listOf(file), host.installedApks)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun dayOldPackageIsNotOpenedAutomaticallyButCanBeInstalledWithoutDownload() = runBlocking {
+        val store = MemoryPendingStore()
+        controller(store = store, foreground = false).checkAndDownload()
+        val host = FakeHost()
+        val c = controller(host, store = store, nowMillis = 1_700_086_400_000L)
+        assertEquals(UpdatePhase.Idle, c.state.value.phase)
+        assertTrue(host.installedApks.isEmpty())
+        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
         c.check()
         c.awaitState { it.phase == UpdatePhase.Available }
         c.download()
-        withTimeout(5_000) { checked.await() }
-        delay(200)
-        assertTrue(host.installedApks.isEmpty())
-        assertEquals(UpdatePhase.Verifying, c.state.value.phase)
-
-        c.onResume()
         c.awaitState { it.phase == UpdatePhase.Available }
-        c.onResume()
-        assertEquals(1, host.installedApks.size)
+        assertEquals(File(checkNotNull(store.loadVerified()).path), host.installedApks.single())
+        assertEquals(3, server.requestCount)
     }
 
-    @Test fun pauseDuringFinalHashDefersInstallerUntilNextResume() = runBlocking {
-        val hashes = Channel<Runnable>(1)
-        val handoffs = Channel<Runnable>(1)
-        val holdHash = AtomicBoolean(false)
-        val io = object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                if (holdHash.getAndSet(false)) check(hashes.trySend(block).isSuccess)
-                else Dispatchers.IO.dispatch(context, block)
+    @Test fun backgroundVerificationLeavesInstallButtonAvailableAfterElevenMinutes() = runBlocking {
+        var now = 1_700_000_000_000L
+        val host = FakeHost()
+        val c = controller(host, foreground = false, clock = { now })
+        c.checkAndDownload()
+        now += 660_000L
+        c.onResume()
+        assertEquals(UpdatePhase.Available, c.state.value.phase)
+        assertTrue(host.installedApks.isEmpty())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun cancelledInstallerDoesNotReopenUntilTappingInstallAgain() = runBlocking {
+        val store = MemoryPendingStore()
+        val host = FakeHost()
+        val c = controller(host, store = store)
+        c.checkAndDownload()
+        val file = host.installedApks.single()
+        c.onPause()
+        c.onResume()
+        assertEquals(listOf(file), host.installedApks)
+        assertTrue(file.exists())
+        assertEquals(true, store.loadVerified()?.opened)
+        c.download()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertEquals(listOf(file, file), host.installedApks)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun checkingNewerReleaseDeletesSavedPackageAndDownloadsNewVersion() = runBlocking {
+        val store = MemoryPendingStore()
+        val host = FakeHost()
+        val c = controller(host, store = store)
+        c.checkAndDownload()
+        val old = host.installedApks.single()
+        val name = "clauderc-1.4.0.apk"
+        server.enqueue(MockResponse.Builder().body(releaseJson("v1.4.0", assetsJson = apkAssetJson(name))).build())
+        server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        c.check()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertFalse(old.parentFile!!.exists())
+        assertNull(store.loadVerified())
+        c.download()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertEquals(name, host.installedApks.last().name)
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun installedOrAlteredPackageIsRemovedAndMissingFileCanBeDownloadedAgain() = runBlocking {
+        for (change in listOf("installed", "altered", "missing")) {
+            val store = MemoryPendingStore()
+            val host = FakeHost()
+            val c = controller(host, store = store)
+            c.checkAndDownload()
+            val file = host.installedApks.single()
+            when (change) {
+                "installed" -> {
+                    host.versionCode = 1030799L
+                    c.onPause(); c.onResume()
+                }
+                "altered" -> {
+                    file.writeText("altered")
+                    c.download()
+                    c.awaitState { it.phase == UpdatePhase.BadHash }
+                }
+                "missing" -> {
+                    assertTrue(file.delete())
+                    server.enqueue(MockResponse.Builder().code(500).build())
+                    c.download()
+                    c.awaitState { it.phase == UpdatePhase.Interrupted }
+                }
             }
+            assertFalse(file.parentFile!!.exists())
+            assertNull(store.loadVerified())
+            assertEquals(listOf(file), host.installedApks)
         }
+        assertEquals(7, server.requestCount)
+    }
+
+    @Test fun permissionAndVerifiedRecordsCanBeSavedAndClearedIndependently() {
+        val store = PrefsPendingUpdateStore(ApplicationProvider.getApplicationContext<Context>())
+        val permission = PendingUpdate(1030799L, 12L)
+        val verified = VerifiedUpdate("1.3.7", 1030799L, "update.apk", apkSha256, 34L, opened = false)
+        store.save(permission)
+        store.saveVerified(verified)
+        assertEquals(permission, store.load())
+        store.save(null)
+        assertEquals(verified, store.loadVerified())
+        store.save(permission)
+        store.saveVerified(null)
+        assertEquals(permission, store.load())
+        assertNull(store.loadVerified())
+    }
+
+    @Test fun pauseBeforeInstallerHandoffDefersItUntilNextResume() = runBlocking {
+        val handoffs = Channel<Runnable>(1)
         val main = object : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) { check(handoffs.trySend(block).isSuccess) }
         }
         val host = FakeHost()
-        val c = controller(host, io = io, main = main, verifier = { _, _ ->
-            holdHash.set(true)
-            ApkVerifyResult.Ok
-        })
+        val c = controller(host, main = main)
         server.enqueue(MockResponse.Builder().body(releaseJson()).build())
         server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
         c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
-        val hash = withTimeout(5_000) { hashes.receive() }
+        val handoff = withTimeout(5_000) { handoffs.receive() }
         c.onPause()
-        Dispatchers.IO.dispatch(kotlin.coroutines.EmptyCoroutineContext, hash)
-        withTimeout(5_000) { handoffs.receive() }.run()
-        assertEquals(UpdatePhase.Verifying, c.state.value.phase)
+        handoff.run()
+        assertEquals(UpdatePhase.Available, c.state.value.phase)
         assertTrue(host.installedApks.isEmpty())
         c.onResume(); c.onResume()
         withTimeout(5_000) { handoffs.receive() }.run()
@@ -368,7 +515,7 @@ class UpdateTest {
             when {
                 intent.action == Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES -> throw SecurityException()
                 intent.type == "application/vnd.android.package-archive" -> {
-                    if (++installerAttempts == 1) throw ActivityNotFoundException()
+                    if (++installerAttempts <= 2) throw ActivityNotFoundException()
                 }
                 else -> throw ActivityNotFoundException()
             }
@@ -401,8 +548,11 @@ class UpdateTest {
         assertEquals(UpdateBanner("打不开安装界面", UpdateBannerAction.RetryInstall), failed.banner)
         assertTrue(updatesDir.walk().any { it.isFile && it.extension == "apk" })
         c.onBannerAction()
+        c.awaitState { it.banner != null }
+        c.dismissBanner()
+        c.download()
         c.awaitState { it.phase == UpdatePhase.Available }
-        assertEquals(2, installerAttempts)
+        assertEquals(3, installerAttempts)
         assertEquals(3, server.requestCount)
     }
 
@@ -458,7 +608,7 @@ class UpdateTest {
         assertEquals(1, host.installedApks.size)
     }
 
-    @Test fun repeatedCancellationDoesNotWaitOrDeleteTheHandedOffApk() = runBlocking {
+    @Test fun repeatedCancellationKeepsSavedApkUntilReplacementIsVerified() = runBlocking {
         val stalled = List(2) { CountDownLatch(1) }
         val finish = CountDownLatch(1)
         val transfers = AtomicInteger()
@@ -481,6 +631,8 @@ class UpdateTest {
         c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
         c.awaitState { it.phase == UpdatePhase.Available }
         val first = host.installedApks.single()
+        server.enqueue(MockResponse.Builder().body(releaseJson("v1.3.6", assetsJson = apkAssetJson("clauderc-1.3.6.apk"))).build())
+        c.check(); c.awaitState { it.phase == UpdatePhase.Available }
         try {
             for (started in stalled) {
                 server.enqueue(MockResponse.Builder().body("not the installed file").build())
@@ -493,7 +645,7 @@ class UpdateTest {
             c.download()
             c.awaitState { it.phase == UpdatePhase.Available }
             assertEquals(2, host.installedApks.size)
-            assertTrue(first.readBytes().contentEquals(apkBytes))
+            assertFalse(first.exists())
             assertTrue(first.parentFile != host.installedApks.last().parentFile)
         } finally {
             finish.countDown()
@@ -552,11 +704,17 @@ class UpdateTest {
             assertTrue(host.installedApks.isEmpty())
             repeat(3) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
             val name = if (attempt == 0) "other.apk" else file.name
+            if (attempt != 0) {
+                c.dismissBanner()
+                server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = assets)).build())
+                c.check(); c.awaitState { it.phase == UpdatePhase.Available }
+                assertEquals("/repos/ArcDent/clauderc-app/releases/latest", server.takeRequest(5, TimeUnit.SECONDS)?.target)
+            }
             server.enqueue(MockResponse.Builder().body("$apkSha256  $name\n").build())
-            c.onBannerAction()
+            if (attempt == 0) c.onBannerAction() else c.download()
             val s = c.awaitState { it.phase != UpdatePhase.Verifying }
             assertEquals(sumsUrl.encodedPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
-            assertEquals(4 * (attempt + 1), server.requestCount)
+            assertEquals(if (attempt == 0) 4 else 9, server.requestCount)
             if (attempt == 0) {
                 assertEquals(UpdatePhase.BadHash, s.phase)
                 assertFalse(file.exists())
@@ -612,7 +770,7 @@ class UpdateTest {
         c4.check(); c4.awaitState { it.phase == UpdatePhase.Available }
         c4.download()
         val s4 = c4.awaitState { it.phase == UpdatePhase.BadSig }
-        assertEquals("安装包的签名和已装的不一样，装不上。卸载重装会清掉全部配对", s4.banner?.message)
+        assertEquals("安装包的签名不一致", s4.banner?.message)
         assertEquals(UpdateBannerAction.OpenReleases, s4.banner?.action)
         assertTrue(h4.installedApks.isEmpty())
         assertTrue(updatesDir.listFiles().orEmpty().isEmpty())
@@ -644,6 +802,7 @@ class UpdateTest {
         assertEquals(UpdatePhase.Available, c.state.value.phase)
 
         // Resume while still ungranted -> stays Available, no download
+        c.onPause()
         c.onResume()
         assertEquals(UpdatePhase.Available, c.state.value.phase)
         assertEquals(1, server.requestCount)
@@ -651,10 +810,63 @@ class UpdateTest {
         // Second tap -> settings opened -> user grants -> onResume starts download and installs
         c.download()
         assertEquals(2, host.settingsOpened)
+        c.onPause()
         host.canInstall = true
         c.onResume()
         c.awaitState { host.installedApks.isNotEmpty() && it.phase == UpdatePhase.Available }
         assertEquals(1, host.installedApks.size)
+    }
+
+    @Test fun splitScreenPermissionGrantStartsDownloadWhenWindowRegainsFocus() = runBlocking {
+        val host = FakeHost(canInstall = false)
+        val store = MemoryPendingStore()
+        val c = controller(host, store = store)
+        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+        server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
+        c.onFocus()
+        assertNotNull(store.load())
+        assertEquals(1, server.requestCount)
+
+        c.onBlur()
+        host.canInstall = true
+        c.onFocus()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertNull(store.load())
+        assertEquals(1, host.installedApks.size)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun closingPermissionWindowInSplitScreenLetsInstallOpenItAgain() = runBlocking {
+        val host = FakeHost(canInstall = false)
+        val store = MemoryPendingStore()
+        val c = controller(host, store = store)
+        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+        c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
+        c.onFocus()
+        c.download()
+        assertEquals(1, host.settingsOpened)
+        c.onBlur(); c.onFocus()
+        assertNull(store.load())
+        c.download()
+        assertEquals(2, host.settingsOpened)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun savedPackageStillRequiresPermissionBeforeOpeningInstaller() = runBlocking {
+        val host = FakeHost()
+        val c = controller(host)
+        c.checkAndDownload()
+        host.canInstall = false
+        c.download()
+        assertEquals(1, host.settingsOpened)
+        assertEquals(1, host.installedApks.size)
+        c.onPause()
+        host.canInstall = true
+        c.onResume()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertEquals(2, host.installedApks.size)
+        assertEquals(2, server.requestCount)
     }
 
     @Test fun persistedPermissionRequestIsConsumedOnceAfterControllerRestart() = runBlocking {
@@ -728,6 +940,61 @@ class UpdateTest {
             assertEquals("手机空间不足", s.banner?.message)
             assertEquals(UpdateBannerAction.Retry, s.banner?.action)
         }
+    }
+
+    @Test fun outOfSpaceCreatingDownloadDirectoryIsReportedBeforeRequestingApk() = runBlocking {
+        for (reason in listOf("ENOSPC", "No space left on device")) {
+            val c = controller(createDirectories = { throw FileSystemException(it.path, null, reason) })
+            server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+            c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
+            val failed = c.awaitState { it.phase == UpdatePhase.Interrupted }
+            assertEquals(UpdateBanner("手机空间不足", UpdateBannerAction.Retry), failed.banner)
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun checksumRateLimitKeepsDownloadedApkAndRetryOnlyFetchesChecksumList() = runBlocking {
+        val sumsUrl = server.url("/releases/download/v1.3.7/SHA256SUMS")
+        val assets = apkAssetJson(digest = null) + "," + """{"name":"SHA256SUMS","browser_download_url":"$sumsUrl"}"""
+        for (code in listOf(429, 403)) {
+            val host = FakeHost()
+            val c = controller(host)
+            server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = assets)).build())
+            server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+            server.enqueue(MockResponse.Builder().code(code).addHeader("retry-after", "61").build())
+            c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
+            val failed = c.awaitState { it.banner != null }
+            assertEquals(UpdateBanner("GitHub 暂时限流，约 2 分钟后再试", UpdateBannerAction.RetryVerify), failed.banner)
+            val file = updatesDir.walk().single { it.extension == "apk" }
+            assertTrue(file.readBytes().contentEquals(apkBytes))
+            repeat(3) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+            server.enqueue(MockResponse.Builder().body("$apkSha256  ${file.name}\n").build())
+            c.onBannerAction()
+            c.awaitState { it.phase == UpdatePhase.Available }
+            assertEquals(sumsUrl.encodedPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+            assertEquals(listOf(file), host.installedApks)
+        }
+        assertEquals(8, server.requestCount)
+    }
+
+    @Test fun secondaryRateLimitWithoutRetryTimeDoesNotUsePrimaryResetHeader() = runBlocking {
+        server.enqueue(MockResponse.Builder().code(403)
+            .addHeader("x-ratelimit-remaining", "12").addHeader("x-ratelimit-reset", "1700000300")
+            .body("""{"message":"You have exceeded a secondary rate limit."}""").build())
+        val c = controller()
+        c.check()
+        assertEquals("GitHub 暂时限流，稍后再试", c.awaitState { it.banner != null }.banner?.message)
+    }
+
+    @Test fun recheckingClearsPreviousBannerBeforeTheResponseArrives() = runBlocking {
+        server.enqueue(MockResponse.Builder().code(404).build())
+        val c = controller()
+        c.check()
+        c.awaitState { it.banner != null }
+        server.enqueue(MockResponse.Builder().onResponseBody(SocketEffect.Stall).body(releaseJson()).build())
+        c.check()
+        assertEquals(UpdatePhase.Checking, c.state.value.phase)
+        assertNull(c.state.value.banner)
     }
 
     @Test fun cancelAndInterruptRetryAndDuplicateClicks() = runBlocking {
@@ -927,5 +1194,162 @@ class UpdateTest {
         state = UpdateState(phase = UpdatePhase.Verifying, release = sampleRelease, progress = 1f)
         compose.waitForIdle()
         compose.onNodeWithText("正在校验").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun screenReaderGetsOneProgressValueAndOnlyTheVerifyingLabel() {
+        val release = ReleaseInfo("v1.3.7", "1.3.7", 1030799L, "clauderc-1.3.7.apk", "", 0, null, null, DEFAULT_RELEASES_PAGE)
+        var state by mutableStateOf(UpdateState(UpdatePhase.Downloading, release, progress = 0.4f))
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
+                UpdateRow(state, {}, {}, {}, {})
+            }
+        }
+        val hidden = SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility)
+        val progress = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+        val percentDescription = SemanticsMatcher("announces 40% in the row state") {
+            it.config.getOrElse(SemanticsProperties.StateDescription) { "" }.contains("40%")
+        }
+        compose.onAllNodes(progress and !hidden, useUnmergedTree = true).assertCountEquals(1)
+        compose.onNode(progress and !hidden, useUnmergedTree = true)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0.4f, 0f..1f)))
+        compose.onAllNodes((hasText("40%") or percentDescription) and !hidden, useUnmergedTree = true).assertCountEquals(0)
+
+        state = state.copy(phase = UpdatePhase.Verifying, progress = 1f)
+        val verifyingDescription = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "正在校验")
+        compose.onAllNodes((hasText("正在校验") or verifyingDescription) and !hidden, useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodes(SemanticsMatcher("announces the spinner") {
+            "加载中" in it.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }
+        } and !hidden, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun changedErrorTextIsAnnouncedByTheLiveRegion() {
+        var banner by mutableStateOf(UpdateBanner("下载中断", UpdateBannerAction.Retry))
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+                UpdateBannerOverlay(banner, {}, {}, 0.dp, 0.dp)
+            }
+        }
+        val live = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive)
+        val text = compose.onNode(live, useUnmergedTree = true)
+        text.assert(hasText("下载中断"))
+        banner = banner.copy(message = "手机空间不足")
+        text.assert(hasText("手机空间不足"))
+    }
+
+    @Test fun clicksOnTheErrorCardStayOnTheCard() {
+        var style by mutableStateOf(UiStyle.Tile)
+        var behind = 0
+        var actions = 0
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = style) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().clickable { behind++ })
+                    UpdateBannerOverlay(UpdateBanner("安装包的签名不一致", UpdateBannerAction.OpenReleases), { actions++ }, {}, 52.dp, 92.dp)
+                }
+            }
+        }
+        for ((i, s) in UiStyle.entries.withIndex()) {
+            style = s
+            compose.onNodeWithText("安装包的签名不一致").performClick()
+            compose.onNodeWithTag("updateBanner").performTouchInput { click(Offset(2f, centerY)) }
+            compose.onNodeWithTag("updateBannerAction").performClick()
+            assertEquals("$s", 0, behind)
+            assertEquals("$s", i + 1, actions)
+        }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    @Test fun twiceTheFontSizeLeavesNothingCutOffInTheUpdateRow() {
+        val release = ReleaseInfo("v1.3.10-beta.1", "1.3.10-beta.1", 1031001L, "clauderc.apk", "", 0, null, null, DEFAULT_RELEASES_PAGE)
+        var style by mutableStateOf(UiStyle.Tile)
+        var state by mutableStateOf(UpdateState())
+        compose.setContent {
+            BigFont {
+                ClaudercTheme(darkTheme = false, style = style) {
+                    Box(Modifier.padding(horizontal = 16.dp)) { UpdateRow(state, {}, {}, {}, {}) }
+                }
+            }
+        }
+        for (s in UiStyle.entries) {
+            style = s
+            state = UpdateState(UpdatePhase.Available, release)
+            assertShownWhole("1.3.10-beta.1")
+            assertShownWhole("下载安装")
+            assertTappable(compose.onNodeWithTag("updateDownload"))
+            state = UpdateState(UpdatePhase.Downloading, release, progress = 1f)
+            assertShownWhole("100%")
+            assertTappable(compose.onNodeWithTag("updateCancel"))
+            compose.onNodeWithTag("updateProgress").assertIsDisplayed().assertWidthIsAtLeast(200.dp)
+            state = UpdateState(UpdatePhase.Interrupted, release, progress = 0.54f)
+            assertShownWhole("54%")
+            assertShownWhole("重试")
+            assertTappable(compose.onNodeWithTag("updateRetry"))
+            compose.onNodeWithTag("updateProgress").assertIsDisplayed().assertWidthIsAtLeast(200.dp)
+            state = UpdateState(UpdatePhase.Verifying, release, progress = 1f)
+            assertShownWhole("正在校验")
+        }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w720dp-h360dp-land-xhdpi")
+    @Test fun theErrorCardKeepsItsButtonsOnALandscapeScreen() {
+        var style by mutableStateOf(UiStyle.Tile)
+        var banner by mutableStateOf(UpdateBanner("下载中断", UpdateBannerAction.Retry))
+        compose.setContent {
+            BigFont {
+                ClaudercTheme(darkTheme = false, style = style) {
+                    SettingsScreen(
+                        look = Appearance(style = style), cardAccent = null, wallpaperAvailable = false,
+                        onStyle = { _, _ -> }, onMode = { _, _ -> }, onAccent = { _, _ -> },
+                        updateState = UpdateState(banner = banner),
+                    )
+                }
+            }
+        }
+        for (s in UiStyle.entries) {
+            style = s
+            for (message in listOf("下载中断", "安装包的签名不一致", "打不开安装界面，请稍后重试。".repeat(12))) {
+                banner = UpdateBanner(message, UpdateBannerAction.OpenReleases)
+                val card = compose.onNodeWithTag("updateBanner").assertIsDisplayed().getBoundsInRoot()
+                assertTrue("$s $card", card.bottom <= 360.dp - 64.dp && card.left >= 0.dp && card.right <= 720.dp)
+                for (button in listOf(compose.onNodeWithTag("updateBannerAction"), compose.onNodeWithContentDescription("关闭"))) {
+                    assertTappable(button)
+                    val b = button.getBoundsInRoot()
+                    assertTrue("$s $b in $card", b.top >= card.top && b.bottom <= card.bottom && b.right <= card.right)
+                }
+            }
+        }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aShortErrorCardIsOnlyAsWideAsItsText() {
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                UpdateBannerOverlay(UpdateBanner("下载中断", UpdateBannerAction.Retry), {}, {}, 66.dp, 92.dp)
+            }
+        }
+        val card = compose.onNodeWithTag("updateBanner").getBoundsInRoot()
+        assertTrue("$card", card.right - card.left < 260.dp)
+        assertEquals(195f, (card.left + card.right).value / 2, 1f)
+    }
+
+    @Composable
+    private fun BigFont(content: @Composable () -> Unit) {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, 2f), content = content)
+    }
+
+    private fun assertShownWhole(text: String) {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertFalse("$text is too tall", layout.didOverflowHeight)
+        assertTrue("$text is cut off", (0 until layout.lineCount).all { layout.getLineRight(it) - layout.getLineLeft(it) <= layout.size.width + 1f && !layout.isLineEllipsized(it) })
+    }
+
+    private fun assertTappable(node: SemanticsNodeInteraction) {
+        node.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
     }
 }

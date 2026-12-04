@@ -30,14 +30,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
 import clauderc.app.protocol.ChatInterruptResponse
+import clauderc.app.protocol.ChatHandbackResponse
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.ChatOpenResponse
 import clauderc.app.protocol.ChatRewindResponse
 import clauderc.app.protocol.ChatSendRequest
 import clauderc.app.protocol.ChatSendResponse
+import clauderc.app.protocol.Handback
+import clauderc.app.protocol.HandbackResult
 import clauderc.app.protocol.MachinesListResponse
 import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.Method
+import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.RewindRestore
 import clauderc.app.protocol.SessionList
 import clauderc.app.sessions.SessionsScreen
@@ -50,6 +54,7 @@ import clauderc.app.testing.profileNames
 import clauderc.app.testing.sampleSessions
 import clauderc.app.ui.theme.ClaudercTheme
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -274,5 +279,39 @@ class DraftTest {
         settle()
         assertEquals("先补充一句\n帮我看看这个报错", runBlocking { store.draft("m-1", "s-idle").first() })
         vm.viewModelScope.cancel()
+    }
+
+    @Test fun aHandbackCompletingAfterNavigationAppendsInTheNewComposerOnlyOnce() {
+        val confirm = CompletableDeferred<Unit>()
+        relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse(handback = Handback("one", "原话")))
+        relay.on(Method.CHAT_HANDBACK) {
+            confirm.await()
+            ProtocolJson.encodeToJsonElement(ChatHandbackResponse.serializer(), ChatHandbackResponse(HandbackResult.TAKEN))
+        }
+        val store = draftStore()
+        val cache = ChatCache()
+        val fleet = Fleet(relay, appScope)
+        var page by mutableStateOf(0)
+        lateinit var vm: ChatViewModel
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                key(page) {
+                    vm = pageViewModel { ChatViewModel("m-1", "s-idle", relay, fleet, appScope, cache = cache, drafts = store) }
+                    val state by vm.state.collectAsState()
+                    ChatScreen(state, ChatActions(onDraft = vm::typed, onRestored = vm::restored))
+                }
+            }
+        }
+        compose.waitUntil(5_000) { has("发消息") }
+        compose.runOnUiThread { vm.interrupt() }
+        compose.waitUntil(5_000) { relay.sent(Method.CHAT_HANDBACK).size == 1 }
+        compose.runOnUiThread { page++ }
+        compose.onNodeWithTag("composer").performTextInput("先补一句")
+        confirm.complete(Unit)
+        compose.waitUntil(5_000) { runCatching { composerText() == "先补一句\n原话" }.getOrDefault(false) }
+        compose.runOnUiThread { page++ }
+        compose.waitUntil(5_000) { runCatching { composerText() == "先补一句\n原话" }.getOrDefault(false) }
+        assertEquals("先补一句\n原话", runBlocking { store.draft("m-1", "s-idle").first() })
+        assertEquals(1, relay.sent(Method.CHAT_HANDBACK).size)
     }
 }

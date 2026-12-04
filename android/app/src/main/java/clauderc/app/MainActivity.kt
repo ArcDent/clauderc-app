@@ -41,6 +41,11 @@ class MainActivity : ComponentActivity() {
         container.update.onPause()
         super.onPause()
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) container.update.onFocus() else container.update.onBlur()
+    }
 }
 
 /** Status and navigation bar icons follow the theme picked in 设置, not the system's. */

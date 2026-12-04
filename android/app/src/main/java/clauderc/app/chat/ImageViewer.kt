@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -45,10 +47,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -58,6 +63,11 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,7 +78,13 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +113,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -199,6 +216,9 @@ class ViewerImages(val items: List<Viewing>, val startIndex: Int = 0) {
     init {
         require(items.isNotEmpty() && startIndex in items.indices)
     }
+
+    internal fun nearbyIds(index: Int): Set<String> =
+        (maxOf(0, index - 1)..minOf(items.lastIndex, index + 1)).mapTo(mutableSetOf()) { items[it].image.id }
 }
 
 internal fun userImageId(item: ChatItem, index: Int, image: Image): String =
@@ -247,6 +267,55 @@ internal fun viewerImages(items: List<ChatItem>, clicked: Viewing): ViewerImages
     } else {
         ViewerImages(listOf(clicked), 0)
     }
+}
+
+internal class ViewerSelection(private val saved: MutableState<LongArray?>) {
+    var images by mutableStateOf<ViewerImages?>(null)
+        private set
+    private var seqByRow = emptyMap<String, Long>()
+
+    fun open(items: List<ChatItem>, clicked: Viewing) {
+        seqByRow = items.associate { (it.uuid ?: it.seq).toString() to it.seq }
+        select(clicked)
+        images = viewerImages(items, clicked)
+    }
+
+    fun select(current: Viewing) {
+        val seq = seqByRow[current.place.substringBeforeLast('#')]
+        val position = current.place.substringAfterLast('#').toLongOrNull()
+        saved.value = if (seq != null && position != null) longArrayOf(seq, position) else null
+    }
+
+    fun restore(state: ChatUiState) {
+        if (images != null) return
+        val (seq, position) = saved.value ?: return
+        val item = state.items.firstOrNull { it.seq == seq }
+        if (item != null) {
+            val place = imagePlace(item.uuid ?: item.seq, position.toInt())
+            val entries = collectChatImages(state.items)
+            val index = entries.indexOfFirst { it.place == place }
+            if (index >= 0) {
+                seqByRow = state.items.associate { (it.uuid ?: it.seq).toString() to it.seq }
+                images = ViewerImages(entries, index)
+                return
+            }
+        }
+        if (state.opened && !state.loading && !state.loadingOlder) close()
+    }
+
+    fun close() {
+        saved.value = null
+        images = null
+        seqByRow = emptyMap()
+    }
+}
+
+@Composable
+internal fun rememberViewerSelection(state: ChatUiState): ViewerSelection {
+    val saved = rememberSaveable { mutableStateOf<LongArray?>(null) }
+    val selection = remember { ViewerSelection(saved) }
+    LaunchedEffect(state.items, state.opened, state.loading, state.loadingOlder) { selection.restore(state) }
+    return selection
 }
 
 enum class ViewerMode { Idle, Pending, Edge, Swipe, Pan, Pinch, PinchCooldown }
@@ -497,6 +566,13 @@ class ViewerState(val count: Int, startIndex: Int = 0) {
         else -> bounceZoomPanAnim()
     }
 
+    internal fun turnPage(offset: Int): ViewerAnim? {
+        val next = index + offset
+        if (next !in 0 until count || closing || predictiveBack || mode != ViewerMode.Idle) return null
+        if (morph < 1f) clearMorph()
+        return commitTrackTo(next)
+    }
+
     private fun commitTrackTo(nextIdx: Int): ViewerAnim.SettleTrack {
         val oldIdx = index
         if (nextIdx != oldIdx) {
@@ -538,7 +614,7 @@ class ViewerState(val count: Int, startIndex: Int = 0) {
     internal fun onPredictiveBackCancel(): Boolean {
         if (!predictiveBack) return false
         predictiveBack = false
-        return !closing && morph < 0.999f
+        return !closing
     }
 
     internal fun prepareClose(fromSide: EdgeSide?, thumb: ThumbSpot?): Boolean {
@@ -554,7 +630,7 @@ private class AnimSlot {
     fun cancel() { job?.cancel(); job = null }
 }
 
-private class LocalPicture(val bytes: ByteArray?, val bitmap: ImageBitmap?)
+private class DecodedPicture(val bytes: ByteArray?, val bitmap: ImageBitmap?)
 
 /**
  * [images] in the full-screen viewer over a chat or subagent page, with what [state] has of each picture
@@ -562,20 +638,27 @@ private class LocalPicture(val bytes: ByteArray?, val bitmap: ImageBitmap?)
  * missing originals on demand (`onImage`), and saves the current picture (`onSaveImage`).
  */
 @Composable
-internal fun ChatImageViewer(images: ViewerImages, state: ChatUiState, actions: ChatActions, onClosed: () -> Unit) {
+internal fun ChatImageViewer(images: ViewerImages, state: ChatUiState, actions: ChatActions, onSelected: OpenImage = {}, onClosed: () -> Unit) {
     val viewerState = remember(images) { ViewerState(images.items.size, images.startIndex) }
-    val current = images.items[viewerState.index]
+    val index = viewerState.index
+    val current = images.items[index]
     val currentId = current.image.id
+    val nearby = remember(images, index) { images.nearbyIds(index) }
     val latestActions by rememberUpdatedState(actions)
     val latestState by rememberUpdatedState(state)
     // Only clear onViewer(null) when the whole viewer leaves composition so switching pictures keeps savedImages.
-    DisposableEffect(Unit) { onDispose { latestActions.onViewer(null) } }
-    DisposableEffect(currentId) {
-        latestActions.onViewer(currentId)
-        if (current.local == null && currentId !in latestState.wholeImages && currentId !in latestState.fetchingImages) {
+    DisposableEffect(Unit) { onDispose { latestActions.onViewer(null, emptySet()) } }
+    DisposableEffect(images, index) {
+        onSelected(current)
+        latestActions.onViewer(currentId, nearby)
+        onDispose {}
+    }
+    LaunchedEffect(images, index) {
+        if (current.local != null) return@LaunchedEffect
+        delay(250)
+        if (viewerState.index == index && !viewerState.closing && currentId !in latestState.wholeImages && currentId !in latestState.fetchingImages) {
             latestActions.onImage(currentId)
         }
-        onDispose {}
     }
     ImageViewer(
         images = images,
@@ -615,6 +698,7 @@ fun ImageViewer(
     val latestAnimOn by rememberUpdatedState(animOn)
     val scope = rememberCoroutineScope()
     val animSlot = remember(images) { AnimSlot() }
+    val focus = remember { FocusRequester() }
     val thumbSpots = LocalThumbSpots.current
     val defaultRadiusPx = with(density) { (if (Clauderc.style == UiStyle.Plate) 0.dp else 12.dp).toPx() }
     val thumbMarginPx = with(density) { ViewerConfig.THUMB_VISIBLE_MARGIN_DP.dp.toPx() }
@@ -655,7 +739,7 @@ fun ImageViewer(
         }
     }
 
-    fun bounceMorph(zoom: ViewerAnim.BounceZoomPan? = null) {
+    fun bounceMorph(zoom: ViewerAnim.BounceZoomPan?) {
         val p0 = state.morph
         val zoomAt = zoomStep(zoom)
         animate(ViewerConfig.DUR_M, { state.morph = p0 + (1f - p0) * it; zoomAt(it) }) {
@@ -675,6 +759,14 @@ fun ImageViewer(
         }
         is ViewerAnim.BounceZoomPan -> animate(ViewerConfig.DUR_M, zoomStep(anim))
     }
+
+    fun turnPage(offset: Int): Boolean {
+        val anim = state.turnPage(offset) ?: return false
+        runAnim(anim)
+        return true
+    }
+
+    LaunchedEffect(Unit) { focus.requestFocus() }
 
     LaunchedEffect(images) {
         val startEntry = images.items[images.startIndex]
@@ -700,28 +792,34 @@ fun ImageViewer(
             }
             if (!state.closing) close(edge)
         } catch (e: CancellationException) {
-            if (state.onPredictiveBackCancel()) bounceMorph()
+            if (state.onPredictiveBackCancel()) bounceMorph(state.bounceZoomPanAnim())
             throw e
         }
     }
 
     val current = images.items[state.index]
-    val localPictures = remember(images) { mutableStateMapOf<String, LocalPicture?>() }
-    LaunchedEffect(images, current.image.id) {
-        val data = current.local ?: return@LaunchedEffect
+    val nearby = remember(images, state.index) { images.nearbyIds(state.index) }
+    val pictures = remember(images) { mutableStateMapOf<String, DecodedPicture>() }
+    val remoteBytes = if (current.local == null) wholeOf(current.image.id) else null
+    LaunchedEffect(images, state.index, remoteBytes) {
+        pictures.keys.retainAll(nearby)
         val id = current.image.id
-        if (id in localPictures) return@LaunchedEffect
-        localPictures[id] = null
-        val cached = current.bitmap ?: ImageCache.shared.peek(data)
-        scope.launch {
-            localPictures[id] = withContext(Dispatchers.Default) {
-                val bytes = try { Base64.getDecoder().decode(data) } catch (_: IllegalArgumentException) { null }
-                LocalPicture(bytes, bytes?.let { cached ?: decodeFitting(it) })
-            }
+        val data = current.local
+        if (id in pictures || data == null && remoteBytes == null) return@LaunchedEffect
+        val picture = withContext(Dispatchers.Default) {
+            val bytes = if (data == null) remoteBytes else try { Base64.getDecoder().decode(data) } catch (_: IllegalArgumentException) { null }
+            val cached = data?.let { current.bitmap ?: ImageCache.shared.peek(it) }
+            DecodedPicture(bytes, bytes?.let { cached ?: decodeFitting(it) })
         }
+        if (id in images.nearbyIds(state.index)) pictures[id] = picture
     }
-    val local = localPictures[current.image.id]
-    val currentWhole = if (current.local == null) wholeOf(current.image.id) else local?.bytes
+    val picture = pictures[current.image.id]
+    val local = picture.takeIf { current.local != null }
+    val error = when {
+        picture != null && picture.bitmap == null -> "图片打不开"
+        current.local == null && remoteBytes == null && failedOf(current.image.id) -> "图片取不到"
+        else -> null
+    }
     val currentThumb = key(current.place) {
         current.bitmap ?: (if (current.local == null) rememberThumb(current.image) else ImageCache.shared.peek(current.local))
     }
@@ -733,6 +831,17 @@ fun ImageViewer(
     Box(
         Modifier
             .fillMaxSize()
+            .onPreviewKeyEvent {
+                val offset = when (it.key) {
+                    Key.DirectionLeft -> -1
+                    Key.DirectionRight -> 1
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (it.type == KeyEventType.KeyDown) turnPage(offset)
+                true
+            }
+            .focusRequester(focus)
+            .focusable()
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
             .testTag("imageViewer"),
     ) {
@@ -754,14 +863,15 @@ fun ImageViewer(
                         (enter togetherWith exit).using(null)
                     },
                     label = "viewerTitle",
-                ) { (_, img) ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ) { (place, img) ->
+                    val a11y = if (place == current.place) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                    Column(a11y, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(img.name ?: imageType(img.mediaType), fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.mono, color = c.onCamera, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(imageLabel(img), fontSize = Clauderc.fontSizes.caption, color = c.onCamera.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 key(current.image.id) {
-                    SaveButton(ready = currentWhole != null && (current.local == null || local?.bitmap != null), saving = savingOf(current.image.id), saved = savedOf(current.image.id), onSave = { onSave(current, local?.bytes) })
+                    SaveButton(ready = picture?.bitmap != null, saving = savingOf(current.image.id), saved = savedOf(current.image.id), onSave = { onSave(current, local?.bytes) })
                 }
             }
             val stagePlaced = remember { Placed() }
@@ -773,6 +883,15 @@ fun ImageViewer(
                     .navigationBarsPadding()
                     .onPlaced { stagePlaced.coords = it }
                     .graphicsLayer { clip = state.morph >= 0.999f }
+                    .semantics {
+                        contentDescription = current.image.name ?: "图片"
+                        stateDescription = "${state.index + 1} / ${images.items.size}"
+                        liveRegion = LiveRegionMode.Polite
+                        customActions = buildList {
+                            if (state.index > 0) add(CustomAccessibilityAction("上一张") { turnPage(-1) })
+                            if (state.index < images.items.lastIndex) add(CustomAccessibilityAction("下一张") { turnPage(1) })
+                        }
+                    }
                     .pointerInput(state) {
                         awaitPointerEventScope {
                             while (true) {
@@ -819,18 +938,13 @@ fun ImageViewer(
                             entry.local == null && sliding -> rememberThumb(entry.image)
                             else -> entry.bitmap ?: ImageCache.shared.peek(entry.local ?: "thumb:${entry.image.id}")
                         }
-                        val full = if (entry.local != null) localPictures[entry.image.id]?.bitmap else {
-                            val key = "whole:${entry.image.id}"
-                            if (active && currentWhole != null) rememberChatImage(key, ImageCache.whole) { currentWhole }
-                            else if (!active && wholeOf(entry.image.id) != null) ImageCache.whole.peek(key) else null
-                        }
+                        val full = if (entry.image.id in nearby) pictures[entry.image.id]?.bitmap else null
                         ViewerSlide(i, entry, thumb, full, state, stageW, stageH, stagePlaced, offscreenShiftPx, animOn)
                     }
                 }
                 val inMiddle = currentThumb == null
-                val failed = if (current.local != null) local != null && local.bitmap == null else currentWhole == null && failedOf(current.image.id)
-                val waiting = if (current.local != null) local == null && currentThumb == null else currentWhole == null
-                ViewerNote(waiting || failed, failed, inMiddle, { state.morph }, Modifier.align(if (inMiddle) Alignment.Center else Alignment.BottomCenter))
+                val waiting = picture == null && (current.local == null || currentThumb == null)
+                ViewerNote(waiting || error != null, error, inMiddle, { state.morph }, Modifier.align(if (inMiddle) Alignment.Center else Alignment.BottomCenter))
             }
         }
     }
@@ -907,7 +1021,7 @@ private fun ViewerSlide(
             ) {
                 if (thumb != null) Image(thumb, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
                 if (full != null) {
-                    Image(full, contentDescription = img.name ?: "图片", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (thumb != null) fullIn else 1f })
+                    Image(full, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (thumb != null) fullIn else 1f })
                 }
             }
         }
@@ -959,10 +1073,10 @@ private fun SaveButton(ready: Boolean, saving: Boolean, saved: Boolean, onSave: 
 
 /**
  * 「正在取原图」 under the stand-in thumbnail, or spinning in the middle without one, or
- * 「图片取不到」; it fades out once the picture is in (durS, leaving curve).
+ * a fetch or decode error; it fades out once the picture is in (durS, leaving curve).
  */
 @Composable
-private fun ViewerNote(visible: Boolean, failed: Boolean, inMiddle: Boolean, shown: () -> Float, modifier: Modifier) {
+private fun ViewerNote(visible: Boolean, error: String?, inMiddle: Boolean, shown: () -> Float, modifier: Modifier) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     AnimatedVisibility(visible, modifier, enter = fadeIn(Motion.enter()), exit = fadeOut(Motion.exit())) {
@@ -971,9 +1085,9 @@ private fun ViewerNote(visible: Boolean, failed: Boolean, inMiddle: Boolean, sho
             horizontalArrangement = Arrangement.spacedBy(sp.sp2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (failed) {
+            if (error != null) {
                 Icon(Symbols.Error, contentDescription = null, tint = c.onCamera, modifier = Modifier.size(16.dp))
-                Text("图片取不到", fontSize = Clauderc.fontSizes.caption, color = c.onCamera)
+                Text(error, fontSize = Clauderc.fontSizes.caption, color = c.onCamera)
             } else {
                 Spinner(size = if (inMiddle) 24.dp else 12.dp, color = c.onCamera)
                 Text("正在取原图", fontSize = Clauderc.fontSizes.caption, color = c.onCamera)

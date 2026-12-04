@@ -107,6 +107,7 @@ object Method {
     const val CHAT_SEND = "chat.send"
     const val CHAT_ANSWER = "chat.answer"
     const val CHAT_INTERRUPT = "chat.interrupt"
+    const val CHAT_HANDBACK = "chat.handback"
     const val CHAT_MODELS = "chat.models"
     const val CHAT_SET_MODEL = "chat.setModel"
     const val CHAT_SET_PERMISSION_MODE = "chat.setPermissionMode"
