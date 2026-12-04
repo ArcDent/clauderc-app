@@ -218,7 +218,8 @@ fun GitScreen(
 ) {
     val c = Clauderc.colors
     val ui = Clauderc.style
-    var sheet by remember { mutableStateOf<GitSheet?>(null) }
+    // An open sheet belongs to the machine it was opened on.
+    var sheet by remember(currentMachineId) { mutableStateOf<GitSheet?>(null) }
     val dir = state.dir
     val currentMachine = machines.firstOrNull { it.id == currentMachineId }
     val inkTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 74.dp
