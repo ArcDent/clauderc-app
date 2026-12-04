@@ -2634,6 +2634,37 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* 整页加载：浮墨是一笔连续画出来的毛笔圆弧，其余三套只放大 */
 .ink-load { width: 44px; height: 44px; flex: none; color: var(--c-fg); overflow: visible; }
 .mp-load .ink-load { width: 36px; height: 36px; }
+/* 第二十轮：浮墨的小转圈换成手绘（A.spinHTML）。只有浮墨显示 svg.hs，其余三套照旧画原来的圆环 */
+svg.hs { display: none; flex: none; overflow: visible; }
+:root[data-look="ink"] svg.hs { display: block; }
+:root[data-look="ink"] :is(.upd-spin, .qr-spin, .lb-spin, .hs-ring) { border: 0; border-radius: 0; animation: none; }
+:root[data-look="ink"] .lb-save .lb-spin { color: #fff; display: grid; place-items: center; }
+:root[data-look="ink"] .mode-spin::before { display: none; }
+:root[data-look="ink"] .mode-spin svg.hs { width: var(--hs); height: var(--hs); color: var(--c-acc); }
+/* 第二十轮「加载放慢」用的加载状态；hs-ring 在浮墨里只露手绘，其余三套画圆环 */
+.hs-ring { --px: 16px; width: var(--px); height: var(--px); flex: none; box-sizing: border-box; display: inline-grid; place-items: center; border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, currentColor 26%, transparent); border-top-color: currentColor; border-right-color: currentColor; animation: rc-spin calc(820ms * var(--slow, 1)) linear infinite; }
+.slow-row { display: flex; align-items: center; gap: 12px; padding: 14px 18px; font-size: 13px; color: var(--c-fg3); }
+.slow-row.slim { padding: 10px 2px 0; gap: 8px; font-size: 12px; }
+.slow-row.lbl { font-size: 14px; color: var(--c-fg2); }
+.slow-note { display: flex; align-items: center; gap: 8px; padding: 6px 2px; font-size: 12px; color: var(--c-fg3); }
+.slow-older { display: flex; justify-content: center; padding: 6px 0 10px; color: var(--c-fg3); }
+.slow-in { animation: slow-in calc(300ms * var(--slow, 1)) var(--ease, ease) both; }
+@keyframes slow-in { from { opacity: 0; transform: translateY(6px); } }
+.f-chips > .hs-ring { align-self: center; color: var(--c-fg3); }
+.relay-busy { display: inline-flex; align-items: center; gap: 6px; }
+.pm-wait { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--c-fg2); }
+:is(.load-more-btn, .git-op).is-busy { pointer-events: none; color: var(--c-fg3); }
+.tl-spin { display: inline-grid; place-items: center; width: 12px; margin: 0 2px 0 6px; color: var(--c-fg3); transition: width calc(300ms * var(--slow, 1)) var(--ease, ease), margin calc(300ms * var(--slow, 1)) var(--ease, ease), opacity calc(160ms * var(--slow, 1)), transform calc(300ms * var(--slow, 1)); }
+.tl-spin.done { width: 0; margin: 0; opacity: 0; transform: scale(0.5); }
+.lb-wait { position: absolute; inset: 0; z-index: 3; pointer-events: none; color: #fff; }
+.lb-wait-mid { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); opacity: 0; transition: opacity calc(200ms * var(--slow, 1)); }
+.lb-wait-cap { position: absolute; left: 0; right: 0; bottom: 16%; display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 12px; opacity: 0; transition: opacity calc(200ms * var(--slow, 1)); }
+.lb-nothumb .lb-wait-mid { opacity: 1; }
+.lb-loading:not(.lb-nothumb) .lb-wait-cap { opacity: 1; }
+.lb-frame svg { transition: filter calc(300ms * var(--slow, 1)), opacity calc(200ms * var(--slow, 1)); }
+.lb-loading .lb-frame svg { filter: blur(7px); }
+.lb-nothumb .lb-frame svg { opacity: 0; }
 .pg-load { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: var(--c-bg); opacity: 0; pointer-events: none; transition: opacity var(--d-m, 260ms) var(--ease, ease); }
 .pg-load.on { opacity: 1; pointer-events: auto; }
 .pg-ring { width: 26px; height: 26px; border-radius: 50%; border: 2.25px solid color-mix(in srgb, var(--c-fg3) 26%, transparent); border-top-color: var(--c-fg3); border-right-color: var(--c-fg3); animation: rc-spin calc(900ms * var(--slow, 1)) linear infinite; }
@@ -2876,6 +2907,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
       <div class="rrow" style="margin-top:8px">
         <button class="rbtn" id="rv-upd-int">下载中断</button>
         <button class="rbtn" id="rv-upd-err">签名不同</button>
+      </div>
+    </div>
+    <div>
+      <h2>第二十轮</h2>
+      <div class="rrow">
+        <button class="rbtn" id="rv-slowload">加载放慢</button>
+        <button class="rbtn" id="rv-tools">跑一轮工具</button>
       </div>
     </div>
     <div>
@@ -4320,7 +4358,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     one: false, folded: {}, gitPane: "log", gitDir: "clauderc-app", commitDrafts: {}, list: "active", dir: null,
     keptStops: new Set(), savedImgs: {},
     modeNextFail: false, fontScale: 1, orient: "p360",
-    alwaysAnim: false, relayUrl: "wss://relay.example.com", relayConnected: true, paired: true, plateNav: "float" };
+    alwaysAnim: false, slowLoad: false, relayUrl: "wss://relay.example.com", relayConnected: true, paired: true, plateNav: "float" };
   var api = null, LOOKS = {};
   var A = {
     S: S, phone: phone, LOOK_LIST: LOOK_LIST,
@@ -4544,12 +4582,19 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           '<div class="lb-t"><div class="lb-t-cur"><b class="lb-name">' + esc(cur0.name) + '</b><span class="lb-sub">' + esc(cur0.sizeText) + "</span></div></div>" +
           '<button type="button" class="lb-btn lb-save" data-lb="save" aria-label="保存到相册">' +
             ic("download", "lb-ic-dl") +
-            '<span class="lb-spin" aria-hidden="true"></span>' +
+            '<span class="lb-spin" aria-hidden="true">' + A.spinHTML("d", 18) + '</span>' +
             '<svg class="lb-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>' +
           "</button>" +
         "</div>" +
         '<div class="lb-stage morphing"><div class="lb-track">' + slidesHtml + "</div></div></div>");
       layer.appendChild(lb);
+      if (S.slowLoad) {
+        var lbWait = h('<div class="lb-wait"><span class="lb-wait-mid">' + A.loaderHTML("d", 24) + '</span><div class="lb-wait-cap">' + A.loaderHTML("d", 12) + "正在取原图</div></div>");
+        lb.querySelector(".lb-stage").appendChild(lbWait);
+        lb.classList.add("lb-loading", "lb-nothumb");
+        setTimeout(function () { lb.classList.remove("lb-nothumb"); }, K.dur(1000));
+        setTimeout(function () { lb.classList.remove("lb-loading"); setTimeout(function () { lbWait.remove(); }, K.dur(300)); }, K.dur(2600));
+      }
 
       var bgEl = lb.querySelector(".lb-bg");
       var topEl = lb.querySelector(".lb-top");
@@ -5117,14 +5162,24 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     };
 
     A.handleWake = function (ctx, el, s) {
-      if (s.state !== "stop") return;
-      s.state = "idle"; s.time = "刚刚";
+      if (s.state !== "stop" || s._waking) return;
       var wb = el.querySelector(".wake-bar"); if (wb) wb.remove();
-      ensureChat(s).push({ k: "cap", text: "会话已唤醒" });
-      el.querySelector(".msgs").insertAdjacentHTML("beforeend", '<div class="cap">会话已唤醒</div>');
-      var sc = el.querySelector(".scroll"); if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
-      ctx.refreshAll(false);
-      ctx.toast("已唤醒会话");
+      var sc = el.querySelector(".scroll"), note = null;
+      s._waking = true;
+      A.slowLoad(function () {
+        note = h('<div class="slow-note">' + A.loaderHTML("c", 12) + "正在唤醒会话</div>");
+        el.querySelector(".msgs").appendChild(note);
+        if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+      }, function () {
+        s._waking = false;
+        if (note) note.remove();
+        s.state = "idle"; s.time = "刚刚";
+        ensureChat(s).push({ k: "cap", text: "会话已唤醒" });
+        el.querySelector(".msgs").insertAdjacentHTML("beforeend", '<div class="cap">会话已唤醒</div>');
+        if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+        ctx.refreshAll(false);
+        ctx.toast("已唤醒会话");
+      });
     };
 
     A.openRewindMenu = function (ctx, el, s, msgIndex, fromEl) {
@@ -5150,7 +5205,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         list.splice(msgIndex);
         list.push({ k: "cap", text: cap });
         s.state = "idle"; s.pending = null; s.detail = "";
-        m.close(function () {
+        m.close(function () { var rwNote = null; A.slowLoad(function () {
+          rwNote = h('<div class="slow-note">' + A.loaderHTML("c", 12) + "正在回溯…</div>");
+          var rwMsgs = el.querySelector(".msgs"); if (rwMsgs) rwMsgs.appendChild(rwNote);
+        }, function () {
+          if (rwNote) rwNote.remove();
           if (el.querySelector(".pend")) {
             ctx.openChat(s.id, true);
             var topEl = ctx.stack.top();
@@ -5165,7 +5224,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           }
           ctx.refreshAll(false);
           ctx.toast(cap);
-        });
+        }); });
       });
     };
 
@@ -5189,9 +5248,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         ? "internal/protocol/envelope.go:10: type Envelope struct {\ninternal/protocol/envelope_test.go:14: func TestEnvelopeDecode"
         : "// " + target + "\npackage protocol\n\n// 文件已加载（48 行）";
       var body = '<div class="f-wrap"><p class="f-note mono" style="margin-top:0">' + esc(target) + '</p>' +
-        '<div class="term-box" style="max-height:220px;font-size:11.5px">' + esc(preview) + '</div>' +
+        A.slowSwap('<div class="term-box" style="max-height:220px;font-size:11.5px">' + esc(preview) + "</div>",
+          '<div class="term-box" style="max-height:220px;font-size:11.5px">' + esc(preview.split("\n").slice(0, 2).join("\n")) + "</div>" + A.slowRowHTML("c", 12, "正在取全文", "slim")) +
         '<div class="f-acts"><button type="button" class="f-btn pri" data-mact="ok">关闭</button></div></div>';
       var m = ctx.openModal(kind + "详情", body, fromEl);
+      A.slowReveal(m);
       m.addEventListener("click", function (e) { if (e.target.closest('[data-mact="ok"]')) m.close(); });
     };
 
@@ -5279,6 +5340,18 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
 
     A.initChatView = function (el, s) {
       var sc = el.querySelector(".scroll");
+      function showOlder() {
+        var msgsEl = el.querySelector(".msgs");
+        if (!S.slowLoad || !msgsEl || el.querySelector(".slow-older")) return;
+        var older = h('<div class="slow-older">' + A.loaderHTML("d", 14) + "</div>");
+        msgsEl.insertBefore(older, msgsEl.firstChild);
+        setTimeout(function () { older.remove(); }, K.dur(2000));
+      }
+      if (sc && !sc._olderHook) {
+        sc._olderHook = true;
+        sc.addEventListener("scroll", function () { if (sc.scrollTop <= 24) showOlder(); }, { passive: true });
+        requestAnimationFrame(function () { if (sc.scrollHeight <= sc.clientHeight + 24) showOlder(); });
+      }
       requestAnimationFrame(function () {
         K.layoutMath(el);
         if (!sc) return;
@@ -5589,6 +5662,16 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       }
       var cm = e.target.closest("[data-commit]");
       if (cm) { A.openCommit(ctx, dir, cm.dataset.commit, cm); return true; }
+      var lmBtn = e.target.closest('[data-act="load-more"]');
+      if (lmBtn && S.slowLoad && !r._loadedMore && !lmBtn._slowDone) {
+        if (!lmBtn._busy) {
+          lmBtn._busy = true;
+          lmBtn.classList.add("is-busy");
+          lmBtn.innerHTML = A.loaderHTML("c", 14) + "继续加载更早的提交";
+          setTimeout(function () { lmBtn._slowDone = true; lmBtn.click(); }, K.dur(2000));
+        }
+        return true;
+      }
       if (e.target.closest('[data-act="load-more"]')) {
         if (!r._loadedMore) {
           r._loadedMore = true;
@@ -5604,6 +5687,16 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var op = e.target.closest("[data-gitop]");
       if (op) {
         var k = op.dataset.gitop;
+        if (S.slowLoad && (k === "pull" || (k === "push" && r.ahead)) && !op._slowDone) {
+          if (!op._busy) {
+            var label0 = op.innerHTML;
+            op._busy = true;
+            op.classList.add("is-busy");
+            op.innerHTML = A.loaderHTML("c", 12) + (k === "pull" ? "拉取" : "推送");
+            setTimeout(function () { op.innerHTML = label0; op.classList.remove("is-busy"); op._busy = false; op._slowDone = true; op.click(); op._slowDone = false; }, K.dur(2000));
+          }
+          return true;
+        }
         if (k === "pull") {
           K.spinBtn(op, 520);
           var had = r.behind || 0;
@@ -5988,7 +6081,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
             modal.querySelector("#qr-cap").textContent = "二维码 5 分钟内有效，只能用一次";
             modal.querySelector("#qr-fail-slot").innerHTML = "";
           } else if (a === "simscan") {
-            modal.querySelector("#qr-cap").innerHTML = '<span class="qr-spin"></span>正在配对';
+            modal.querySelector("#qr-cap").innerHTML = '<span class="qr-spin">' + A.spinHTML("c", 12) + '</span>正在配对';
             setTimeout(function () {
               var addedName = applyPairSuccess();
               modal.close(function () {
@@ -6023,7 +6116,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           var beam2 = el.querySelector(".qr-beam"); if (beam2) beam2.style.display = "";
           el.querySelector("#qr-fail").classList.remove("on");
         } else if (a === "simscan") {
-          el.querySelector("#qr-cap").innerHTML = '<span class="qr-spin"></span>正在配对';
+          el.querySelector("#qr-cap").innerHTML = '<span class="qr-spin">' + A.spinHTML("c", 12) + '</span>正在配对';
           setTimeout(function () {
             var addedName = applyPairSuccess();
             ctx.stack.pop();
@@ -6092,6 +6185,24 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         var b = e.target.closest("[data-mact]"); if (!b) return;
         var inp = m.querySelector("#rl-url"), st = m.querySelector("#rl-stat");
         if (b.dataset.mact === "toggle-conn") {
+          if (!S.relayConnected && S.slowLoad) {
+            if (b._busy) return;
+            b._busy = true;
+            [["重连中 2s", "状态：2 秒后重连"], ["重连中 1s", "状态：1 秒后重连"], ["连接中", "状态：正在连接"]].forEach(function (x, i) {
+              setTimeout(function () {
+                document.querySelectorAll("[data-relay-state]").forEach(function (el) { el.innerHTML = '<span class="relay-busy">' + A.loaderHTML("c", 12) + x[0] + "</span>"; });
+                if (st.isConnected) st.textContent = x[1];
+              }, K.dur(i * 1000));
+            });
+            setTimeout(function () {
+              b._busy = false; S.relayConnected = true;
+              if (b.isConnected) b.textContent = "模拟断开";
+              if (st.isConnected) st.textContent = "状态：已重新连接 · 延迟 24 ms";
+              document.querySelectorAll("[data-relay-state]").forEach(function (el) { el.textContent = "已连接"; });
+              ctx.toast("中转已重连");
+            }, K.dur(3000));
+            return;
+          }
           S.relayConnected = !S.relayConnected;
           b.textContent = S.relayConnected ? "模拟断开" : "重新连接";
           st.textContent = S.relayConnected ? "状态：已重新连接 · 延迟 24 ms" : "状态：已断开连接";
@@ -6145,7 +6256,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       }).join("") : "") +
         '<div class="f-wrap" style="border-top:1px solid var(--u-div);margin-top:8px;padding-top:10px"><label class="f-lbl" style="margin-top:0">新建分支</label><div style="display:flex;gap:8px"><input class="f-inp mono" id="new-br-name" placeholder="feat/new-branch" autocomplete="off"><button type="button" class="f-btn pri" style="flex:none;padding:0 16px;height:42px" data-mact="new-br">创建</button></div></div>' +
         '<div id="br-busy"></div>';
-      var m = ctx.openModal("切换分支 · " + dir, body, fromEl);
+      var m = ctx.openModal("切换分支 · " + dir, A.slowSwap(body, A.slowRowHTML("d", 16)), fromEl);
+      A.slowReveal(m);
       function applySwitch(br, isRemote, isNew) {
         if ((isRemote || isNew) && r.branches.local.indexOf(br) < 0) r.branches.local.unshift(br);
         r.branch = br;
@@ -6200,13 +6312,14 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     };
 
     // One brush stroke drawn anew every frame: head and tail move at their own pace, and the paper's grain stays put while it turns.
-    function brushPath(t) {
+    function brushPath(t, thick) {
+      thick = thick || 1;
       var mid = t / 1300 * 2 * Math.PI, sweep = (190 - 115 * Math.cos(t / 2000 * 2 * Math.PI)) * Math.PI / 180, start = mid - sweep / 2;
       var N = 48, out = [], inn = [];
       for (var k = 0; k <= N; k++) {
         var u = k / N, a = start + sweep * u;
         var r = 9 + 0.3 * Math.sin(2 * a + t * 0.0009) + 0.12 * Math.sin(3 * a - t * 0.0013) + 0.7 * (u - 0.5);
-        var w = (0.32 + 0.85 * Math.sin(Math.PI * Math.min(1, u * 0.66 + 0.02))) * (1 + 0.06 * Math.sin(6 * a));
+        var w = thick * (0.32 + 0.85 * Math.sin(Math.PI * Math.min(1, u * 0.66 + 0.02))) * (1 + 0.06 * Math.sin(6 * a));
         if (u > 0.92) w *= Math.sqrt(Math.max(0, (1 - u) / 0.08)) * 0.8 + 0.2;
         out.push((12 + (r + w) * Math.cos(a)).toFixed(2) + " " + (12 + (r + w) * Math.sin(a)).toFixed(2));
         inn.push((12 + (r - w) * Math.cos(a)).toFixed(2) + " " + (12 + (r - w) * Math.sin(a)).toFixed(2));
@@ -6225,6 +6338,204 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       if (!brushRaf) brushRaf = requestAnimationFrame(brushTick);
       return '<svg class="ink-load" viewBox="0 0 24 24" aria-label="加载中"><path fill="currentColor" d="' + brushPath(1000) + '"/></svg>';
     };
+    // ---------- 浮墨 hand-drawn spinners, ported from sketch-load/index.html (approved 2026-12-04) ----------
+    // A.spinHTML(kind, px) gives an <svg class="hs"> that only 浮墨 shows: c 跳点, d 光芒, a 墨圈, busy 切换中的毛笔.
+    // The other styles keep the ring the element already draws. Every spinner moves 12 frames a second on one clock.
+    var HS = (function () {
+      var TAU = Math.PI * 2, BOIL = 1000 / 12, ACC = "var(--c-acc)", INK = "currentColor";
+    function hsh(i, s) {
+      var x = Math.imul((i | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((s | 0) + 0x632be5ab, 0xc2b2ae35);
+      x ^= x >>> 15; x = Math.imul(x, 0x2c1b3c6d); x ^= x >>> 12; x = Math.imul(x, 0x297a2d39); x ^= x >>> 15;
+      return (x >>> 0) / 4294967295 * 2 - 1;
+    }
+    // Periodic value noise: x in knots, repeats every `period` knots.
+    function vn(x, period, seed) {
+      var i = Math.floor(x), fr = x - i, k = fr * fr * (3 - 2 * fr);
+      var a = hsh(((i % period) + period) % period, seed), b = hsh((((i + 1) % period) + period) % period, seed);
+      return a + (b - a) * k;
+    }
+    function f(v) { return (Math.round(v * 100) / 100).toString(); }
+    function pt(p) { return f(p[0]) + " " + f(p[1]); }
+    function poly(pts) { return "M" + pts.map(pt).join("L"); }
+    // A filled stroke around a centre line with a half width per point; round caps where asked.
+    function ribbon(pts, ws, capStart, capEnd) {
+      var n = pts.length, L = [], R = [], i;
+      for (i = 0; i < n; i++) {
+        var a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+        var tx = b[0] - a[0], ty = b[1] - a[1], len = Math.hypot(tx, ty) || 1;
+        tx /= len; ty /= len;
+        L.push([pts[i][0] - ty * ws[i], pts[i][1] + tx * ws[i]]);
+        R.push([pts[i][0] + ty * ws[i], pts[i][1] - tx * ws[i]]);
+      }
+      var d = "M" + L.map(pt).join("L"), we = ws[n - 1], w0 = ws[0];
+      d += capEnd ? "A" + f(we) + " " + f(we) + " 0 0 0 " + pt(R[n - 1]) : "L" + pt(R[n - 1]);
+      for (i = n - 2; i >= 0; i--) d += "L" + pt(R[i]);
+      if (capStart) d += "A" + f(w0) + " " + f(w0) + " 0 0 0 " + pt(L[0]);
+      return d + "Z";
+    }
+    // Closed smooth outline through points (Catmull-Rom).
+    function blob(pts) {
+      var n = pts.length, d = "M" + pt(pts[0]);
+      for (var i = 0; i < n; i++) {
+        var p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+        d += "C" + pt([p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6]) + " " +
+          pt([p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6]) + " " + pt(p2);
+      }
+      return d + "Z";
+    }
+    function line(a, b, w, op) {
+      return '<path d="' + poly([a, b]) + '" fill="none" stroke="currentColor" stroke-width="' + w + '" stroke-linecap="round"' + (op < 1 ? ' opacity="' + f(op) + '"' : "") + "/>";
+    }
+
+    // A size table only has some sizes; sizes in between (14dp) take the straight line between the two nearest.
+    function byCls(table, cls) {
+      if (table[cls] !== undefined) return table[cls];
+      var keys = Object.keys(table).map(Number).sort(function (x, y) { return x - y; });
+      var lo = keys[0], hi = keys[keys.length - 1];
+      keys.forEach(function (k) { if (k <= cls && k > lo) lo = k; if (k >= cls && k < hi) hi = k; });
+      return hi === lo ? table[lo] : table[lo] + (table[hi] - table[lo]) * (cls - lo) / (hi - lo);
+    }
+
+    // ---------- A 墨圈: one felt-pen stroke, thick at the head with a clay dot, line boil ----------
+    var A_W = { 12: 1.6, 16: 1.4, 18: 1.35, 24: 1.2, 44: 1.05 };
+    function drawA(c) {
+      var W = byCls(A_W, c.cls), page = c.cls === 44, t = c.t;
+      var head = t / 1100 * TAU, sweep = (272 + 26 * Math.sin(t / 1900 * TAU)) * Math.PI / 180;
+      function rad(a) { var q = a / TAU; return 8.3 + 0.42 * vn(q * 5, 5, c.seed) + 0.2 * vn(q * 11, 11, c.seed + 11); }
+      var N = 44, pts = [], ws = [];
+      for (var k = 0; k <= N; k++) {
+        var u = k / N, a = head - sweep * (1 - u), r = rad(a);
+        var g = Math.min(1, u / 0.62), s = g * g * (3 - 2 * g);
+        ws.push(W * (0.1 + 0.9 * s) * (1 + (page ? 0.24 : 0.12) * vn(u * 23, 23, c.seed + 5)));
+        pts.push([12 + r * Math.cos(a), 12 + r * Math.sin(a)]);
+      }
+      var ha = head + 0.06, hr = rad(ha);
+      return '<path fill="currentColor" d="' + ribbon(pts, ws, false, true) + '"/>' +
+        '<circle cx="' + f(12 + hr * Math.cos(ha)) + '" cy="' + f(12 + hr * Math.sin(ha)) + '" r="' + f(W * 1.3) + '" fill="' + (c.acc ? ACC : INK) + '"/>';
+    }
+
+    // ---------- C 跳点: three ink blobs bounce in turn with squash and stretch ----------
+    var C_R = { 12: 3.1, 16: 2.9, 18: 2.9, 24: 2.7, 44: 2.45 };
+    function drawC(c) {
+      var r = byCls(C_R, c.cls), page = c.cls === 44, t = c.t, gap = page ? 6.6 : 7;
+      var ground = page ? 15.6 : 15.2, H = page ? 7.2 : 6.2, P = 1050, J = 0.44, back = "", front = "";
+      for (var i = 0; i < 3; i++) {
+        var cx = 12 + (i - 1) * gap, ph = (((t / P - i * 0.12) % 1) + 1) % 1;
+        var lift = 0, sx = 1, sy = 1, rising = 0, impact = 0, s;
+        if (ph < J) {
+          var q = ph / J, v = Math.abs(1 - 2 * q);
+          lift = 4 * q * (1 - q); sy = 1 + 0.26 * v; sx = 1 - 0.12 * v;
+          rising = q < 0.4 ? 1 - q / 0.4 : 0;
+        } else if (ph < J + 0.12) {
+          s = Math.sin(Math.PI * (ph - J) / 0.12); sy = 1 - 0.34 * s; sx = 1 + 0.3 * s; impact = s;
+        } else if (ph > 0.9) {
+          s = Math.sin(Math.PI * (ph - 0.9) / 0.1); sy = 1 - 0.14 * s; sx = 1 + 0.12 * s;
+        }
+        var bottom = ground - H * lift, cy = bottom - r * sy, pts = [];
+        for (var k = 0; k < 16; k++) {
+          var a = k / 16 * TAU, rr = r * (1 + 0.07 * vn(k / 16 * 6, 6, c.seed + i * 31));
+          pts.push([cx + rr * sx * Math.cos(a), cy + rr * sy * Math.sin(a)]);
+        }
+        var mid = i === 1 && c.acc;
+        front += '<path d="' + blob(pts) + '" fill="' + (mid ? ACC : INK) + '"' +
+          (mid && c.cls >= 24 ? ' stroke="currentColor" stroke-width="' + (page ? 0.55 : 0.7) + '"' : "") + "/>";
+        if (page) {
+          back += '<ellipse cx="' + f(cx) + '" cy="' + f(ground + 1.3) + '" rx="' + f(r * (1.05 - 0.45 * lift)) + '" ry="0.5" fill="currentColor" opacity="' + f(0.22 - 0.1 * lift) + '"/>';
+          if (rising > 0.05) {
+            back += line([cx - 0.75, bottom + 0.9], [cx - 0.75, bottom + 0.9 + 1.7 * rising], 0.5, rising) +
+              line([cx + 0.75, bottom + 0.9], [cx + 0.75, bottom + 0.9 + 1.7 * rising], 0.5, rising);
+          }
+          if (impact > 0.15) {
+            [-90, -125, -55].forEach(function (deg) {
+              var ar = deg * Math.PI / 180, ca = Math.cos(ar), sa = Math.sin(ar);
+              var p0 = [cx + (r * sx + 0.9) * ca, cy + (r * sy + 0.9) * sa];
+              back += line(p0, [p0[0] + 1.5 * impact * ca, p0[1] + 1.5 * impact * sa], 0.5, 1);
+            });
+          }
+        }
+      }
+      return back + front;
+    }
+
+    // ---------- D 光芒: seven teardrop strokes; the clay one goes round ----------
+    var D_W = { 12: 1.55, 16: 1.4, 18: 1.35, 24: 1.2, 44: 1.05 };
+    function drawD(c) {
+      var n = 7, W = byCls(D_W, c.cls), page = c.cls === 44, t = c.t;
+      var pos = t / (2 * BOIL), r0 = page ? 3.3 : 2.7, out = "", headAng = 0, headEnd = 0;
+      for (var i = 0; i < n; i++) {
+        var d = (((pos - i) % n) + n) % n, g = Math.max(0, 1 - d / 2.4), head = d < 1;
+        var ang = -Math.PI / 2 + i * TAU / n + 0.07 * hsh(i, 7) + 0.035 * hsh(i, c.seed);
+        var len = (page ? 4.8 : 5.0) * (0.92 + 0.1 * hsh(i, 13)) * (1 + 0.32 * g);
+        var bend = 0.35 * hsh(i, 21), ca = Math.cos(ang), sa = Math.sin(ang), pts = [], ws = [];
+        for (var k = 0; k <= 9; k++) {
+          var u = k / 9, rr = r0 + len * u, off = bend * Math.sin(Math.PI * u);
+          pts.push([12 + rr * ca - off * sa, 12 + rr * sa + off * ca]);
+          ws.push(W * (0.2 + 0.8 * Math.pow(u, 0.6)) * (1 + 0.1 * vn(u * 6, 6, c.seed + i * 17)));
+        }
+        if (head) { headAng = ang; headEnd = r0 + len; }
+        var op = c.acc ? 1 : 0.32 + 0.68 * g;
+        out += '<path d="' + ribbon(pts, ws, false, true) + '" fill="' + (head && c.acc ? ACC : INK) + '"' + (op < 1 ? ' opacity="' + f(op) + '"' : "") + "/>";
+      }
+      if (page) {
+        var fr = pos % 1, grow = 0.5 + 0.5 * Math.sin(Math.PI * fr);
+        [0.5, 0.74].forEach(function (da, j) {
+          var ar = headAng + da, ca = Math.cos(ar), sa = Math.sin(ar), r1 = headEnd + 1.1 + j * 0.3;
+          out += line([12 + r1 * ca, 12 + r1 * sa], [12 + (r1 + 1.3 * grow) * ca, 12 + (r1 + 1.3 * grow) * sa], 0.55, 1);
+        });
+      }
+      return out;
+    }
+
+    // ---------- 切换中: the page brush stroke shrunk, thickened so its widest part is about 1.75dp like the old ring; turns smoothly ----------
+    function drawBusy(c) {
+      return '<path fill="currentColor" d="' + brushPath(c.raw, 0.875 * 24 / c.cls / 1.17) + '"/>';
+    }
+
+      return { BOIL: BOIL, a: drawA, c: drawC, d: drawD, busy: drawBusy };
+    })();
+    var hsRaf = 0, hsVt = 0, hsLast = 0;
+    function hsTick(now) {
+      var els = document.querySelectorAll("svg.hs");
+      if (!els.length) { hsRaf = 0; hsLast = 0; return; }
+      hsVt += (hsLast ? Math.min(100, now - hsLast) : 0) / K.slow; hsLast = now;
+      if (document.documentElement.dataset.look === "ink") {
+        var raw = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1000 : hsVt;
+        var seed = Math.floor(raw / HS.BOIL), tm = seed * HS.BOIL, cache = {};
+        els.forEach(function (el) {
+          var kind = el.dataset.hs, cls = +el.dataset.cls, key = kind + cls;
+          var d = cache[key] || (cache[key] = HS[kind]({ t: tm, raw: raw, seed: seed, cls: cls, acc: true }));
+          if (el._d !== d) { el.innerHTML = d; el._d = d; }
+        });
+      }
+      hsRaf = requestAnimationFrame(hsTick);
+    }
+    A.spinHTML = function (kind, px) {
+      if (!hsRaf) hsRaf = requestAnimationFrame(hsTick);
+      return '<svg class="hs" data-hs="' + kind + '" data-cls="' + px + '" viewBox="0 0 24 24" width="' + px + '" height="' + px + '" aria-hidden="true"></svg>';
+    };
+    // 第二十轮「加载放慢」：开关开着时，各处先停在加载中，再出内容。hs-ring 在其余三套画原来的圆环
+    A.loaderHTML = function (kind, px) {
+      return '<span class="hs-ring" style="--px:' + px + 'px">' + A.spinHTML(kind, px) + "</span>";
+    };
+    A.slowRowHTML = function (kind, px, text, cls) {
+      return '<div class="slow-row' + (cls ? " " + cls : "") + '">' + A.loaderHTML(kind, px) + (text ? "<span>" + esc(text) + "</span>" : "") + "</div>";
+    };
+    A.slowSwap = function (full, wait) {
+      if (!S.slowLoad) return full;
+      return '<div class="slow-wait">' + wait + '</div><div class="slow-body" hidden>' + full + "</div>";
+    };
+    A.slowReveal = function (root, ms) {
+      if (!S.slowLoad || !root) return;
+      setTimeout(function () {
+        root.querySelectorAll(".slow-wait").forEach(function (w) { w.remove(); });
+        root.querySelectorAll(".slow-body").forEach(function (b) { b.hidden = false; b.classList.add("slow-in"); });
+      }, K.dur(ms || 2000));
+    };
+    A.slowLoad = function (paint, done, ms) {
+      if (!S.slowLoad) { done(); return; }
+      paint();
+      setTimeout(done, K.dur(ms || 2000));
+    };
     A.togglePageLoad = function () {
       var old = phone.querySelector(".pg-load");
       if (old) { old.classList.remove("on"); setTimeout(function () { old.remove(); }, K.dur(300)); return; }
@@ -6241,7 +6552,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     A.modeSlotHTML = function (s, slot) {
       var curP = s.permMode || "默认询问";
       return '<span class="chat-mode' + (s.modeSwitching ? " is-switching" : "") + '" data-mode-slot="' + slot + '" data-mode-s="' + esc(s.id) + '">' +
-        '<span class="mode-name">' + esc(curP) + '</span><span class="mode-spin" aria-hidden="true"></span></span>';
+        '<span class="mode-name">' + esc(curP) + '</span><span class="mode-spin" aria-hidden="true">' + A.spinHTML("busy", 14) + '</span></span>';
     };
 
     A.syncModeUI = function (s, opts) {
@@ -6303,12 +6614,12 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var curM = s.model || "Opus 4.6", curP = s.permMode || "默认询问";
       var body = '<div class="f-wrap" style="padding-bottom:6px">' +
         '<p class="f-note" style="margin-top:0">' + esc(K.machine(RC, s.machine).name) + " · " + esc(s.dir) + (s.branch ? " · " + esc(s.branch) : "") + " · 上下文 " + (s.ctx || 0) + "%</p>" +
-        '<label class="f-lbl">模型</label><div class="f-chips">' + models.map(function (md) {
+        '<label class="f-lbl">模型</label>' + A.slowSwap('<div class="f-chips">' + models.map(function (md) {
           return '<button type="button" class="f-chip' + (md === curM ? " on" : "") + '" data-cmodel="' + esc(md) + '">' + esc(md) + "</button>";
-        }).join("") + "</div>" +
+        }).join("") + "</div>", '<div class="f-chips"><button type="button" class="f-chip on" disabled>' + esc(curM) + "</button>" + A.loaderHTML("d", 14) + "</div>") +
         '<label class="f-lbl">权限模式</label><div class="f-chips" data-cperm-list="1" data-mode-s="' + esc(s.id) + '" data-switching="' + (s.modeSwitching ? "1" : "0") + '">' + perms.map(function (pm) {
           var isCur = pm === curP;
-          return '<button type="button" class="f-chip' + (isCur ? " on" : "") + (isCur && s.modeSwitching ? " is-switching" : "") + '" data-cperm="' + esc(pm) + '"><span class="mode-name">' + esc(pm) + '</span><span class="mode-spin" aria-hidden="true"></span></button>';
+          return '<button type="button" class="f-chip' + (isCur ? " on" : "") + (isCur && s.modeSwitching ? " is-switching" : "") + '" data-cperm="' + esc(pm) + '"><span class="mode-name">' + esc(pm) + '</span><span class="mode-spin" aria-hidden="true">' + A.spinHTML("busy", 16) + '</span></button>';
         }).join("") + "</div></div>" +
         '<div class="m-sec">快捷操作</div>' +
         [["account_tree", "git", "查看 git 仓库", s.dir], ["terminal", "term", "打开终端视图", "实时 TUI"],
@@ -6318,6 +6629,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           return '<div class="' + (ctx.look === "tile" ? "sitem" : "pm") + '" data-cact="' + r[1] + '">' + ic(r[0]) + '<div class="' + (ctx.look === "tile" ? "l" : "t") + '"><b>' + r[2] + "</b><span>" + esc(r[3]) + "</span></div>" + ic("chevron_right") + "</div>";
         }).join("") + '<div style="height:6px"></div>';
       var m = ctx.openModal(s.title, body, fromEl, { fromTop: true });
+      A.slowReveal(m);
       m.addEventListener("click", function (e) {
         var cm = e.target.closest("[data-cmodel]");
         if (cm) {
@@ -6538,7 +6850,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         return '<div class="upd-wrap" data-upd-wrap="1" data-phase="' + st.phase + '">' +
           '<div class="sitem upd-row' + (isRowBusy() ? " busy" : "") + '" data-act="update" data-upd-act="check">' +
             lead + '<div class="l"><b>检查更新</b></div>' +
-            '<span class="upd-tail">' + ic("refresh", "upd-rechk") + '<span class="upd-spin" aria-hidden="true"></span></span>' +
+            '<span class="upd-tail">' + ic("refresh", "upd-rechk") + '<span class="upd-spin" aria-hidden="true">' + A.spinHTML("c", 16) + '</span></span>' +
           "</div>" +
           '<div class="upd-exp' + (isExpanded() ? " on" : "") + '"><div><div class="upd-body">' +
             '<span class="upd-ver">' + esc(st.version) + "</span>" +
@@ -6549,7 +6861,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
                 '<button type="button" class="upd-cancel" data-upd-act="cancel" aria-label="取消下载"><span class="upd-ic-bg">' + ic("close") + "</span></button>" +
                 '<button type="button" class="upd-retry" data-upd-act="retry"><span class="upd-btn-in">重试</span></button>' +
               "</div>" +
-              '<div class="upd-slot upd-slot-ver"><span class="upd-spin" aria-hidden="true"></span><span class="upd-ver-txt">正在校验</span></div>' +
+              '<div class="upd-slot upd-slot-ver"><span class="upd-spin" aria-hidden="true">' + A.spinHTML("c", 16) + '</span><span class="upd-ver-txt">正在校验</span></div>' +
             "</div>" +
           "</div></div></div></div>";
       }
@@ -7550,17 +7862,26 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         var m = K.machine(RC, s.machine);
         return '<div class="pq" data-go="' + s.id + '"><i class="glyph g-' + s.state + '"></i><div class="t"><b>' + esc(s.title) + "</b><span>" + esc(m.name) + " · " + K.stateWord(s) + (s.detail ? " · " + esc(s.detail) : "") + "</span></div>" + ic("chevron_right") + "</div>";
       }).join("") + '<div class="pn-line"></div>' : "") +
-        '<div class="pn-sec">目标机</div>' + A.machines().map(function (m) {
+        '<div class="pn-sec">目标机</div>' + A.slowSwap(A.machines().map(function (m) {
           var n = RC.sessions.filter(function (s) { return s.machine === m.id; }).length;
           return '<div class="pm" data-m="' + m.id + '">' + ic(m.os === "Linux" ? "dns" : "laptop_mac") + '<div class="t"><b>' + esc(m.name) + "</b><span>" + (m.online ? "在线 · " + n + " 个会话" : "睡眠或离线 · " + m.seen) + "</span></div>" + (m.id === S.machine ? ic("check", "ok") : "") + "</div>";
-        }).join("") +
+        }).join(""), A.slowRowHTML("d", 16)) +
         '<div class="pn-foot"><span id="ink-chk">' + esc(cur().checked || "15:12") + '</span> 检查过 · <button data-act="recheck">再查一次</button></div>' +
         '<div class="pm" data-act="pair"><span class="dashed">' + ic("add") + '</span><div class="t"><b>添加目标机</b></div></div><div style="height:10px"></div>';
       var m = morph(from, { left: 4, right: 4, bottom: 10 }, body);
+      A.slowReveal(m);
       m.addEventListener("click", function (e) {
         var t = e.target.closest("[data-go],[data-m],[data-act]"); if (!t) return;
         if (t.dataset.go) { var s = K.session(RC, t.dataset.go); m.close(function () { if (s.machine !== S.machine) setMachine(s.machine); openChat(s.id); }); }
-        else if (t.dataset.m) { var mm = K.machine(RC, t.dataset.m); if (!mm.online) { m.close(function () { A.openOfflineMachine(ctx, mm, from); }); return; } m.close(function () { setMachine(mm.id); }); }
+        else if (t.dataset.m) { var mm = K.machine(RC, t.dataset.m); if (!mm.online) { m.close(function () { A.openOfflineMachine(ctx, mm, from); }); return; }
+          if (S.slowLoad && mm.id !== S.machine) {
+            if (t._busy) return;
+            t._busy = true;
+            var mIco = t.querySelector(".ms"); if (mIco) mIco.outerHTML = '<span class="pm-wait">' + A.loaderHTML("c", 12) + "</span>";
+            setTimeout(function () { m.close(function () { setMachine(mm.id); }); }, K.dur(2000));
+            return;
+          }
+          m.close(function () { setMachine(mm.id); }); }
         else if (t.dataset.act === "recheck") { S.keptStops.clear(); refreshHome(); cur().checked = "刚刚"; var ck = m.querySelector("#ink-chk"); if (ck) ck.textContent = "刚刚"; toast("已重新检查目标机状态"); }
         else if (t.dataset.act === "pair") { m.close(function () { A.openPair(ctx, from); }); }
       });
@@ -7584,7 +7905,13 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       S.machine = id; S.dir = null;
       drawTop(); drawDrawer();
       var page = stack.pages[0];
-      if (page && page.dataset.tab === "sessions") fillList(page, "swap");
+      var slowList = page && page.dataset.tab === "sessions" && S.slowLoad && page.querySelector(".grow-stage .list");
+      if (slowList) {
+        slowList.innerHTML = A.slowRowHTML("c", 16, "正在连接目标机", "lbl");
+        setTimeout(function () { if (S.machine === id && slowList.isConnected) slowList.innerHTML = A.slowRowHTML("c", 16, "正在读取会话", "lbl"); }, K.dur(1000));
+        setTimeout(function () { if (S.machine === id) fillList(page, "swap"); }, K.dur(2000));
+      }
+      else if (page && page.dataset.tab === "sessions") fillList(page, "swap");
       else if (page && page.dataset.tab === "git" && page._renderGit) page._renderGit(gitDir());
     }
 
@@ -8769,6 +9096,12 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   }
 
   /* ---------- 审阅栏 ---------- */
+  var R20_ITEMS = [
+    "浮墨的小转圈换成手绘：带字的和聊天里的子代理用跳点，等内容的用光芒，切换中用缩小的毛笔；会话列表的子代理行保持原来的圆环，其余三套不变",
+    "开「加载放慢」后试：会话控制看模型，Git 页切换分支、继续加载更早的提交、拉取和推送，目标机切换器打开和换机，状态面板里中转服务器「模拟断开」再「重新连接」，看图，点开工具详情，回溯，唤醒已停止的会话，聊天页滑到顶",
+    "「跑一轮工具」在当前聊天末尾放一个工具、一个工具组和一个子代理调用，几秒后转圈收起",
+    "换点缀色后，跳点中间那颗和光芒轮转的那根跟着变"
+  ];
   var R19_ITEMS = [
     "切权限模式进行中：会话控制里的模式名变淡、旁边出现小转圈，完成后淡入新名；素卡和清玻的聊天顶栏同步；进行中再点忽略",
     "侧栏「下一次切换失败」可验证失败后回退旧名并弹出提示条；减少动态效果时停止旋转但仍能看出进行中",
@@ -8807,7 +9140,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     if (mf) mf.classList.toggle("on", S.modeNextFail);
     document.querySelectorAll("#rv-font [data-rfont]").forEach(function (b) { b.classList.toggle("on", +b.dataset.rfont === S.fontScale); });
     document.querySelectorAll("#rv-orient [data-rorient]").forEach(function (b) { b.classList.toggle("on", b.dataset.rorient === S.orient); });
-    byId("rv-list").innerHTML = R19_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
+    byId("rv-slowload").classList.toggle("on", !!S.slowLoad);
+    byId("rv-list").innerHTML = R20_ITEMS.concat(R19_ITEMS).map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
   }
 
   function goSettings() {
@@ -8820,6 +9154,28 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   }
 
   // 演示完整一轮假回复：先推送屏幕上读到的纯文字（无 ** 和 ##，公式按原文），正式回复到达后原地换成带格式版本，已显示部分不重打
+  // 第二十轮：在当前聊天末尾放三条正在运行的工具，几秒后转圈收起
+  function runToolDemo() {
+    var top = api && api.stack.top();
+    if (!top || !top.classList.contains("chat")) { api.openChat("s22"); top = api && api.stack.top(); }
+    if (!top) return;
+    var msgs = top.querySelector(".msgs"), sc = top.querySelector(".scroll");
+    if (!msgs) return;
+    var old = msgs.querySelector('[data-tool-demo="1"]'); if (old) old.remove();
+    function line(sum, kind, items) {
+      return '<div class="tline"><span class="tline-h" data-act="tools">' + K.esc(sum) + '<span class="tl-spin">' + A.loaderHTML(kind, 12) + "</span>" + K.icon("chevron_right") +
+        '</span><div class="tline-list"><div>' + items.map(function (t) { return '<div class="tline-item" data-ti="' + K.esc(t[0] + "|" + t[1]) + '"><b>' + K.esc(t[0]) + "</b><span>" + K.esc(t[1]) + "</span></div>"; }).join("") + "</div></div></div>";
+    }
+    var block = K.h('<div data-tool-demo="1">' +
+      line("运行 go test ./internal/relay", "c", [["运行", "go test ./internal/relay"]]) +
+      line("读取 3 个文件", "c", [["读取", "internal/protocol/envelope.go"], ["读取", "internal/relay/hub.go"], ["读取", "internal/relay/conn.go"]]) +
+      line("启动子代理：整理协议字段", "c", [["子代理", "整理协议字段"]]) + "</div>");
+    msgs.appendChild(block);
+    if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+    [2600, 3600, 4800].forEach(function (ms, i) {
+      setTimeout(function () { var sp = block.querySelectorAll(".tl-spin")[i]; if (sp) sp.classList.add("done"); }, K.dur(ms));
+    });
+  }
   function runFakeReply() {
     cancelFakeReply();
     var top = api && api.stack.top();
@@ -8918,6 +9274,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       api.toast(S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏");
     }
     else if (t.id === "rv-load") { A.togglePageLoad(); drawReview(); }
+    else if (t.id === "rv-slowload") { S.slowLoad = !S.slowLoad; drawReview(); api.toast(S.slowLoad ? "已开启加载放慢" : "已关闭加载放慢"); }
+    else if (t.id === "rv-tools") { runToolDemo(); }
     else if (t.id === "rv-mode-fail") { S.modeNextFail = !S.modeNextFail; drawReview(); }
     else if (t.dataset.rfont) {
       S.fontScale = +t.dataset.rfont === 2 ? 2 : 1;

@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>浮墨 · 手绘加载候选</title>
+<style>
+:root {
+  --bg: #0B0B0C; --s1: #161618; --s3: #2B2B2F; --edge: rgba(255,255,255,.07);
+  --fg: #F2F2F3; --fg2: #A1A1A6; --fg3: #636368; --acc0: #D97757; --acc: var(--acc0); --ok: #57C27F; --oat: #E6D3B3;
+  --desk: #050506; --desk-fg: #EDEDF0; --desk-fg2: #85848B; --desk-line: #222226;
+  --cam: #FFFFFF;
+  --font: "Onest", "Noto Sans SC", "PingFang SC", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --slow: 1;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #F5F4F0; --s1: #FFFFFF; --s3: #ECEAE4; --edge: rgba(0,0,0,.07);
+  --fg: #161615; --fg2: #6D6B66; --fg3: #A6A39C; --acc0: #C9653F; --ok: #2E9E5B; --oat: #EBD9BC;
+  --desk: #E7E5E0; --desk-fg: #1A1A19; --desk-fg2: #77746E; --desk-line: #D6D3CC;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--desk); color: var(--desk-fg); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg.ld { display: block; flex: none; overflow: visible; }
+
+/* top bar */
+.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; padding: 14px 32px; background: color-mix(in srgb, var(--desk) 88%, transparent); backdrop-filter: blur(14px); border-bottom: 1px solid var(--desk-line); }
+.bar h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .01em; }
+.sws { display: flex; align-items: center; gap: 9px; color: var(--desk-fg2); }
+.sws span { margin-right: 3px; }
+.sw { width: 16px; height: 16px; border-radius: 50%; transition: box-shadow calc(160ms * var(--slow)); }
+.sw[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--desk), 0 0 0 3.5px var(--desk-fg); }
+.opts { display: flex; gap: 18px; margin-left: auto; }
+.opt { display: flex; align-items: center; gap: 7px; color: var(--desk-fg2); }
+.opt i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; transition: background calc(160ms * var(--slow)); }
+.opt[aria-pressed="true"] { color: var(--desk-fg); }
+.opt[aria-pressed="true"] i { background: currentColor; }
+
+main { max-width: 1180px; margin: 0 auto; padding: 28px 32px 80px; }
+h2 { margin: 40px 0 14px; font-size: 13px; font-weight: 500; color: var(--desk-fg2); }
+h2:first-child { margin-top: 8px; }
+
+/* comparison */
+.cmp { display: grid; grid-template-columns: 110px repeat(5, 64px) 140px; align-items: stretch; color: var(--fg); background: var(--bg); border-radius: 28px; padding: 10px 18px; width: fit-content; }
+.cmp .hd { font-size: 12px; color: var(--fg3); text-align: center; padding: 6px 0 2px; }
+.cmp .cell { min-height: 80px; display: grid; place-items: center; }
+.cmp .cell.big { min-height: 128px; }
+.cmp .name { justify-items: start; padding-left: 10px; color: var(--fg2); font-size: 14px; }
+
+/* scenes */
+.scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 26px 22px; }
+.scene .cap { font-size: 12px; color: var(--desk-fg2); margin: 0 0 8px 4px; }
+.screen { background: var(--bg); color: var(--fg); border-radius: 26px; overflow: hidden; position: relative; }
+.rowx { display: flex; align-items: center; gap: 12px; padding: 16px 20px; min-height: 64px; }
+.rowx .grow { flex: 1; min-width: 0; }
+.t { font-size: 15px; }
+.sub { font-size: 13px; color: var(--fg2); }
+.mono { font-family: var(--mono); font-size: 12.5px; color: var(--fg2); }
+.inl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg2); }
+.sect { font-size: 13px; color: var(--fg3); padding: 14px 20px 2px; }
+.tap { cursor: pointer; transition: background calc(160ms * var(--slow)); }
+.tap:active { background: var(--s1); }
+.slot { position: relative; width: 24px; height: 24px; flex: none; }
+.swap { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity calc(160ms * var(--slow)) var(--ease), transform calc(300ms * var(--slow)) var(--ease); }
+.swap.off { opacity: 0; transform: scale(.5); }
+.ico { width: 19px; height: 19px; fill: var(--fg3); }
+
+.viewer { background: #000; color: var(--cam); height: 300px; display: grid; place-items: center; }
+.viewer .top { position: absolute; top: 12px; right: 12px; }
+.round { width: 40px; height: 40px; border-radius: 50%; background: rgba(255,255,255,.12); position: relative; color: var(--cam); }
+.round .ico { fill: var(--cam); }
+.round:active { background: rgba(255,255,255,.2); }
+.tick path { fill: none; stroke: var(--cam); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 24; stroke-dashoffset: 24; transition: stroke-dashoffset calc(320ms * var(--slow)) var(--ease); }
+.tick { transition: opacity calc(160ms * var(--slow)) var(--ease), transform calc(420ms * var(--slow)) var(--spring) !important; }
+.tick:not(.off) path { stroke-dashoffset: 0; }
+.thumbwrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.thumb { width: 220px; height: 146px; filter: blur(5px); border-radius: 4px; }
+.camtext { color: var(--cam); }
+
+.cam { height: 330px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
+  background: radial-gradient(60% 50% at 30% 30%, #3a3631, transparent), radial-gradient(50% 60% at 75% 70%, #23282c, transparent), #151515; color: var(--cam); }
+.vf { width: 190px; height: 190px; position: relative; }
+.vf i { position: absolute; width: 30px; height: 30px; border: 3px solid var(--cam); }
+.vf i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; border-radius: 14px 0 0 0; }
+.vf i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; border-radius: 0 14px 0 0; }
+.vf i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; border-radius: 0 0 0 14px; }
+.vf i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; border-radius: 0 0 14px 0; }
+.cam .inl { color: var(--cam); opacity: .5; }
+
+.page { height: 330px; display: flex; flex-direction: column; }
+.page .head { display: flex; align-items: center; gap: 14px; padding: 16px 18px; font-size: 16px; }
+.page .head .ico { fill: var(--fg); width: 22px; height: 22px; }
+.page .body { flex: 1; display: grid; place-items: center; }
+.sheetwrap { height: 330px; position: relative; background: color-mix(in srgb, var(--bg) 55%, #000); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 210px; background: var(--s1); border-radius: 30px 30px 0 0; display: grid; place-items: center; }
+.sheet::before { content: ""; position: absolute; top: 10px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--s3); }
+
+.grp h3 { margin: 30px 0 12px; font-size: 13px; font-weight: 500; color: var(--desk-fg); }
+.grp:first-child h3 { margin-top: 4px; }
+.line { display: flex; align-items: center; gap: 8px; padding: 14px 20px; font-size: 13px; color: var(--fg2); }
+.lbl { gap: 12px; min-height: 52px; padding: 12px 20px; font-size: 14px; color: var(--fg2); }
+.glyph { width: 12px; height: 12px; flex: none; display: grid; place-items: center; }
+.glyph i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.host { font-size: 14px; color: var(--fg); }
+.center { height: 150px; display: grid; place-items: center; }
+.sess { padding: 14px 20px 6px; }
+.agent { display: flex; align-items: center; gap: 8px; padding: 7px 20px 7px 34px; }
+.agent .d { flex: 1; min-width: 0; font-size: 14px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent .ty, .cm .h { font-family: var(--mono); font-size: 11px; color: var(--fg3); }
+.agent:last-child { padding-bottom: 16px; }
+.sheetpane { background: var(--s1); padding-top: 18px; }
+.sh-h { font-size: 16px; padding: 0 20px; }
+.sh-s { font-size: 13px; color: var(--fg2); padding: 2px 20px 8px; }
+.mi { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; font-size: 15px; }
+.chat { padding-bottom: 14px; }
+.more { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 14px 0 10px; font-size: 12px; color: var(--fg3); }
+.msg { margin: 6px 20px; font-size: 14px; line-height: 1.55; }
+.msg.me { margin-left: auto; width: fit-content; max-width: 78%; background: var(--s3); padding: 8px 13px; border-radius: 18px; }
+.chips { gap: 8px; min-height: 52px; }
+.chip { padding: 6px 13px; border-radius: 999px; background: var(--s3); font-size: 13px; }
+.toolrow { display: flex; align-items: center; gap: 8px; padding: 14px 20px; font-size: 14px; }
+.toolrow .arg { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chev { width: 18px; height: 18px; }
+.result { margin: 14px 20px 0; padding: 10px 12px; background: var(--s1); border-radius: 12px; font-family: var(--mono); font-size: 11.5px; color: var(--fg2); white-space: pre; overflow: hidden; }
+.tmore { padding: 10px 22px 16px; color: var(--fg3); }
+.gray { display: flex; align-items: center; gap: 8px; padding: 12px 22px; font-size: 12px; color: var(--fg3); }
+.chead { display: flex; align-items: center; gap: 14px; padding: 16px 18px 18px; }
+.chead .ico { fill: var(--fg); width: 22px; height: 22px; }
+.ctitle .n { font-size: 16px; }
+.modebtn { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--fg2); }
+.cm { padding: 10px 20px; }
+.tbtn { display: inline-flex; align-items: center; padding: 10px 16px; border-radius: 999px; font-size: 14px; font-weight: 500; color: var(--fg); transition: background calc(160ms * var(--slow)); }
+.tbtn:active { background: var(--s1); }
+/* a ring that grows in beside a label and shrinks away, like BusyRing */
+.grow-ring { display: inline-grid; place-items: center; width: 0; opacity: 0; transform: scale(.5); transition: width calc(300ms * var(--slow)) var(--ease), margin calc(300ms * var(--slow)) var(--ease), opacity calc(160ms * var(--slow)) var(--ease), transform calc(300ms * var(--slow)) var(--ease); }
+.grow-ring.on { width: var(--w); opacity: 1; transform: none; }
+.grow-ring.after.on { margin-left: 6px; }
+.grow-ring.before.on { margin-right: 8px; }
+.toast { position: fixed; left: 50%; bottom: 32px; z-index: 8; padding: 9px 16px; border-radius: 999px; background: var(--desk-fg); color: var(--desk); font-size: 13px; opacity: 0; transform: translate(-50%, 16px); pointer-events: none; transition: opacity calc(200ms * var(--slow)) var(--ease), transform calc(300ms * var(--slow)) var(--ease); }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* references */
+.refs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; max-width: 900px; }
+.refs figure { margin: 0; cursor: zoom-in; }
+.refs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 18px; display: block; }
+.refs figcaption { font-size: 12px; color: var(--desk-fg2); margin: 8px 0 0 4px; }
+.foot { font-size: 12px; color: var(--desk-fg2); margin-top: 12px; }
+.lb { position: fixed; inset: 0; z-index: 9; background: rgba(0,0,0,.72); display: grid; place-items: center; opacity: 0; pointer-events: none; transition: opacity calc(200ms * var(--slow)); cursor: zoom-out; }
+.lb.on { opacity: 1; pointer-events: auto; }
+.lb img { max-width: min(88vw, 900px); max-height: 88vh; border-radius: 18px; transform: scale(.94); transition: transform calc(300ms * var(--slow)) var(--ease); }
+.lb.on img { transform: none; }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>浮墨 · 手绘加载</h1>
+  <div class="opts">
+    <div class="sws" id="sws"><span>强调色</span>
+      <button class="sw" data-acc="" aria-pressed="true" aria-label="默认" style="background: var(--acc0)"></button>
+      <button class="sw" data-acc="#007AFF" aria-pressed="false" aria-label="蓝" style="background: #007AFF"></button>
+      <button class="sw" data-acc="#CB30E0" aria-pressed="false" aria-label="紫" style="background: #CB30E0"></button>
+      <button class="sw" data-acc="#34C759" aria-pressed="false" aria-label="绿" style="background: #34C759"></button>
+    </div>
+    <button class="opt" data-opt="light" aria-pressed="false"><i></i>浅色</button>
+    <button class="opt" data-opt="slow" aria-pressed="false"><i></i>慢放 5×</button>
+  </div>
+</div>
+
+<main>
+  <h2>三套和切换中</h2>
+  <div class="cmp" id="cmp"></div>
+
+  <h2>放进界面</h2>
+  <div id="scenes"></div>
+
+  <h2>参考图</h2>
+  <div class="refs" id="refs"></div>
+  <p class="foot">参考图用 gpt-image-2 生成，只用来定风格；上面的动画全是 SVG 路径，逐帧计算。</p>
+</main>
+
+<div class="lb" id="lb"><img alt=""></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var TAU = Math.PI * 2, BOIL = 1000 / 12;
+  // 逐格 and the accent touch are decided: always on.
+  var S = { slow: 1, step: true, acc: true };
+  var reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  var ACC = "var(--acc)", INK = "currentColor";
+
+  // ---------- helpers ----------
+  function hsh(i, s) {
+    var x = Math.imul((i | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((s | 0) + 0x632be5ab, 0xc2b2ae35);
+    x ^= x >>> 15; x = Math.imul(x, 0x2c1b3c6d); x ^= x >>> 12; x = Math.imul(x, 0x297a2d39); x ^= x >>> 15;
+    return (x >>> 0) / 4294967295 * 2 - 1;
+  }
+  // Periodic value noise: x in knots, repeats every `period` knots.
+  function vn(x, period, seed) {
+    var i = Math.floor(x), fr = x - i, k = fr * fr * (3 - 2 * fr);
+    var a = hsh(((i % period) + period) % period, seed), b = hsh((((i + 1) % period) + period) % period, seed);
+    return a + (b - a) * k;
+  }
+  function f(v) { return (Math.round(v * 100) / 100).toString(); }
+  function pt(p) { return f(p[0]) + " " + f(p[1]); }
+  function poly(pts) { return "M" + pts.map(pt).join("L"); }
+  // A filled stroke around a centre line with a half width per point; round caps where asked.
+  function ribbon(pts, ws, capStart, capEnd) {
+    var n = pts.length, L = [], R = [], i;
+    for (i = 0; i < n; i++) {
+      var a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+      var tx = b[0] - a[0], ty = b[1] - a[1], len = Math.hypot(tx, ty) || 1;
+      tx /= len; ty /= len;
+      L.push([pts[i][0] - ty * ws[i], pts[i][1] + tx * ws[i]]);
+      R.push([pts[i][0] + ty * ws[i], pts[i][1] - tx * ws[i]]);
+    }
+    var d = "M" + L.map(pt).join("L"), we = ws[n - 1], w0 = ws[0];
+    d += capEnd ? "A" + f(we) + " " + f(we) + " 0 0 0 " + pt(R[n - 1]) : "L" + pt(R[n - 1]);
+    for (i = n - 2; i >= 0; i--) d += "L" + pt(R[i]);
+    if (capStart) d += "A" + f(w0) + " " + f(w0) + " 0 0 0 " + pt(L[0]);
+    return d + "Z";
+  }
+  // Closed smooth outline through points (Catmull-Rom).
+  function blob(pts) {
+    var n = pts.length, d = "M" + pt(pts[0]);
+    for (var i = 0; i < n; i++) {
+      var p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+      d += "C" + pt([p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6]) + " " +
+        pt([p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6]) + " " + pt(p2);
+    }
+    return d + "Z";
+  }
+  function line(a, b, w, op) {
+    return '<path d="' + poly([a, b]) + '" fill="none" stroke="currentColor" stroke-width="' + w + '" stroke-linecap="round"' + (op < 1 ? ' opacity="' + f(op) + '"' : "") + "/>";
+  }
+
+  // ---------- 现状: turning ring, and 浮墨's brush stroke for pages ----------
+  // A size table only has some sizes; sizes in between (14dp) take the straight line between the two nearest.
+  function byCls(table, cls) {
+    if (table[cls] !== undefined) return table[cls];
+    var keys = Object.keys(table).map(Number).sort(function (x, y) { return x - y; });
+    var lo = keys[0], hi = keys[keys.length - 1];
+    keys.forEach(function (k) { if (k <= cls && k > lo) lo = k; if (k >= cls && k < hi) hi = k; });
+    return hi === lo ? table[lo] : table[lo] + (table[hi] - table[lo]) * (cls - lo) / (hi - lo);
+  }
+  function brushPath(t, thick) {
+    thick = thick || 1;
+    var mid = t / 1300 * 2 * Math.PI, sweep = (190 - 115 * Math.cos(t / 2000 * 2 * Math.PI)) * Math.PI / 180, start = mid - sweep / 2;
+    var N = 48, out = [], inn = [];
+    for (var k = 0; k <= N; k++) {
+      var u = k / N, a = start + sweep * u;
+      var r = 9 + 0.3 * Math.sin(2 * a + t * 0.0009) + 0.12 * Math.sin(3 * a - t * 0.0013) + 0.7 * (u - 0.5);
+      var w = thick * (0.32 + 0.85 * Math.sin(Math.PI * Math.min(1, u * 0.66 + 0.02))) * (1 + 0.06 * Math.sin(6 * a));
+      if (u > 0.92) w *= Math.sqrt(Math.max(0, (1 - u) / 0.08)) * 0.8 + 0.2;
+      out.push((12 + (r + w) * Math.cos(a)).toFixed(2) + " " + (12 + (r + w) * Math.sin(a)).toFixed(2));
+      inn.push((12 + (r - w) * Math.cos(a)).toFixed(2) + " " + (12 + (r - w) * Math.sin(a)).toFixed(2));
+    }
+    return "M" + out.concat(inn.reverse()).join("L") + "Z";
+  }
+  function drawNow(c) {
+    if (c.cls >= 36) return '<path fill="currentColor" d="' + brushPath(c.raw) + '"/>';
+    var sw = 1.5 * 24 / c.cls, r = 12 - sw / 2, rot = (c.raw % 900) / 900 * 360;
+    var a0 = Math.PI / 4, a1 = a0 + 1.5 * Math.PI;
+    return '<g transform="rotate(' + f(rot) + ' 12 12)"><path fill="none" stroke="currentColor" stroke-width="' + sw + '" d="M' +
+      pt([12 + r * Math.cos(a0), 12 + r * Math.sin(a0)]) + "A" + f(r) + " " + f(r) + " 0 1 1 " + pt([12 + r * Math.cos(a1), 12 + r * Math.sin(a1)]) + '"/></g>';
+  }
+
+  // ---------- A 墨圈: one felt-pen stroke, thick at the head with a clay dot, line boil ----------
+  var A_W = { 12: 1.6, 16: 1.4, 18: 1.35, 24: 1.2, 44: 1.05 };
+  function drawA(c) {
+    var W = byCls(A_W, c.cls), page = c.cls === 44, t = c.t;
+    var head = t / 1100 * TAU, sweep = (272 + 26 * Math.sin(t / 1900 * TAU)) * Math.PI / 180;
+    function rad(a) { var q = a / TAU; return 8.3 + 0.42 * vn(q * 5, 5, c.seed) + 0.2 * vn(q * 11, 11, c.seed + 11); }
+    var N = 44, pts = [], ws = [];
+    for (var k = 0; k <= N; k++) {
+      var u = k / N, a = head - sweep * (1 - u), r = rad(a);
+      var g = Math.min(1, u / 0.62), s = g * g * (3 - 2 * g);
+      ws.push(W * (0.1 + 0.9 * s) * (1 + (page ? 0.24 : 0.12) * vn(u * 23, 23, c.seed + 5)));
+      pts.push([12 + r * Math.cos(a), 12 + r * Math.sin(a)]);
+    }
+    var ha = head + 0.06, hr = rad(ha);
+    return '<path fill="currentColor" d="' + ribbon(pts, ws, false, true) + '"/>' +
+      '<circle cx="' + f(12 + hr * Math.cos(ha)) + '" cy="' + f(12 + hr * Math.sin(ha)) + '" r="' + f(W * 1.3) + '" fill="' + (c.acc ? ACC : INK) + '"/>';
+  }
+
+  // ---------- B 铅笔: a looping scribble that fades at the tail; the page size adds the pencil ----------
+  // Page size: [ring radius, curl radius, curl turns, stroke width]
+  var B_GEO = [6.6, 1.75, 8, 1.0];
+  var B_SW = { 12: 2.8, 16: 2.3, 18: 2.2, 24: 1.8 };
+  function inOut(x) { return x < 0.5 ? 2 * x * x : 1 - 2 * (1 - x) * (1 - x); }
+  // Small sizes: the pen draws one wobbly lap a little past the start, the tail rubs it out, the next lap begins before it is gone.
+  function drawBSmall(c) {
+    var P = 1500, life = 1.45, n = Math.floor(c.t / P), out = "";
+    for (var lap = n - 1; lap <= n; lap++) {
+      var age = (c.t - lap * P) / (life * P);
+      if (age <= 0 || age >= 1) continue;
+      var hd = inOut(Math.min(1, age / 0.6)), tl = inOut(Math.max(0, (age - 0.4) / 0.6));
+      if (hd - tl < 0.005) continue;
+      var a0 = lap * 2.4, pts = [], M = Math.max(4, Math.ceil((hd - tl) * 40));
+      for (var k = 0; k <= M; k++) {
+        var s = tl + (hd - tl) * k / M, th = a0 + s * TAU * 1.08;
+        var r = 8.2 - 1.0 * s + 0.55 * vn(s * 5, 997, lap * 13) + 0.12 * vn(s * 14, 997, c.seed);
+        pts.push([12 + r * Math.cos(th), 12 + r * Math.sin(th)]);
+      }
+      out += '<path fill="none" stroke="currentColor" stroke-width="' + byCls(B_SW, c.cls) + '" stroke-linecap="round" stroke-linejoin="round" d="' + poly(pts) + '"/>';
+    }
+    return out;
+  }
+  function bPoint(th, g, cx, cy, seed) {
+    var q = th / TAU * 9;
+    return [cx + g[0] * Math.cos(th) + g[1] * Math.cos(-g[2] * th) + 0.16 * vn(q, 9, seed),
+      cy + g[0] * Math.sin(th) + g[1] * Math.sin(-g[2] * th) + 0.16 * vn(q, 9, seed + 3)];
+  }
+  function pencil(tip, c) {
+    var a = -52 + 5 * Math.sin(c.t / 700 * TAU), body = c.acc ? ACC : "var(--bg)";
+    function P(x, y, i) { return f(x + 0.09 * hsh(i, c.seed + 77)) + " " + f(y + 0.09 * hsh(i + 50, c.seed + 77)); }
+    var scal = P(2.5, 1.45, 4) + "L" + P(2.1, 0.95, 5) + "L" + P(2.6, 0.48, 6) + "L" + P(2.1, 0, 7) + "L" + P(2.6, -0.48, 8) + "L" + P(2.1, -0.95, 9) + "L" + P(2.5, -1.45, 1);
+    return '<g transform="translate(' + pt(tip) + ") rotate(" + f(a) + ') scale(0.75)" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round" stroke-linecap="round">' +
+      '<path fill="' + body + '" d="M' + P(2.5, -1.45, 1) + "L" + P(8.4, -1.45, 2) + "L" + P(8.4, 1.45, 3) + "L" + scal + 'Z"/>' +
+      '<path fill="var(--oat)" d="M' + P(0, 0, 10) + "L" + scal + 'Z"/>' +
+      '<path fill="currentColor" d="M' + P(0, 0, 10) + "L" + P(0.95, -0.55, 11) + "L" + P(0.95, 0.55, 12) + 'Z"/>' +
+      '<path fill="' + body + '" d="M' + P(8.4, -1.45, 2) + "L" + P(9.9, -1.45, 13) + "Q" + P(10.45, 0, 14) + " " + P(9.9, 1.45, 15) + "L" + P(8.4, 1.45, 3) + 'Z"/>' +
+      '<path fill="none" d="M' + P(8.85, -1.45, 16) + "L" + P(8.85, 1.45, 17) + "M" + P(9.35, -1.45, 18) + "L" + P(9.35, 1.45, 19) + '"/></g>';
+  }
+  function drawB(c) {
+    if (c.cls !== 44) return drawBSmall(c);
+    var g = B_GEO, t = c.t, cx = 10.8, cy = 13.2, head = t / 1700 * TAU, span = 1.6 * Math.PI;
+    var SEG = 9, per = 16, out = "";
+    for (var s = 0; s < SEG; s++) {
+      var pts = [];
+      for (var k = 0; k <= per; k++) pts.push(bPoint(head - span * (1 - (s + k / per) / SEG), g, cx, cy, c.seed));
+      out += '<path fill="none" stroke="currentColor" stroke-width="' + g[3] + '" stroke-linecap="' + (s === SEG - 1 ? "round" : "butt") +
+        '" stroke-linejoin="round" opacity="' + f(Math.pow((s + 1) / SEG, 1.6)) + '" d="' + poly(pts) + '"/>';
+    }
+    return out + pencil(bPoint(head, g, cx, cy, c.seed), c);
+  }
+
+  // ---------- C 跳点: three ink blobs bounce in turn with squash and stretch ----------
+  var C_R = { 12: 3.1, 16: 2.9, 18: 2.9, 24: 2.7, 44: 2.45 };
+  function drawC(c) {
+    var r = byCls(C_R, c.cls), page = c.cls === 44, t = c.t, gap = page ? 6.6 : 7;
+    var ground = page ? 15.6 : 15.2, H = page ? 7.2 : 6.2, P = 1050, J = 0.44, back = "", front = "";
+    for (var i = 0; i < 3; i++) {
+      var cx = 12 + (i - 1) * gap, ph = (((t / P - i * 0.12) % 1) + 1) % 1;
+      var lift = 0, sx = 1, sy = 1, rising = 0, impact = 0, s;
+      if (ph < J) {
+        var q = ph / J, v = Math.abs(1 - 2 * q);
+        lift = 4 * q * (1 - q); sy = 1 + 0.26 * v; sx = 1 - 0.12 * v;
+        rising = q < 0.4 ? 1 - q / 0.4 : 0;
+      } else if (ph < J + 0.12) {
+        s = Math.sin(Math.PI * (ph - J) / 0.12); sy = 1 - 0.34 * s; sx = 1 + 0.3 * s; impact = s;
+      } else if (ph > 0.9) {
+        s = Math.sin(Math.PI * (ph - 0.9) / 0.1); sy = 1 - 0.14 * s; sx = 1 + 0.12 * s;
+      }
+      var bottom = ground - H * lift, cy = bottom - r * sy, pts = [];
+      for (var k = 0; k < 16; k++) {
+        var a = k / 16 * TAU, rr = r * (1 + 0.07 * vn(k / 16 * 6, 6, c.seed + i * 31));
+        pts.push([cx + rr * sx * Math.cos(a), cy + rr * sy * Math.sin(a)]);
+      }
+      var mid = i === 1 && c.acc;
+      front += '<path d="' + blob(pts) + '" fill="' + (mid ? ACC : INK) + '"' +
+        (mid && c.cls >= 24 ? ' stroke="currentColor" stroke-width="' + (page ? 0.55 : 0.7) + '"' : "") + "/>";
+      if (page) {
+        back += '<ellipse cx="' + f(cx) + '" cy="' + f(ground + 1.3) + '" rx="' + f(r * (1.05 - 0.45 * lift)) + '" ry="0.5" fill="currentColor" opacity="' + f(0.22 - 0.1 * lift) + '"/>';
+        if (rising > 0.05) {
+          back += line([cx - 0.75, bottom + 0.9], [cx - 0.75, bottom + 0.9 + 1.7 * rising], 0.5, rising) +
+            line([cx + 0.75, bottom + 0.9], [cx + 0.75, bottom + 0.9 + 1.7 * rising], 0.5, rising);
+        }
+        if (impact > 0.15) {
+          [-90, -125, -55].forEach(function (deg) {
+            var ar = deg * Math.PI / 180, ca = Math.cos(ar), sa = Math.sin(ar);
+            var p0 = [cx + (r * sx + 0.9) * ca, cy + (r * sy + 0.9) * sa];
+            back += line(p0, [p0[0] + 1.5 * impact * ca, p0[1] + 1.5 * impact * sa], 0.5, 1);
+          });
+        }
+      }
+    }
+    return back + front;
+  }
+
+  // ---------- D 光芒: seven teardrop strokes; the clay one goes round ----------
+  var D_W = { 12: 1.55, 16: 1.4, 18: 1.35, 24: 1.2, 44: 1.05 };
+  function drawD(c) {
+    var n = 7, W = byCls(D_W, c.cls), page = c.cls === 44, t = c.t;
+    var pos = t / (2 * BOIL), r0 = page ? 3.3 : 2.7, out = "", headAng = 0, headEnd = 0;
+    for (var i = 0; i < n; i++) {
+      var d = (((pos - i) % n) + n) % n, g = Math.max(0, 1 - d / 2.4), head = d < 1;
+      var ang = -Math.PI / 2 + i * TAU / n + 0.07 * hsh(i, 7) + 0.035 * hsh(i, c.seed);
+      var len = (page ? 4.8 : 5.0) * (0.92 + 0.1 * hsh(i, 13)) * (1 + 0.32 * g);
+      var bend = 0.35 * hsh(i, 21), ca = Math.cos(ang), sa = Math.sin(ang), pts = [], ws = [];
+      for (var k = 0; k <= 9; k++) {
+        var u = k / 9, rr = r0 + len * u, off = bend * Math.sin(Math.PI * u);
+        pts.push([12 + rr * ca - off * sa, 12 + rr * sa + off * ca]);
+        ws.push(W * (0.2 + 0.8 * Math.pow(u, 0.6)) * (1 + 0.1 * vn(u * 6, 6, c.seed + i * 17)));
+      }
+      if (head) { headAng = ang; headEnd = r0 + len; }
+      var op = c.acc ? 1 : 0.32 + 0.68 * g;
+      out += '<path d="' + ribbon(pts, ws, false, true) + '" fill="' + (head && c.acc ? ACC : INK) + '"' + (op < 1 ? ' opacity="' + f(op) + '"' : "") + "/>";
+    }
+    if (page) {
+      var fr = pos % 1, grow = 0.5 + 0.5 * Math.sin(Math.PI * fr);
+      [0.5, 0.74].forEach(function (da, j) {
+        var ar = headAng + da, ca = Math.cos(ar), sa = Math.sin(ar), r1 = headEnd + 1.1 + j * 0.3;
+        out += line([12 + r1 * ca, 12 + r1 * sa], [12 + (r1 + 1.3 * grow) * ca, 12 + (r1 + 1.3 * grow) * sa], 0.55, 1);
+      });
+    }
+    return out;
+  }
+
+  // ---------- 切换中: the page brush stroke shrunk, thickened so its widest part is about 1.75dp like the old ring; turns smoothly ----------
+  function drawBusy(c) {
+    return '<path fill="currentColor" d="' + brushPath(c.raw, 0.875 * 24 / c.cls / 1.17) + '"/>';
+  }
+
+  var DRAW = { now: drawNow, a: drawA, b: drawB, c: drawC, d: drawD, busy: drawBusy };
+
+  // ---------- markup ----------
+  function L(cls, px, set, color) {
+    return '<svg class="ld" data-set="' + set + '" data-cls="' + cls + '" viewBox="0 0 24 24" width="' + px + '" height="' + px + '"' +
+      (color ? ' style="color:' + color + '"' : "") + ' role="img" aria-label="加载中"></svg>';
+  }
+  var IC = {
+    refresh: "M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
+    down: "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z",
+    back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z",
+    chev: "M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"
+  };
+  function icon(name, cls) { return '<svg class="ico' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24"><path d="' + IC[name] + '"/></svg>'; }
+  var FG3 = "var(--fg3)", ACCENT = "var(--acc)";
+
+  var ROWS = [["a", "A 墨圈"], ["c", "C 跳点"], ["d", "D 光芒"], ["busy", "切换中"], ["now", "现状"]], SIZES = [12, 14, 16, 18, 24];
+  var cmp = '<div class="hd"></div>' + SIZES.map(function (s) { return '<div class="hd">' + s + "</div>"; }).join("") + '<div class="hd">16 放大</div>';
+  ROWS.forEach(function (r) {
+    var color = r[0] === "busy" ? ACCENT : "";
+    cmp += '<div class="cell name">' + r[1] + "</div>";
+    SIZES.forEach(function (s) { cmp += '<div class="cell">' + (r[0] !== "busy" || s === 14 || s === 16 ? L(s, s, r[0], color) : "") + "</div>"; });
+    cmp += '<div class="cell big">' + L(16, 96, r[0], color) + "</div>";
+  });
+  document.getElementById("cmp").innerHTML = cmp;
+
+  function tile(cap, body) { return '<div class="scene"><div class="cap">' + cap + "</div>" + body + "</div>"; }
+  function group(name, tiles) { return '<section class="grp"><h3>' + name + '</h3><div class="scenes">' + tiles.join("") + "</div></section>"; }
+  function grow(id, px, ring, side) { return '<span class="grow-ring on ' + side + '" id="' + id + '" style="--w:' + px + 'px">' + ring + "</span>"; }
+  var thumb = '<svg class="thumb" viewBox="0 0 220 146" preserveAspectRatio="none"><rect width="220" height="146" fill="#4A5966"/><circle cx="160" cy="44" r="18" fill="#D9A066"/>' +
+    '<path d="M0 146V96l46-38 40 30 34-24 54 46 46-26v62z" fill="#2B3540"/><path d="M0 146v-22l60-20 50 18 60-14 50 16v22z" fill="#1E252C"/></svg>';
+
+  var html = group("设置", [
+    tile("连接中 / 重连中 · 12 · C", '<div class="screen">' +
+      '<div class="rowx"><div class="grow"><div class="t">中转服务器</div><div class="mono">wss://relay.example.com</div></div><div class="inl">' + L(12, 12, "c") + "连接中</div></div>" +
+      '<div class="rowx"><div class="grow"><div class="t">中转服务器</div><div class="mono">wss://relay2.example.com</div></div><div class="inl">' + L(12, 12, "c") + "重连中 3s</div></div></div>"),
+    tile("检查更新 · 16 · C", '<div class="screen"><div class="rowx tap" id="upd"><div class="grow"><div class="t">检查更新</div><div class="sub" id="updSub">正在检查</div></div>' +
+      '<div class="slot"><div class="swap off" id="updIco">' + icon("refresh") + '</div><div class="swap" id="updSpin">' + L(16, 16, "c") + "</div></div></div></div>"),
+    tile("正在校验 · 16 · C", '<div class="screen"><div class="rowx"><div class="grow"><div class="t">1.5.0</div><div class="sub">已下载 18.2 MB</div></div><div class="inl" style="font-size:13px;gap:8px">' + L(16, 16, "c") + "正在校验</div></div></div>")
+  ]);
+  html += group("目标机", [
+    tile("目标机列表 · 正在连接 / 正在重连 · 12 · C", '<div class="screen">' +
+      '<div class="line">' + L(12, 12, "c") + "正在连接 relay.example.com</div>" +
+      '<div class="line">' + L(12, 12, "c") + "relay2.example.com 正在重连，3 秒后重试</div></div>"),
+    tile("目标机列表 · 第一次读取 · 16 · D", '<div class="screen"><div class="sect">目标机</div><div class="rowx">' + L(16, 16, "d", FG3) + "</div></div>"),
+    tile("目标机切换器 · 连接中 · 12 · C", '<div class="screen">' +
+      '<div class="rowx"><span class="glyph"><i></i></span><span class="mono host">relay.example.com</span></div>' +
+      '<div class="rowx"><span class="glyph">' + L(12, 12, "c") + '</span><span class="mono host">relay2.example.com</span></div></div>')
+  ]);
+  html += group("扫码", [
+    tile("相机上 · 正在配对 · 12 · C", '<div class="screen cam"><div class="vf"><i></i><i></i><i></i><i></i></div><div class="inl">' + L(12, 12, "c") + "正在配对</div></div>"),
+    tile("配对页 · 正在配对 · 12 · C", '<div class="screen center"><div class="inl">' + L(12, 12, "c") + "正在配对</div></div>")
+  ]);
+  html += group("会话列表", [
+    tile("正在连接目标机 / 正在读取会话 · 16 · C", '<div class="screen">' +
+      '<div class="rowx lbl">' + L(16, 16, "c", FG3) + "正在连接目标机</div>" +
+      '<div class="rowx lbl">' + L(16, 16, "c", FG3) + "正在读取会话</div></div>"),
+    tile("运行中的子代理 · 12 · A", '<div class="screen">' +
+      '<div class="sess tap" data-todo><div class="t">clauderc 协议</div><div class="sub">main · 3 分钟前</div></div>' +
+      '<div class="agent">' + L(12, 12, "a", FG3) + '<span class="d">整理协议字段</span><span class="ty">Explore</span></div>' +
+      '<div class="agent">' + L(12, 12, "a", FG3) + '<span class="d">检查 Compose 测试</span><span class="ty">general-purpose</span></div></div>'),
+    tile("切换分支面板（会话列表、Git 页） · 16 · D", '<div class="screen sheetpane"><div class="sh-h">clauderc-app 的分支</div><div class="sh-s">点分支只看它上面的会话</div>' +
+      '<div class="mi"><span>全部分支</span><span class="sub">6 个会话</span></div><div class="rowx">' + L(16, 16, "d", FG3) + "</div></div>")
+  ]);
+  html += group("聊天页", [
+    tile("加载更早消息 · 14 · D", '<div class="screen chat"><div class="more">' + L(14, 14, "d", FG3) + "</div>" +
+      '<div class="msg me">时间字段为什么用 OffsetDateTime？</div><div class="msg">协议里的时间带时区偏移和微秒，Instant.parse 认不了偏移。</div></div>'),
+    tile("读模型列表 · 14 · D", '<div class="screen"><div class="sect">模型</div><div class="rowx chips"><span class="chip">Opus</span>' + L(14, 14, "d", FG3) + "</div></div>"),
+    tile("工具调用运行中 · 12 · C", '<div class="screen"><div class="toolrow"><span>Bash</span><span class="arg">go test ./internal/agent/...</span>' + L(12, 12, "c", FG3) + "</div></div>"),
+    tile("多个工具合成一行 · 12 · C", '<div class="screen"><div class="toolrow tap" data-todo><span>Read</span><span class="arg">3 次</span>' + L(12, 12, "c", FG3) + icon("chev", "chev") + "</div></div>"),
+    tile("子代理调用 · 12 · A", '<div class="screen"><div class="toolrow tap" data-todo><span>子代理</span><span class="arg">整理协议字段</span>' + L(12, 12, "a", FG3) + icon("chev", "chev") + "</div></div>"),
+    tile("正在取全文 · 12 · C", '<div class="screen"><div class="result">ok   clauderc/internal/protocol  0.41s\nok   clauderc/internal/relay     1.92s\n…</div>' +
+      '<div class="inl tmore">' + L(12, 12, "c", FG3) + "正在取全文</div></div>"),
+    tile("灰字提示 · 12 · C", '<div class="screen"><div class="gray">' + L(12, 12, "c", FG3) + '正在唤醒会话</div><div class="gray">' + L(12, 12, "c", FG3) + "正在回溯…</div></div>"),
+    tile("切换中 · 16 · 毛笔", '<div class="screen"><div class="chead">' + icon("back") + '<div class="ctitle"><div class="n">clauderc 协议</div>' +
+      '<button class="modebtn" id="modeBtn">自动模式' + grow("modeRing", 16, L(16, 16, "busy", ACCENT), "after") + "</button></div></div></div>"),
+    tile("文字按钮处理中 · 12 · C", '<div class="screen center"><button class="tbtn" id="trustBtn">' + grow("trustRing", 12, L(12, 12, "c"), "before") + '<span id="trustTxt">正在信任</span></button></div>')
+  ]);
+  html += group("Git 页", [
+    tile("继续加载更早的提交 · 14 · C", '<div class="screen"><div class="cm"><div class="t">补上配对超时提示</div><div class="h">3f2a91c</div></div>' +
+      '<div class="cm"><div class="t">整理协议字段</div><div class="h">b81e07d</div></div><div class="more">' + L(14, 14, "c", FG3) + "继续加载更早的提交</div></div>")
+  ]);
+  html += group("看图", [
+    tile("取原图 12 · 保存 18 · D", '<div class="screen viewer"><div class="top"><button class="round" id="save" aria-label="保存">' +
+      '<span class="swap" id="saveIco">' + icon("down") + '</span><span class="swap off" id="saveSpin">' + L(18, 18, "d") + "</span>" +
+      '<span class="swap tick off" id="saveTick"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button></div>' +
+      '<div class="thumbwrap">' + thumb + '<div class="inl camtext">' + L(12, 12, "d") + "正在取原图</div></div></div>"),
+    tile("没有缩略图 · 24 · D", '<div class="screen viewer"><span class="camtext">' + L(24, 24, "d") + "</span></div>")
+  ]);
+  html += group("不变", [
+    tile("整页 · 44 · 毛笔", '<div class="screen page"><div class="head">' + icon("back") + 'clauderc 协议</div><div class="body">' + L(44, 44, "now") + "</div></div>"),
+    tile("面板 · 36 · 毛笔", '<div class="screen sheetwrap"><div class="sheet">' + L(44, 36, "now") + "</div></div>")
+  ]);
+  document.getElementById("scenes").innerHTML = html;
+
+  var REFS = [["a-loop", "A 墨圈"], ["c-dots", "C 跳点"], ["d-burst", "D 光芒"]];
+  document.getElementById("refs").innerHTML = REFS.map(function (r) {
+    return '<figure data-src="refs/' + r[0] + '.png"><img src="refs/' + r[0] + '.png" alt="' + r[1] + ' 参考图" loading="lazy"><figcaption>' + r[1] + "</figcaption></figure>";
+  }).join("");
+
+  // ---------- interactions ----------
+  var root = document.documentElement;
+  function $(id) { return document.getElementById(id); }
+  document.querySelector(".opts").addEventListener("click", function (e) {
+    var sw = e.target.closest(".sw");
+    if (sw) {
+      document.querySelectorAll(".sw").forEach(function (b) { b.setAttribute("aria-pressed", String(b === sw)); });
+      if (sw.dataset.acc) root.style.setProperty("--acc", sw.dataset.acc); else root.style.removeProperty("--acc");
+      return;
+    }
+    var b = e.target.closest(".opt"); if (!b) return;
+    var on = b.getAttribute("aria-pressed") !== "true";
+    b.setAttribute("aria-pressed", String(on));
+    if (b.dataset.opt === "light") root.dataset.theme = on ? "light" : "dark";
+    if (b.dataset.opt === "slow") { S.slow = on ? 5 : 1; root.style.setProperty("--slow", S.slow); }
+  });
+
+  function swap(el, on) { el.classList.toggle("off", !on); }
+  var upd = "checking", updTimer = 0;
+  function setUpd(state) {
+    upd = state;
+    swap($("updSpin"), state === "checking");
+    swap($("updIco"), state === "found");
+    $("updSub").textContent = state === "checking" ? "正在检查" : "1.5.0 可用";
+  }
+  $("upd").addEventListener("click", function () {
+    clearTimeout(updTimer);
+    if (upd === "checking") { setUpd("found"); return; }
+    setUpd("checking");
+    updTimer = setTimeout(function () { setUpd("found"); }, 2400 * S.slow);
+  });
+
+  var save = "idle";
+  function setSave(state) {
+    save = state;
+    swap($("saveIco"), state === "idle");
+    swap($("saveSpin"), state === "saving");
+    swap($("saveTick"), state === "saved");
+  }
+  $("save").addEventListener("click", function () {
+    if (save === "saving") return;
+    if (save === "saved") { setSave("idle"); return; }
+    setSave("saving");
+    setTimeout(function () { setSave("saved"); }, 1800 * S.slow);
+  });
+
+  $("modeBtn").addEventListener("click", function () { $("modeRing").classList.toggle("on"); });
+  $("trustBtn").addEventListener("click", function () {
+    var on = $("trustRing").classList.toggle("on");
+    $("trustTxt").textContent = on ? "正在信任" : "信任并新建";
+  });
+
+  var toastEl = $("toast"), toastTimer = 0;
+  document.getElementById("scenes").addEventListener("click", function (e) {
+    if (!e.target.closest("[data-todo]")) return;
+    toastEl.textContent = "这一版不改"; toastEl.classList.add("on");
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { toastEl.classList.remove("on"); }, 1600);
+  });
+
+  var lb = $("lb");
+  $("refs").addEventListener("click", function (e) {
+    var fig = e.target.closest("figure"); if (!fig) return;
+    lb.querySelector("img").src = fig.dataset.src; lb.classList.add("on");
+  });
+  lb.addEventListener("click", function () { lb.classList.remove("on"); });
+  addEventListener("keydown", function (e) { if (e.key === "Escape") lb.classList.remove("on"); });
+
+  // ---------- one clock for every loader ----------
+  var insts = Array.from(document.querySelectorAll("svg.ld"));
+  var vt = 0, last = performance.now(), pinned = new URLSearchParams(location.search).get("t");
+  function frame(now) {
+    vt += Math.min(100, now - last) / S.slow; last = now;
+    var raw = pinned !== null ? +pinned * 1000 : reduce.matches ? 1000 : vt, seed = Math.floor(raw / BOIL), tm = S.step ? seed * BOIL : raw, cache = {};
+    for (var i = 0; i < insts.length; i++) {
+      var el = insts[i], set = el.dataset.set, cls = +el.dataset.cls, key = set + cls;
+      var html = cache[key];
+      if (html === undefined) html = cache[key] = DRAW[set]({ t: tm, raw: raw, seed: seed, cls: cls, acc: S.acc });
+      if (el._d !== html) { el.innerHTML = html; el._d = html; }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

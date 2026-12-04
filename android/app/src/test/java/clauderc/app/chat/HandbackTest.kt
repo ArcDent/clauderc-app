@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
+import clauderc.app.data.HandbackRecord
 import clauderc.app.net.ConnectionState
 import clauderc.app.net.NotConnectedException
 import clauderc.app.net.RemoteException
@@ -658,6 +659,58 @@ class HandbackTest {
         assertEquals("这条原话已经处理过了", message(again))
         assertEquals(next.text, draft(next.text))
         assertTrue(drafts.handbacks("m", "s").isEmpty())
+    }
+
+    @Test fun missingSessionFetchesImagesButLeavesTheDraftAloneOnVoid() = runTest(dispatcher) {
+        drafts.set("m", "s", "我的草稿")
+        drafts.putHandback("m", "s", HandbackRecord(pictures.id, "one", pictures.text, pictures.images.orEmpty(), null))
+        relay.fail(Method.CHAT_OPEN, ErrorCode.SESSION_NOT_FOUND)
+        serveImages()
+        answer(HandbackResult.VOID)
+        val (_, vm) = page()
+        eventually { while (drafts.handbacks("m", "s").isNotEmpty()) kotlinx.coroutines.yield() }
+        assertEquals(listOf(ChatHandbackRequest("s", pictures.id, "one")), claims())
+        assertEquals(listOf(Method.CHAT_IMAGE, Method.CHAT_IMAGE, Method.CHAT_HANDBACK), relay.requests.map { it.method }.filter {
+            it == Method.CHAT_IMAGE || it == Method.CHAT_HANDBACK
+        })
+        assertEquals("我的草稿", drafts.draft("m", "s").first())
+        assertTrue(vm.state.value.attachments.isEmpty())
+    }
+
+    @Test fun missingSessionRecoversCachedPicturesBeforeClaimingEvenIfOneIsMissing() = runTest(dispatcher) {
+        val images = pictures.images.orEmpty() + HandbackImage("gone", "image/jpeg")
+        drafts.putHandback("m", "s", HandbackRecord(pictures.id, "one", "", images, null))
+        cache.outbox("m/s").putLocalImages(mapOf("jpg" to WholeImage(jpeg, "image/jpeg")))
+        relay.fail(Method.CHAT_OPEN, ErrorCode.SESSION_NOT_FOUND)
+        relay.on(Method.CHAT_IMAGE) {
+            if (it.decode(ChatImageRequest.serializer()).id != "png") throw RemoteException(ErrorCode.SESSION_NOT_FOUND, "missing")
+            image("image/png", png)
+        }
+        relay.on(Method.CHAT_HANDBACK) {
+            assertEquals(listOf("png", "gone"), relay.sent(Method.CHAT_IMAGE).map { it.decode(ChatImageRequest.serializer()).id })
+            result(HandbackResult.TAKEN)
+        }
+        val (_, vm) = page()
+        eventually { vm.messages.first { it == "图没能找回" } }
+        assertEquals(listOf(ChatHandbackRequest("s", pictures.id, "one")), claims())
+        val attachments = vm.state.value.attachments
+        assertEquals(listOf("jpg", "png"), attachments.map { it.name })
+        assertTrue(attachments.all { it.jpeg.contentEquals(jpeg) })
+        assertTrue(drafts.handbacks("m", "s").isEmpty())
+    }
+
+    @Test fun sessionDisappearingDuringConfirmAsksAgainWithTheSameClaim() = runTest(dispatcher) {
+        var calls = 0
+        relay.on(Method.CHAT_HANDBACK) {
+            if (++calls == 1) throw RemoteException(ErrorCode.SESSION_NOT_FOUND, "missing")
+            result(HandbackResult.VOID)
+        }
+        val (_, vm) = page()
+        eventually { vm.state.first { it.opened } }
+        vm.interrupt()
+        assertEquals("这条原话已经处理过了", message(vm))
+        assertEquals(listOf(claims().first(), claims().first()), claims())
+        assertEquals("", drafts.draft("m", "s").first())
     }
 
     @Test fun oldAgentAndStoppedOrMissingSessionStillPreserveTheOriginalBeforeSending() = runTest(dispatcher) {

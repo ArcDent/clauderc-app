@@ -70,7 +70,9 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 		if h.opts.Waker == nil {
 			return protocol.ChatSendResponse{}, errStopped
 		}
-		h.leaveStoppedInput(target)
+		if !h.leaveStoppedInput(target) {
+			return protocol.ChatSendResponse{}, errSaveHandbacks
+		}
 		if err := h.opts.Waker.Wake(ctx, target.SessionID, h.hold); err != nil {
 			// A Waker failure with a protocol code, such as a working
 			// directory that is gone, tells the phone why.
@@ -320,18 +322,21 @@ func (h *Handler) prepareSend(t *attach.Term, target discovery.Target) error {
 	deadline := clearInputDeadline(v.Text())
 	box, _ := inputBox(v.Text())
 	clear := t
-	matching := h.leaveInput(target, box, false)
-	if matching {
+	offer, saved := h.leaveInput(target, box)
+	if !saved {
+		return errSaveHandbacks
+	}
+	if offer != nil {
 		// If the original is cleared, keep its offer even if the send is canceled.
 		var cancel context.CancelFunc
 		clear, cancel = t.Detached(time.Until(deadline))
 		defer cancel()
 	}
 	if !clearInput(clear, deadline, nil) {
+		if offer != nil && !h.handbacks.undoLeft(target.ID, offer) {
+			return errSaveHandbacks
+		}
 		return errInputNotCleared
-	}
-	if matching {
-		h.leaveInput(target, box, true)
 	}
 	return nil
 }

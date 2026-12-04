@@ -189,6 +189,7 @@ class UpdateController(
     private var activeJob: Job? = null
     private var resumed = false
     private var awaitingPermissionDeparture = false
+    private var staleRelease = false
     private var pendingApk: PendingApk? = null
     private var verifiedUpdate = pendingUpdateStore.loadVerified()
     private val activeDownloads = mutableSetOf<File>()
@@ -314,7 +315,12 @@ class UpdateController(
     private fun startDownloadOrRequestPermission() {
         val release = synchronized(lock) {
             if (_state.value.isBusy) return
-            _state.value.release ?: return
+            val current = _state.value.release ?: return
+            if (staleRelease) {
+                startCheck(host.installedVersionCode() + 1L)
+                return
+            }
+            current
         }
         if (!host.canRequestPackageInstalls()) {
             requestInstallPermission(release)
@@ -471,6 +477,7 @@ class UpdateController(
         if (replaced != null) discardVerified(replaced)
         synchronized(lock) {
             if (generation != token) return
+            staleRelease = false
             if (downloadMinVersion == null || info.versionCode < downloadMinVersion) {
                 _state.update { it.copy(phase = UpdatePhase.Available, release = info, progress = 0f, banner = null) }
                 return
@@ -585,6 +592,7 @@ class UpdateController(
             val actual = withContext(ioDispatcher) { sha256Hex(apkFile) }
             if (expected == null || !actual.equals(expected, ignoreCase = true)) {
                 if (fromCache && expected != null) {
+                    markReleaseStale(token)
                     apkFile.parentFile?.deleteRecursively()
                     clearPendingApk(apkFile)
                     return false
@@ -601,6 +609,7 @@ class UpdateController(
             when (result) {
                 ApkVerifyResult.InvalidPackage -> { failBadHash(token, apkFile); return true }
                 ApkVerifyResult.SignatureMismatch -> {
+                    markReleaseStale(token)
                     apkFile.parentFile?.deleteRecursively()
                     clearPendingApk(apkFile)
                     showBanner(
@@ -660,7 +669,10 @@ class UpdateController(
             val valid = try { sha256Hex(file).equals(saved.sha256, ignoreCase = true) } catch (_: IOException) { false }
             if (!valid) {
                 discardVerified(saved)
-                if (redownloadIfInvalid) return@withContext null
+                if (redownloadIfInvalid) {
+                    markReleaseStale(token)
+                    return@withContext null
+                }
                 showBadHash(token)
             }
             valid
@@ -709,7 +721,12 @@ class UpdateController(
     }
 
     private fun showBadHash(token: Int) {
+        markReleaseStale(token)
         showBanner(token, UpdatePhase.BadHash, "安装包校验不过，已删除", UpdateBannerAction.Redownload, keepRelease = true)
+    }
+
+    private fun markReleaseStale(token: Int): Unit = synchronized(lock) {
+        if (generation == token) staleRelease = true
     }
 
     private inline fun updateIfCurrent(token: Int, transform: (UpdateState) -> UpdateState): Boolean = synchronized(lock) {

@@ -354,6 +354,27 @@ class GitScreenTest {
         assertEquals(listOf(GitOp.Switch("free")), requested)
     }
 
+    @Test fun branchSheetClosesWhenTheMachineChanges() {
+        var machineId by mutableStateOf("m-1")
+        val uncached = base.copy(tab = GitTab.Status)
+        var state by mutableStateOf(uncached.copy(branches = GitBranchesResponse("dev", listOf("dev"))))
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                GitScreen(state, GitActions(), currentMachineId = machineId)
+            }
+        }
+        compose.onNodeWithText("dev").performClick()
+        val sheet = compose.onNodeWithText("切换分支")
+        sheet.assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(branches = GitBranchesResponse("dev", listOf("dev", "main"))) }
+        compose.onNodeWithText("main").assertIsDisplayed()
+        compose.runOnIdle {
+            machineId = "m-2"
+            state = uncached
+        }
+        sheet.assertDoesNotExist()
+    }
+
     @Test fun pullResultIsShownOnceInCommitAndDiffPanelsOpenedFromGitTab() {
         val commit = commits(1).single()
         val path = "changed.txt"

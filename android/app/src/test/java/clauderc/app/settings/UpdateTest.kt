@@ -618,6 +618,76 @@ class UpdateTest {
         }
     }
 
+    @Test fun failedRecheckAfterBadApkChecksAgainBeforeDownloading() = runBlocking {
+        val latestPath = "/repos/ArcDent/clauderc-app/releases/latest"
+        val apkPath = "/releases/download/v1.3.7/clauderc-1.3.7.apk"
+        val badApk = apkAssetJson(digest = "sha256:${"0".repeat(64)}")
+        val host = FakeHost()
+        val c = controller(host)
+        server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = badApk)).build())
+        server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        c.check()
+        c.awaitState { it.phase == UpdatePhase.Available }
+        c.download()
+        c.awaitState { it.phase == UpdatePhase.BadHash }
+        assertEquals(latestPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+        assertEquals(apkPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+
+        server.enqueue(MockResponse.Builder().code(502).build())
+        c.onBannerAction()
+        val failed = c.awaitState { it.phase == UpdatePhase.Available && it.banner != null }
+        assertEquals("GitHub 暂时不可用", failed.banner?.message)
+        assertEquals(latestPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+        assertEquals(3, server.requestCount)
+        assertTrue(host.installedApks.isEmpty())
+
+        server.enqueue(MockResponse.Builder().body(releaseJson()).build())
+        server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+        c.dismissBanner()
+        c.download()
+        assertEquals(latestPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+        assertEquals(apkPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+        c.awaitState { it.phase == UpdatePhase.Available }
+        assertTrue(host.installedApks.single().readBytes().contentEquals(apkBytes))
+
+        c.download()
+        c.awaitState { it.phase == UpdatePhase.Available && host.installedApks.size == 2 }
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test fun badSignatureAndInvalidPackageAlsoRecheckBeforeDownloading() = runBlocking {
+        val latestPath = "/repos/ArcDent/clauderc-app/releases/latest"
+        val apkPath = "/releases/download/v1.3.7/clauderc-1.3.7.apk"
+        for ((result, phase, digest) in listOf(
+            Triple(ApkVerifyResult.SignatureMismatch, UpdatePhase.BadSig, "sha256:$apkSha256"),
+            Triple(ApkVerifyResult.InvalidPackage, UpdatePhase.BadHash, "sha256:$apkSha256"),
+            Triple(ApkVerifyResult.Ok, UpdatePhase.BadHash, null),
+        )) {
+            val c = controller(verifier = { _, _ -> result })
+            server.enqueue(MockResponse.Builder().body(releaseJson(assetsJson = apkAssetJson(digest = digest))).build())
+            server.enqueue(MockResponse.Builder().body(String(apkBytes)).build())
+            c.check()
+            c.awaitState { it.phase == UpdatePhase.Available }
+            c.download()
+            c.awaitState { it.phase == phase }
+            assertEquals(latestPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+            assertEquals(apkPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+
+            server.enqueue(MockResponse.Builder().code(502).build())
+            c.check()
+            c.awaitState { it.phase == UpdatePhase.Available && it.banner != null }
+            assertEquals(latestPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+
+            server.enqueue(MockResponse.Builder().code(502).build())
+            c.dismissBanner()
+            c.download()
+            assertEquals(latestPath, server.takeRequest(5, TimeUnit.SECONDS)?.target)
+            val failed = c.awaitState { it.phase == UpdatePhase.Available && it.banner != null }
+            assertEquals("GitHub 暂时不可用", failed.banner?.message)
+        }
+        assertEquals(12, server.requestCount)
+    }
+
     @Test fun permissionAndVerifiedRecordsCanBeSavedAndClearedIndependently() {
         val store = PrefsPendingUpdateStore(ApplicationProvider.getApplicationContext<Context>())
         val permission = PendingUpdate(1030799L, 12L)

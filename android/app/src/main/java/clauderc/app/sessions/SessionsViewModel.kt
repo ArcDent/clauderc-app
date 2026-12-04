@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -372,6 +373,7 @@ class SessionsViewModel(
 
     /** Directories whose branches have been asked for since the page opened or was last refreshed. */
     private val asked = mutableSetOf<String>()
+    private val retriedBranches = mutableSetOf<String>()
 
     /** Per-directory generation counter so an older git.branches answer never overwrites a newer one. */
     private val branchGen = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
@@ -400,10 +402,17 @@ class SessionsViewModel(
                 relay.call(Method.GIT_BRANCHES, machineId, DirRequest(dir), DirRequest.serializer(), GitBranchesResponse.serializer())
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                if (branchGen[dir]?.get() == gen) branches.update { if (it[dir] == null) it + (dir to null) else it }
+                if (branchGen[dir]?.get() != gen || branches.value[dir] != null) return@launch
+                branches.update { it + (dir to null) }
+                if (dir !in retriedBranches) {
+                    // Let a newer read take over if one starts during the delay.
+                    delay(3_000)
+                    if (branchGen[dir]?.get() == gen && retriedBranches.add(dir)) loadBranches(dir)
+                }
                 return@launch
             }
             if (branchGen[dir]?.get() != gen) return@launch
+            retriedBranches.remove(dir)
             branches.update { it + (dir to b) }
             if (branchRereads.remove(dir) && onPage) _messages.trySend(GitReread)
         }
@@ -511,6 +520,7 @@ class SessionsViewModel(
         refreshing.value = true
         loadUsage()
         asked.clear()
+        retriedBranches.clear()
         gitDirs(fleet.sessions.value[machineId]).forEach { asked += it; loadBranches(it) }
         viewModelScope.launch {
             if (!fleet.refresh(machineId)) _messages.send("刷新失败，检查目标机是否在线")

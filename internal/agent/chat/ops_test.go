@@ -176,6 +176,34 @@ func TestAnswerCustomBeforeTyping(t *testing.T) {
 	}
 }
 
+func TestAnswerChecksAllSelectionsBeforeRight(t *testing.T) {
+	t.Parallel()
+	for _, apple := range []string{"☐", "☒"} {
+		t.Run(apple, func(t *testing.T) {
+			t.Parallel()
+			fruit := func(row string) string {
+				return questionScreen("你喜欢哪些水果？", "1. "+apple+" 苹果", "       苹果", "❯ 2. "+row+" 香蕉", "       香蕉", "3. [ ] 樱桃", "4. [ ] 葡萄", "5. [ ] Type something")
+			}
+			_, _, review := answerScreens()
+			f := newFixture(t, setup{opts: keyScreens(t, fruit("[ ]"), `"$(printf '\r')") cat "$d/1" ;; C) cat "$d/2" ;;`, fruit("☑"), review)})
+			f.blockedOn(t, "ask", "AskUserQuestion", multiSelectInput)
+			res := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{1}}}})
+			want := down + "\r"
+			if apple == "☐" {
+				want += "\x1b[C\r"
+				if res.Error != nil {
+					t.Fatal(res.Error)
+				}
+			} else if res.Error == nil || res.Error.Code != protocol.CodePendingChanged {
+				t.Fatalf("error = %+v", res.Error)
+			}
+			if got := f.keyLog(); got != want {
+				t.Fatalf("keys = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestAnswerQuestions(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -193,7 +221,7 @@ func TestAnswerQuestions(t *testing.T) {
 		opts := stepAttach(t, q1, q2, review)
 		if c.name == "multi select" {
 			fruit := func(row string) string { return questionScreen("你喜欢哪些水果？", row) }
-			opts = keyScreens(t, fruit("❯ 1. [ ] 苹果"), `B|C) n=$((${n:-0}+1)); cat "$d/$n" ;;`, fruit("❯ 2. [ ] 香蕉"), fruit("❯ 3. [ ] 樱桃"), fruit("❯ 4. [ ] 葡萄"), review)
+			opts = keyScreens(t, fruit("❯ 1. [ ] 苹果"), `B|"$(printf '\r')"|C) n=$((${n:-0}+1)); [ ! -f "$d/$n" ] || cat "$d/$n" ;;`, fruit("❯ 2. [ ] 香蕉"), fruit("❯ 2. [✔] 香蕉"), fruit("❯ 3. [ ] 樱桃"), fruit("❯ 4. [ ] 葡萄"), fruit("1. [ ] 苹果\n2. [✔] 香蕉\n3. [ ] 樱桃\n❯ 4. [✔] 葡萄\n5. [ ] Type something"), review)
 		}
 		f := newFixture(t, setup{opts: opts})
 		f.blockedOn(t, "toolu_q1", "AskUserQuestion", c.input)

@@ -3,6 +3,7 @@ package release
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,12 +38,16 @@ func view(tag, output string) ghCall {
 	return ghCall{Args: []string{"release", "view", tag, "--json", "databaseId,isDraft"}, Output: output}
 }
 
-func draftStatus(output string) ghCall {
+func releaseStatus(output string) ghCall {
 	return ghCall{Args: []string{"api", releases + "/42"}, Output: output}
 }
 
 func stillDraft(tag string) ghCall {
-	return draftStatus(fmt.Sprintf(`{"id":42,"draft":true,"tag_name":%q}`, tag))
+	return releaseStatus(fmt.Sprintf(`{"id":42,"draft":true,"tag_name":%q}`, tag))
+}
+
+func stillPublished(tag string) ghCall {
+	return releaseStatus(fmt.Sprintf(`{"id":42,"draft":false,"tag_name":%q}`, tag))
 }
 
 func notFound(tag string) ghCall {
@@ -57,6 +62,20 @@ func list(output string) ghCall {
 
 func assets(output string) ghCall {
 	return ghCall{Args: []string{"api", assetsURL, "--paginate", "--slurp"}, Output: output}
+}
+
+func upload(name string) ghCall {
+	encoded := strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
+	return call("api", "-X", "POST", "https://uploads.github.com/"+assetsURL+"?name="+encoded,
+		"-H", "Content-Type: application/octet-stream", "--input", "./"+name)
+}
+
+func deleteAsset(id string) ghCall {
+	return call("api", "-X", "DELETE", releases+"/assets/"+id)
+}
+
+func publish(prerelease string) ghCall {
+	return call("api", "-X", "PATCH", releases+"/42", "-F", "draft=false", "-F", "prerelease="+prerelease)
 }
 
 func assetList(names ...string) string {
@@ -76,53 +95,74 @@ func TestFirstRelease(t *testing.T) {
 		notFound(tag), list("[[]]"),
 		call("release", "create", tag, "--verify-tag", "--generate-notes", "--title", tag, "--draft"),
 		view(tag, draft),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./SHA256SUMS"),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+agent),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./clauderc.apk"),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./compose.yaml"),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+relay),
+		stillDraft(tag), assets(assetList()), upload("SHA256SUMS"),
+		stillDraft(tag), assets(assetList("SHA256SUMS")), upload(agent),
+		stillDraft(tag), assets(assetList("SHA256SUMS", agent)), upload("clauderc.apk"),
+		stillDraft(tag), assets(assetList("SHA256SUMS", agent, "clauderc.apk")), upload("compose.yaml"),
+		stillDraft(tag), assets(assetList("SHA256SUMS", agent, "clauderc.apk", "compose.yaml")), upload(relay),
 		assets(assetList(agent, relay, "clauderc.apk", "compose.yaml", "SHA256SUMS")),
-		call("release", "edit", tag, "--draft=false", "--prerelease=false"),
+		stillDraft(tag), publish("false"),
 	)
 }
 
 func TestInterruptedUploadResumesDraft(t *testing.T) {
 	work := attachmentDir(t, agent, relay)
-	interrupted := call("release", "upload", tag, "--clobber", "./"+relay)
+	interrupted := upload(relay)
 	interrupted.Interrupt = true
 	runPublish(t, work, tag, "false", "signal: killed",
 		notFound(tag), list("[[]]"),
 		call("release", "create", tag, "--verify-tag", "--generate-notes", "--title", tag, "--draft"),
-		view(tag, draft), stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+agent), stillDraft(tag), interrupted,
+		view(tag, draft),
+		stillDraft(tag), assets(assetList()), upload(agent),
+		stillDraft(tag), assets(assetList(agent)), interrupted,
 	)
 	// The first upload succeeded before the interruption, leaving a partial draft.
 	runPublish(t, work, tag, "false", "",
 		view(tag, draft),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+agent),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+relay),
+		stillDraft(tag), assets(`[[{"id":7,"name":"agent-linux-amd64","state":"uploaded"}]]`), deleteAsset("7"), upload(agent),
+		stillDraft(tag), assets(assetList(agent)), upload(relay),
 		assets(assetList(agent, relay)),
-		call("release", "edit", tag, "--draft=false", "--prerelease=false"),
+		stillDraft(tag), publish("false"),
+	)
+}
+
+func TestDraftOverwriteRereadsAssetIDs(t *testing.T) {
+	// Asset 8 is renamed while the first file uploads, so it must not be deleted.
+	runPublish(t, attachmentDir(t, agent, relay), tag, "false", "",
+		view(tag, draft),
+		stillDraft(tag), assets(`[[{"id":7,"name":"agent-linux-amd64"},{"id":8,"name":"relay-linux-amd64"}]]`), deleteAsset("7"), upload(agent),
+		stillDraft(tag), assets(`[[{"id":8,"name":"renamed-relay"},{"id":9,"name":"agent-linux-amd64"}]]`), upload(relay),
+		assets(assetList(agent, relay, "renamed-relay")), stillDraft(tag), publish("false"),
 	)
 }
 
 func TestDraftUploadStopsWhenReleaseIsNoLongerConfirmedDraft(t *testing.T) {
-	missing := draftStatus("")
+	missing := releaseStatus("")
 	missing.Error = "HTTP 404"
 	for _, tc := range []struct {
 		name, errorText string
 		status          ghCall
 	}{
-		{"published", "Release " + tag + " 已公开，停止覆盖附件，请重跑", draftStatus(`{"id":42,"draft":false}`)},
+		{"published", "Release " + tag + " 已公开，停止覆盖附件，请重跑", releaseStatus(`{"id":42,"draft":false}`)},
 		{"not found", "无法确认 Release " + tag + " 仍是草稿", missing},
 		{"retagged", "Release " + tag + " 的草稿已改了标签，停止上传", stillDraft("v1.4.1")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runPublish(t, attachmentDir(t, agent, relay), tag, "false", tc.errorText,
-				view(tag, draft), stillDraft(tag),
-				call("release", "upload", tag, "--clobber", "./"+agent), tc.status,
+				view(tag, draft), stillDraft(tag), assets(assetList()), upload(agent), tc.status,
 			)
 		})
 	}
+}
+
+func TestRetaggedDraftDoesNotPublishAnotherDraft(t *testing.T) {
+	// During the last upload, draft 42 moves to v1.4.1 and a new draft takes the original tag.
+	runPublish(t, attachmentDir(t, agent, relay), tag, "false", "Release "+tag+" 的草稿已改了标签，停止上传",
+		view(tag, draft),
+		stillDraft(tag), assets(assetList()), upload(agent),
+		stillDraft(tag), assets(assetList(agent)), upload(relay),
+		assets(assetList(agent, relay)), stillDraft("v1.4.1"),
+	)
 }
 
 func TestWebDraftKeepsNotes(t *testing.T) {
@@ -130,9 +170,9 @@ func TestWebDraftKeepsNotes(t *testing.T) {
 	runPublish(t, work, tag, "false", "",
 		notFound(tag),
 		list(`[[{"id":99,"tag_name":"v1.3.8","draft":false}],[{"id":42,"tag_name":"v1.4.0","draft":true,"name":"自写标题","body":"自写说明"}]]`),
-		stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+agent),
+		stillDraft(tag), assets(`[[{"id":8,"name":"custom.txt"}]]`), upload(agent),
 		assets(`[[{"name":"custom.txt"}],[{"name":"agent-linux-amd64","digest":"`+digest+`"}]]`),
-		call("release", "edit", tag, "--draft=false", "--prerelease=false"),
+		stillDraft(tag), publish("false"),
 	)
 }
 
@@ -141,9 +181,9 @@ func TestWebDraftBecomesPrerelease(t *testing.T) {
 	runPublish(t, attachmentDir(t, agent), beta, "true", "",
 		notFound(beta),
 		list(`[[{"id":42,"tag_name":"v1.4.0-beta.1","draft":true,"prerelease":false,"body":"自写说明"}]]`),
-		stillDraft(beta), call("release", "upload", beta, "--clobber", "./"+agent),
+		stillDraft(beta), assets(assetList()), upload(agent),
 		assets(assetList(agent)),
-		call("release", "edit", beta, "--draft=false", "--prerelease=true"),
+		stillDraft(beta), publish("true"),
 	)
 }
 
@@ -154,7 +194,7 @@ func TestDraftVerificationFailureDoesNotPublish(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runPublish(t, attachmentDir(t, agent), tag, "false", "草稿附件缺失或摘要不一致："+agent,
-				view(tag, draft), stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+agent), assets(tc.response),
+				view(tag, draft), stillDraft(tag), assets(assetList()), upload(agent), assets(tc.response),
 			)
 		})
 	}
@@ -186,6 +226,12 @@ func TestPublishedIncompleteExtraAssetStopsBeforeVerifyingLocalAssets(t *testing
 	)
 }
 
+func TestPublishedIncompleteAssetsAreAllListed(t *testing.T) {
+	runPublish(t, attachmentDir(t, agent, relay), tag, "false", "附件没有传完："+relay+"、extra.zip，请到 Release 网页删掉它们再重跑",
+		view(tag, published), assets(`[[{"id":7,"name":"relay-linux-amd64","state":"starter"}],[{"id":8,"name":"extra.zip","state":"starter"}]]`),
+	)
+}
+
 func TestPublishedAssetDownloadFailureDoesNotSuggestDeletion(t *testing.T) {
 	download := call("api", releases+"/assets/7", "-H", "Accept: application/octet-stream")
 	download.Error = "HTTP 503"
@@ -198,10 +244,27 @@ func TestPublishedAssetDownloadFailureDoesNotSuggestDeletion(t *testing.T) {
 }
 
 func TestPublishedMissingAssetIsAdded(t *testing.T) {
-	runPublish(t, attachmentDir(t, agent, relay), tag, "false", "",
+	const escapedName = "signed app+1.apk"
+	runPublish(t, attachmentDir(t, agent, relay, escapedName), tag, "false", "",
 		view(tag, published), assets(assetList(relay)),
-		call("release", "upload", tag, "./"+agent),
+		stillPublished(tag), upload(agent), stillPublished(tag), upload(escapedName),
 	)
+}
+
+func TestPublishedRetaggedStopsAddingAssets(t *testing.T) {
+	for _, tc := range []struct {
+		name, errorText string
+		status          ghCall
+	}{
+		{"retagged", "Release " + tag + " 已改了标签，停止补传附件", stillPublished("v1.4.1")},
+		{"draft", "Release " + tag + " 不再是已公开状态，停止补传附件", stillDraft(tag)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runPublish(t, attachmentDir(t, agent, relay), tag, "false", tc.errorText,
+				view(tag, published), assets(assetList()), stillPublished(tag), upload(agent), tc.status,
+			)
+		})
+	}
 }
 
 func TestPublishedMismatchDoesNotChangeAssets(t *testing.T) {
@@ -213,10 +276,12 @@ func TestPublishedMismatchDoesNotChangeAssets(t *testing.T) {
 }
 
 func TestUploadFailureDoesNotPublish(t *testing.T) {
-	failed := call("release", "upload", tag, "--clobber", "./"+relay)
+	failed := upload(relay)
 	failed.Error = "upload failed"
 	runPublish(t, attachmentDir(t, agent, relay), tag, "false", "无法上传附件："+relay,
-		view(tag, draft), stillDraft(tag), call("release", "upload", tag, "--clobber", "./"+agent), stillDraft(tag), failed,
+		view(tag, draft),
+		stillDraft(tag), assets(assetList()), upload(agent),
+		stillDraft(tag), assets(assetList(agent)), failed,
 	)
 }
 
