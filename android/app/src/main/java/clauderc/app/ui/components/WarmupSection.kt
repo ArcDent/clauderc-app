@@ -3,6 +3,7 @@ package clauderc.app.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -57,7 +58,9 @@ data class WarmupUiState(
     val peerMachineName: String? = null,
     val peerWarmup: Warmup? = null,
 ) {
-    val away: Boolean get() = peerMachineName != null
+    // Both machines have warmup on for this account, so keep local switches live for turning this one off.
+    val clash: Boolean get() = peerMachineName != null && (local?.weekly == true || local?.fiveHour == true)
+    val away: Boolean get() = peerMachineName != null && !clash
     val weekly: Boolean get() = if (away) (peerWarmup?.weekly == true) else (local?.weekly == true)
     val fiveHour: Boolean get() = if (away) (peerWarmup?.fiveHour == true) else (local?.fiveHour == true)
     val last: WarmupResult? get() = if (away) peerWarmup?.last else local?.last
@@ -68,10 +71,15 @@ fun accountDisplay(account: Account): String =
     if (!account.plan.isNullOrBlank()) "${account.email} · ${account.plan}" else account.email
 
 /** Status line under the warmup switches; empty when there is neither a peer lock nor a past attempt. */
-fun warmupNote(peerMachineName: String?, last: WarmupResult?, zone: ZoneId = ZoneId.systemDefault()): String {
+fun warmupNote(
+    peerMachineName: String?,
+    last: WarmupResult?,
+    zone: ZoneId = ZoneId.systemDefault(),
+    clash: Boolean = false,
+): String {
     val bits = ArrayList<String>(2)
     if (!peerMachineName.isNullOrEmpty()) {
-        bits += "在 $peerMachineName 上开着"
+        bits += if (clash) "在 $peerMachineName 上也开着，只能留一台" else "在 $peerMachineName 上开着"
     }
     if (last != null) {
         val at = formatHHMM(last.at, zone)
@@ -128,9 +136,14 @@ fun WarmupControls(
         animationSpec = if (animated) tween(m.durM) else snap(),
         label = "wuAwayAlpha",
     )
-    val note = warmupNote(warmup.peerMachineName, warmup.last)
+    val note = warmupNote(warmup.peerMachineName, warmup.last, clash = warmup.clash)
     var lastNote by remember { mutableStateOf(note) }
     if (note.isNotEmpty()) lastNote = note
+    val noteColor by animateColorAsState(
+        targetValue = if (warmup.clash) c.accent else c.fg2,
+        animationSpec = if (animated) tween(m.durM) else snap(),
+        label = "wuNoteColor",
+    )
 
     Column(modifier.fillMaxWidth().testTag("warmupControls")) {
         WarmupSwitchRow(
@@ -163,7 +176,7 @@ fun WarmupControls(
                 style = TextStyle(
                     fontSize = 13.sp,
                     lineHeight = 20.8.sp,
-                    color = c.fg2,
+                    color = noteColor,
                 ),
             )
         }

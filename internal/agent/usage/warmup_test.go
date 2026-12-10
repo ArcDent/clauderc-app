@@ -95,6 +95,15 @@ func TestWarmupClaudeProcess(t *testing.T) {
 	_ = json.NewEncoder(file).Encode(call)
 	_ = file.Close()
 	mode, _ := os.ReadFile(filepath.Join(dir, "mode"))
+	if string(mode) == "wait" {
+		for i := 0; i < 500; i++ {
+			if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		mode = nil
+	}
 	switch string(mode) {
 	case "hang", "parent-exit":
 		child := exec.Command(os.Args[0], "-test.run=^TestWarmupClaudeProcess$")

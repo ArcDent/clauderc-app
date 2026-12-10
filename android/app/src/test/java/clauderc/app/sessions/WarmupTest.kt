@@ -433,4 +433,244 @@ class WarmupTest {
             warmupNote("工作室 Mac mini", WarmupResult(at, WarmupOutcome.Sent), z),
         )
     }
+
+    @Test fun peerEnabledAfterOpenBlocksSecondMachineEnable() = runTest(dispatcher) {
+        relay.respond(
+            Method.MACHINES_LIST,
+            MachinesListResponse.serializer(),
+            MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini", online = true), machine("m-2", "MacBook Pro", online = true))),
+        )
+        relay.respond(
+            Method.USAGE_GET,
+            UsageResponse.serializer(),
+            UsageResponse(available = true, fiveHour = UsageWindow(40.0), account = account1),
+        )
+        var m1Warmup = Warmup(weekly = false, fiveHour = false)
+        relay.on(Method.WARMUP_GET) { req ->
+            val w = if (req.machine == "m-1") m1Warmup else Warmup(weekly = false, fiveHour = false)
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), w)
+        }
+
+        val fleet = Fleet(relay, scope)
+        val vm2 = SessionsViewModel("m-2", fleet, relay, profileNames(tmp.root, scope))
+        withTimeout(2_000) { vm2.state.first { it.usage?.account == account1 } }
+        vm2.openUsage()
+        withTimeout(2_000) { vm2.state.first { it.warmup.local != null } }
+        assertNull(vm2.state.value.warmup.peerMachineName)
+
+        // Another phone turns on warmup on m-1 while m-2's sheet is still open.
+        m1Warmup = Warmup(weekly = true, fiveHour = false)
+        vm2.toggleWarmupWeekly()
+
+        assertTrue(relay.sent(Method.WARMUP_SET).isEmpty())
+        assertEquals("已在 工作室 Mac mini 开着", withTimeout(1_000) { vm2.messages.first() })
+        assertEquals("工作室 Mac mini", vm2.state.value.warmup.peerMachineName)
+        assertEquals(Warmup(weekly = false, fiveHour = false), vm2.state.value.warmup.local)
+    }
+
+    @Test fun accountSwitchOnHostRechecksPeersAndFailedRefreshBlocksEnable() = runTest(dispatcher) {
+        relay.respond(
+            Method.MACHINES_LIST,
+            MachinesListResponse.serializer(),
+            MachinesListResponse(
+                listOf(
+                    machine("m-1", "工作室 Mac mini", online = true),
+                    machine("m-2", "MacBook Pro", online = true),
+                    machine("m-4", "other-acc", online = true),
+                ),
+            ),
+        )
+        var m2Account = account1
+        var refreshGate: CompletableDeferred<Unit>? = null
+        var failM2Usage = false
+        relay.on(Method.USAGE_GET) { req ->
+            if (req.machine == "m-2") {
+                refreshGate?.await()
+                if (failM2Usage) throw RemoteException(ErrorCode.INTERNAL, "usage failed")
+            }
+            val acc = when (req.machine) {
+                "m-2" -> m2Account
+                "m-4" -> account2
+                else -> account1
+            }
+            ProtocolJson.encodeToJsonElement(
+                UsageResponse.serializer(),
+                UsageResponse(available = true, fiveHour = UsageWindow(40.0), account = acc),
+            )
+        }
+        relay.on(Method.WARMUP_GET) { req ->
+            val w = if (req.machine == "m-4") Warmup(weekly = false, fiveHour = true) else Warmup(weekly = false, fiveHour = false)
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), w)
+        }
+
+        val fleet = Fleet(relay, scope)
+        val vm2 = SessionsViewModel("m-2", fleet, relay, profileNames(tmp.root, scope))
+        withTimeout(2_000) { vm2.state.first { it.usage?.account == account1 } }
+        vm2.openUsage()
+        withTimeout(2_000) { vm2.state.first { it.warmup.local != null } }
+        assertNull(vm2.state.value.warmup.peerMachineName)
+
+        // Close panel, host switches to account2 (where m-4 already has warmup on), then reopen.
+        vm2.closeUsage()
+        m2Account = account2
+        vm2.openUsage()
+        withTimeout(2_000) { vm2.state.first { it.usage?.account == account2 && it.warmup.peerMachineName == "other-acc" } }
+        vm2.toggleWarmupWeekly()
+        assertTrue(relay.sent(Method.WARMUP_SET).isEmpty())
+        assertEquals("已在 other-acc 开着", withTimeout(1_000) { vm2.messages.first() })
+
+        // Switch back to account1 so m-2 is Ready and unlocked, then start a failing refresh.
+        m2Account = account1
+        vm2.openUsage()
+        withTimeout(2_000) { vm2.state.first { it.usage?.account == account1 && it.warmup.peerMachineName == null } }
+
+        val gate = CompletableDeferred<Unit>()
+        refreshGate = gate
+        failM2Usage = true
+        vm2.refreshUsage()
+
+        // While refresh is still loading, enabling is blocked with loading message.
+        vm2.toggleWarmupWeekly()
+        assertTrue(relay.sent(Method.WARMUP_SET).isEmpty())
+        assertEquals("正在读取预热设置", withTimeout(1_000) { vm2.messages.first() })
+
+        // Refresh fails -> old Ready result is invalidated and enabling stays blocked.
+        gate.complete(Unit)
+        assertEquals("usage failed", withTimeout(1_000) { vm2.messages.first() })
+        vm2.toggleWarmupWeekly()
+        assertTrue(relay.sent(Method.WARMUP_SET).isEmpty())
+        assertEquals("没能读到预热设置，稍后再试", withTimeout(1_000) { vm2.messages.first() })
+    }
+
+    @Test fun inFlightWarmupSetIsNotOverwrittenByLateReload() = runTest(dispatcher) {
+        relay.respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))))
+        relay.respond(
+            Method.USAGE_GET,
+            UsageResponse.serializer(),
+            UsageResponse(available = true, fiveHour = UsageWindow(40.0), account = account1),
+        )
+        var getGate: CompletableDeferred<Unit>? = null
+        relay.on(Method.WARMUP_GET) {
+            getGate?.await()
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), Warmup(weekly = false, fiveHour = false))
+        }
+
+        val fleet = Fleet(relay, scope)
+        val vm = SessionsViewModel("m-1", fleet, relay, profileNames(tmp.root, scope))
+        withTimeout(2_000) { vm.state.first { it.usage?.account == account1 } }
+        vm.openUsage()
+        withTimeout(2_000) { vm.state.first { it.warmup.local != null } }
+
+        val setGate = CompletableDeferred<Unit>()
+        var setCalls = 0
+        relay.on(Method.WARMUP_SET) { req ->
+            val call = ++setCalls
+            val decoded = req.decode(WarmupSetRequest.serializer())
+            if (call == 1) setGate.await()
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), Warmup(decoded.weekly, decoded.fiveHour))
+        }
+
+        // Start enabling weekly; warmup.set is still in flight when the sheet reopens.
+        vm.toggleWarmupWeekly()
+        assertEquals(Warmup(weekly = true, fiveHour = false), vm.state.value.warmup.local)
+
+        val reloadGate = CompletableDeferred<Unit>()
+        getGate = reloadGate
+        vm.openUsage()
+
+        // First write confirms weekly=true, then the stale warmup.get(false, false) finishes late.
+        setGate.complete(Unit)
+        reloadGate.complete(Unit)
+        assertEquals(Warmup(weekly = true, fiveHour = false), vm.state.value.warmup.local)
+
+        // Next toggle builds on confirmed weekly=true instead of sending weekly=false back to the agent.
+        vm.toggleWarmupFiveHour()
+        assertEquals(
+            WarmupSetRequest(weekly = true, fiveHour = true),
+            relay.sent(Method.WARMUP_SET).last().decode(WarmupSetRequest.serializer()),
+        )
+    }
+
+    @Test fun warmupUiStateAndNoteHandleClashAndFallbackToPeer() {
+        val z = ZoneOffset.UTC
+        val peerLast = WarmupResult(Instant.parse("2026-12-08T21:00:00Z"), WarmupOutcome.Sent)
+        val clashState = WarmupUiState(
+            local = Warmup(weekly = false, fiveHour = true, last = lastOk),
+            peerMachineName = "工作室 Mac mini",
+            peerWarmup = Warmup(weekly = true, fiveHour = false, last = peerLast),
+        )
+        assertTrue(clashState.clash)
+        assertFalse(clashState.away)
+        assertFalse(clashState.weekly)
+        assertTrue(clashState.fiveHour)
+        assertEquals(lastOk, clashState.last)
+        assertEquals(
+            "在 工作室 Mac mini 上也开着，只能留一台 · 上次 22:41 成功",
+            warmupNote(clashState.peerMachineName, clashState.last, z, clash = clashState.clash),
+        )
+        assertEquals(
+            "在 工作室 Mac mini 上也开着，只能留一台",
+            warmupNote(clashState.peerMachineName, null, z, clash = true),
+        )
+
+        val resolved = clashState.copy(local = Warmup(weekly = false, fiveHour = false, last = lastOk))
+        assertFalse(resolved.clash)
+        assertTrue(resolved.away)
+        assertTrue(resolved.weekly)
+        assertFalse(resolved.fiveHour)
+        assertEquals(peerLast, resolved.last)
+        assertEquals(
+            "在 工作室 Mac mini 上开着 · 上次 21:00 成功",
+            warmupNote(resolved.peerMachineName, resolved.last, z, clash = resolved.clash),
+        )
+    }
+
+    @Test fun bothMachinesActiveAllowsTurningOffLocalAndBlocksTurningOnOther() = runTest(dispatcher) {
+        relay.respond(
+            Method.MACHINES_LIST,
+            MachinesListResponse.serializer(),
+            MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini", online = true), machine("m-2", "MacBook Pro", online = true))),
+        )
+        relay.respond(
+            Method.USAGE_GET,
+            UsageResponse.serializer(),
+            UsageResponse(available = true, fiveHour = UsageWindow(62.0), sevenDay = UsageWindow(71.0), account = account1),
+        )
+        relay.on(Method.WARMUP_GET) { req ->
+            val w = if (req.machine == "m-1") Warmup(weekly = true, fiveHour = false) else Warmup(weekly = false, fiveHour = true, last = lastOk)
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), w)
+        }
+
+        val fleet = Fleet(relay, scope)
+        val vm2 = SessionsViewModel("m-2", fleet, relay, profileNames(tmp.root, scope))
+        withTimeout(2_000) { vm2.state.first { it.usage?.account == account1 } }
+        vm2.openUsage()
+        withTimeout(2_000) { vm2.state.first { it.warmup.clash } }
+
+        assertFalse(vm2.state.value.warmup.away)
+        assertFalse(vm2.state.value.warmup.weekly)
+        assertTrue(vm2.state.value.warmup.fiveHour)
+
+        // Turning on the switch that is off locally is still blocked by the peer.
+        vm2.toggleWarmupWeekly()
+        assertTrue(relay.sent(Method.WARMUP_SET).isEmpty())
+        assertEquals("已在 工作室 Mac mini 开着", withTimeout(1_000) { vm2.messages.first() })
+
+        // Turning off the switch that is on locally succeeds and falls back to the peer's state.
+        relay.respond(Method.WARMUP_SET, Warmup.serializer(), Warmup(weekly = false, fiveHour = false, last = lastOk))
+        vm2.toggleWarmupFiveHour()
+        assertEquals(
+            WarmupSetRequest(weekly = false, fiveHour = false),
+            relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()),
+        )
+        assertFalse(vm2.state.value.warmup.clash)
+        assertTrue(vm2.state.value.warmup.away)
+        assertTrue(vm2.state.value.warmup.weekly)
+        assertFalse(vm2.state.value.warmup.fiveHour)
+
+        // Once local is all off, toggling either switch is blocked again.
+        vm2.toggleWarmupWeekly()
+        assertEquals(1, relay.sent(Method.WARMUP_SET).size)
+        assertEquals("已在 工作室 Mac mini 开着", withTimeout(1_000) { vm2.messages.first() })
+    }
 }

@@ -66,6 +66,7 @@ import clauderc.app.protocol.KeepAliveMode
 import clauderc.app.protocol.KeepAliveSkip
 import clauderc.app.protocol.SessionCache
 import clauderc.app.ui.theme.Clauderc
+import clauderc.app.ui.theme.LocalLoopClock
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.PressKind
@@ -79,6 +80,7 @@ import kotlinx.coroutines.delay
 
 const val DEFAULT_KEEP_ALIVE_LEAD_MINUTES = 5
 private const val MINUTE_MILLIS = 60_000L
+private const val INK_CACHE_RUN_MILLIS = 1_600
 private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /** Supplies the current epoch milliseconds for cache countdowns; tests override it for deterministic clocks. */
@@ -105,9 +107,15 @@ fun shownLeftMillis(cache: SessionCache, nowMillis: Long, tickMillis: Long): Lon
 
 internal fun nextCacheTickDelayMillis(expiresAtMillis: List<Long>, now: Long, epoch: Long): Long? {
     val nextExpiry = expiresAtMillis.filter { it > now }.minOfOrNull { it - now } ?: return null
+    // Wake once when a cache drops just under 60s so it shows 「不到 1 分钟」 instead of jumping to expired.
+    val nextUnderMinute = expiresAtMillis
+        .map { it - MINUTE_MILLIS + 1L }
+        .filter { it > now }
+        .minOfOrNull { it - now }
     val mod = Math.floorMod(now - epoch, MINUTE_MILLIS)
     val nextMinute = MINUTE_MILLIS - mod
-    return minOf(nextMinute, nextExpiry).coerceAtLeast(1L)
+    val wait = if (nextUnderMinute != null) minOf(nextMinute, nextExpiry, nextUnderMinute) else minOf(nextMinute, nextExpiry)
+    return wait.coerceAtLeast(1L)
 }
 
 /**
@@ -141,6 +149,7 @@ data class CacheFace(
     val share: Float,
     val text: String,
     val label: String,
+    val working: Boolean = false,
 )
 
 private fun leftText(ms: Long): String = when {
@@ -149,11 +158,22 @@ private fun leftText(ms: Long): String = when {
     else -> "${ms / MINUTE_MILLIS} 分钟"
 }
 
-fun cacheFace(cache: SessionCache, clock: CacheClock, forBar: Boolean): CacheFace {
-    val left = shownLeftMillis(cache, clock.nowMillis, clock.tickMillis)
-    val expired = left <= 0L
+fun cacheFace(cache: SessionCache, clock: CacheClock, forBar: Boolean, working: Boolean = false): CacheFace {
     val keepAlive = cache.keepAlive
     val keepAliveOn = keepAlive != null && keepAlive.mode != KeepAliveMode.Off
+    if (forBar && working) {
+        return CacheFace(
+            keepAliveOn = keepAliveOn,
+            warn = false,
+            expired = false,
+            share = 1f,
+            text = "",
+            label = "Claude 工作中，回复结束后开始倒计时",
+            working = true,
+        )
+    }
+    val left = shownLeftMillis(cache, clock.nowMillis, clock.tickMillis)
+    val expired = left <= 0L
     val warn = if (keepAliveOn) keepAlive.last?.skipped != null else left <= 5L * MINUTE_MILLIS
     val text = when {
         expired -> ""
@@ -163,7 +183,7 @@ fun cacheFace(cache: SessionCache, clock: CacheClock, forBar: Boolean): CacheFac
     }
     val label = "缓存" + (if (left >= MINUTE_MILLIS) " " else "") + leftText(left)
     val share = (left.toFloat() / cacheTtlMillis(cache.ttl).toFloat()).coerceIn(0f, 1f)
-    return CacheFace(keepAliveOn, warn, expired, share, text, label)
+    return CacheFace(keepAliveOn, warn, expired, share, text, label, working = false)
 }
 
 /** Prefix of the remaining cache line inside the keep-alive panel: 「缓存还剩 」「缓存还剩」「缓存」. */
@@ -180,8 +200,20 @@ fun keepAliveLeftPrefix(cache: SessionCache, clock: CacheClock): String {
 fun keepAliveLeftValue(cache: SessionCache, clock: CacheClock): String =
     leftText(shownLeftMillis(cache, clock.nowMillis, clock.tickMillis))
 
+private fun skipReason(skip: KeepAliveSkip): String = when (skip) {
+    KeepAliveSkip.Input -> "电脑输入框有字"
+    KeepAliveSkip.Usage -> "5 小时用量超过 90%"
+    KeepAliveSkip.Blocked -> "有待确认或对话框"
+    KeepAliveSkip.Failed -> "没等到回答"
+}
+
 /** Status line at the bottom of the keep-alive panel; empty string means omit the row. */
-fun keepAliveNote(cache: SessionCache, nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+fun keepAliveNote(
+    cache: SessionCache,
+    nowMillis: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    working: Boolean = false,
+): String {
     val k = cache.keepAlive
     if (k == null || k.mode == KeepAliveMode.Off) {
         return when (k?.ended) {
@@ -191,18 +223,21 @@ fun keepAliveNote(cache: SessionCache, nowMillis: Long, zone: ZoneId = ZoneId.sy
             KeepAliveEnd.Limit -> "已关：卡在限额"
         }
     }
+    if (working) {
+        val bits = ArrayList<String>(2)
+        k.last?.let { last ->
+            val at = formatHHMM(last.at, zone)
+            bits += if (last.skipped != null) "上次 $at 没发：${skipReason(last.skipped)}" else "上次 $at 已续上"
+        }
+        k.until?.let { bits += "${formatHHMM(it, zone)} 关" }
+        return bits.joinToString(" · ")
+    }
     if (cache.expiresAt.toEpochMilli() <= nowMillis) {
         return "等下一条回复后开始"
     }
     val last = k.last
     if (last != null && last.skipped != null) {
-        val why = when (last.skipped) {
-            KeepAliveSkip.Input -> "电脑输入框有字"
-            KeepAliveSkip.Usage -> "5 小时用量超过 90%"
-            KeepAliveSkip.Blocked -> "有待确认或对话框"
-            KeepAliveSkip.Failed -> "没等到回答"
-        }
-        return "上次 ${formatHHMM(last.at, zone)} 没发：$why"
+        return "上次 ${formatHHMM(last.at, zone)} 没发：${skipReason(last.skipped)}"
     }
     val lead = k.leadMinutes.coerceIn(1, 50)
     val nextAt = Instant.ofEpochMilli(maxOf(nowMillis, cache.expiresAt.toEpochMilli() - lead * MINUTE_MILLIS))
@@ -273,16 +308,31 @@ fun CacheGlyph(
     val animated = Motion.animationsEnabled()
     val plate = ui == UiStyle.Plate
 
+    val inkRun = ui == UiStyle.Ink && big && face.working && animated
+
     val share by animateFloatAsState(
         targetValue = face.share,
         animationSpec = if (animated) tween(m.durM, easing = m.easeEmph) else snap(),
         label = "kcShare",
     )
     val arcAlpha by animateFloatAsState(
-        targetValue = if (face.expired) 0f else 1f,
+        targetValue = when {
+            face.expired -> 0f
+            inkRun -> 0.3f
+            else -> 1f
+        },
         animationSpec = if (animated) tween(m.durS) else snap(),
         label = "kcArcAlpha",
     )
+    // Keep the Ink working arc spinning on the shared clock through fade-out so it never snaps back to 12 o'clock.
+    val runAlpha by animateFloatAsState(
+        targetValue = if (inkRun) 1f else 0f,
+        animationSpec = if (animated) tween(m.durM) else snap(),
+        label = "kcRunAlpha",
+    )
+    val runActive = ui == UiStyle.Ink && big && animated && (inkRun || runAlpha > 0.005f)
+    val loopClock = LocalLoopClock.current
+    if (runActive) loopClock.Use()
     val headAlpha by animateFloatAsState(
         targetValue = if (face.keepAliveOn && !face.expired) 1f else 0f,
         animationSpec = if (animated) tween(m.durS) else snap(),
@@ -397,11 +447,28 @@ fun CacheGlyph(
                 drawCircle(tint.copy(alpha = tint.alpha * dashedTrackAlpha), radius = r, center = Offset(c, c), style = dashStroke)
             }
             if (arcAlpha > 0.005f && share > 0.001f) {
-                val sweep = 360f * share
+                val arcColor = tint.copy(alpha = tint.alpha * arcAlpha)
+                if (share >= 0.999f) {
+                    drawCircle(arcColor, radius = r, center = Offset(c, c), style = stroke)
+                } else {
+                    val sweep = 360f * share
+                    drawArc(
+                        color = arcColor,
+                        startAngle = -90f + (360f - sweep),
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = stroke,
+                    )
+                }
+            }
+            if (runActive && runAlpha > 0.005f) {
+                val turn = loopClock.millis.mod(INK_CACHE_RUN_MILLIS) / INK_CACHE_RUN_MILLIS.toFloat()
                 drawArc(
-                    color = tint.copy(alpha = tint.alpha * arcAlpha),
-                    startAngle = -90f + (360f - sweep),
-                    sweepAngle = sweep,
+                    color = tint.copy(alpha = tint.alpha * runAlpha),
+                    startAngle = -90f + 360f * turn,
+                    sweepAngle = 360f * 0.24f,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
@@ -431,6 +498,7 @@ private fun cacheTint(face: CacheFace): Color {
     val m = Clauderc.motion
     val animated = Motion.animationsEnabled()
     val target = when {
+        face.working && Clauderc.style == UiStyle.Ink -> c.fg
         face.warn && Clauderc.style != UiStyle.Plate -> c.accent
         face.warn -> c.fg
         face.keepAliveOn -> c.fg
@@ -524,12 +592,13 @@ fun CacheBarButton(
     onClick: (androidx.compose.ui.geometry.Rect?) -> Unit,
     modifier: Modifier = Modifier,
     small: Boolean = Clauderc.style == UiStyle.Tile,
+    working: Boolean = false,
 ) {
     val c = Clauderc.colors
     val ui = Clauderc.style
     val m = Clauderc.motion
     val animated = Motion.animationsEnabled()
-    val face = cacheFace(cache, clock, forBar = true)
+    val face = cacheFace(cache, clock, forBar = true, working = working)
     val tint = cacheTint(face)
     val plateSolid = ui == UiStyle.Plate && face.warn
     val successAt = cache.keepAlive?.last?.takeIf { it.skipped == null }?.at

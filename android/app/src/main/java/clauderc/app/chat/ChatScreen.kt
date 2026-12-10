@@ -317,12 +317,13 @@ fun ChatScreen(
     var cacheAnchor by remember { mutableStateOf<Rect?>(null) }
     val cache = state.cache
     val cacheClock = rememberCacheClock(remember(cache?.expiresAt) { listOfNotNull(cache?.expiresAt?.toEpochMilli()) })
-    val barCache = cache?.takeIf { state.state != SessionState.Working && !state.stopping }
+    val working = state.state == SessionState.Working
+    val barCache = cache?.takeIf { !state.stopping }
     val onTapCache: (Rect?) -> Unit = { rect ->
         val cur = state.cache
         if (cur != null) {
             if (cur.ttl == CacheTtl.FiveMinutes) {
-                snack.show("5 分钟缓存的会话不能保活")
+                snack.show("5 分钟缓存的会话不能自动续期")
             } else {
                 cacheAnchor = rect
                 sheet = ChatSheet.KeepAlive
@@ -415,7 +416,7 @@ fun ChatScreen(
                 }
 
                 if (barCache != null) {
-                    CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache)
+                    CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, working = working)
                 }
 
                 val termEnabled = state.online && state.state != SessionState.Stopped
@@ -496,7 +497,7 @@ fun ChatScreen(
                         }
                     }
                     if (barCache != null) {
-                        CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache)
+                        CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, working = working)
                     }
                     SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped)
                     var gitMenu by remember { mutableStateOf(false) }
@@ -588,7 +589,7 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (barCache != null) {
-                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = true)
+                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = true, working = working)
                             }
                             SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = true)
                             Box {
@@ -604,7 +605,7 @@ fun ChatScreen(
                         val compact = barCache != null
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (barCache != null) {
-                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = compact)
+                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = compact, working = working)
                             }
                             SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = compact)
                             // The git icon opens a small menu: fork this session, start one in a new worktree, or see git.
@@ -938,11 +939,12 @@ fun ChatScreen(
                 cache == null -> SideEffect { sheet = null }
                 cache.ttl == CacheTtl.FiveMinutes -> SideEffect {
                     sheet = null
-                    snack.show("5 分钟缓存的会话不能保活")
+                    snack.show("5 分钟缓存的会话不能自动续期")
                 }
                 else -> KeepAliveSheet(
                     cache = cache,
                     clock = cacheClock,
+                    working = working,
                     enabled = state.online,
                     anchor = cacheAnchor,
                     snack = snack,

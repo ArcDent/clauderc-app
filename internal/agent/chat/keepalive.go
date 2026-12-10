@@ -182,11 +182,11 @@ func (h *Handler) keepAlive(ctx context.Context, req protocol.Envelope) protocol
 		if b.Mode != protocol.KeepAliveOff {
 			switch {
 			case !target.Running:
-				return agent.Fail(req, protocol.CodeInvalidParams, "会话已停止，不能保活")
+				return agent.Fail(req, protocol.CodeInvalidParams, "会话已停止，不能自动续期")
 			case c == nil:
-				return agent.Fail(req, protocol.CodeInvalidParams, "这个会话还没有提示缓存，不能保活")
+				return agent.Fail(req, protocol.CodeInvalidParams, "这个会话还没有提示缓存，不能自动续期")
 			case c.TTL == protocol.CacheTTL5m && !h.opts.KeepAliveShortCache:
-				return agent.Fail(req, protocol.CodeInvalidParams, "5 分钟缓存的会话不能保活")
+				return agent.Fail(req, protocol.CodeInvalidParams, "5 分钟缓存的会话不能自动续期")
 			}
 			switch b.Mode {
 			case protocol.KeepAlive1h, protocol.KeepAlive3h, protocol.KeepAlive8h, protocol.KeepAliveAlways:
@@ -260,7 +260,14 @@ func (h *Handler) keepRound(ctx context.Context, watches map[string]*keepWatch) 
 			w.mu.Unlock()
 		}
 	}
-	if len(entries) == 0 {
+	enabled := false
+	for _, e := range entries {
+		if e.Mode != protocol.KeepAliveOff {
+			enabled = true
+			break
+		}
+	}
+	if !enabled {
 		return
 	}
 	listCtx, cancel := context.WithTimeout(ctx, stateTimeout)
@@ -484,9 +491,10 @@ func (h *Handler) checkKeep(ctx context.Context, id string, e keepEntry, live ma
 }
 
 // The answer can cover the input without repainting the status line below it.
+// Claude Code 2.1.341 writes the hint as "esc to close".
 func btwAnswer(screen string) bool {
 	for line := range strings.SplitSeq(screen, "\n") {
-		if strings.Contains(line, "Esc to close") && strings.Contains(line, "f to fork") {
+		if strings.Contains(strings.ToLower(line), "esc to close") && strings.Contains(line, "f to fork") {
 			return true
 		}
 	}
@@ -514,7 +522,11 @@ func (h *Handler) sendBtw(ctx context.Context, t *attach.Term, due func() bool) 
 		if step == "enter" {
 			clean, cancel := t.Detached(panelLeave)
 			defer cancel()
-			_, _ = clean.SendIf(btwTyped, attach.ClearLineKeys()[0])
+			clearBtw(clean, time.Now().Add(panelLeave))
+			// The lead time may also have moved back while clearing.
+			if err != nil && !due() {
+				return protocol.KeepAliveAttempt{}, step, nil
+			}
 		}
 		return r, step, err
 	}
@@ -533,11 +545,7 @@ func (h *Handler) sendBtw(ctx context.Context, t *attach.Term, due func() bool) 
 	deadline := time.Now().Add(5 * time.Second)
 	closing, stopClose := finish.WithDeadline(deadline)
 	defer stopClose()
-	closeErr := closeBtw(closing, deadline)
-	if err != nil {
-		return r, step, err
-	}
-	if closeErr != nil {
+	if closeErr := closeBtw(closing, deadline); closeErr != nil {
 		return r, "close", closeErr
 	}
 	return r, "", nil
@@ -572,33 +580,66 @@ func (h *Handler) submitBtw(t btwTerminal, due func() bool) (r protocol.KeepAliv
 	if err != nil {
 		return r, "enter", false, err
 	}
-	if !t.WaitFor(func(s string) bool { return inInput(s, btwCommand) }, panelTyped) {
-		return r, "enter", false, errors.New("command not shown")
+	// Enter was not written; a lead time moved back meanwhile withdraws the round.
+	notSent := func(err error) (protocol.KeepAliveAttempt, string, bool, error) {
+		if !due() {
+			return protocol.KeepAliveAttempt{}, "enter", false, nil
+		}
+		return r, "enter", false, err
 	}
-	sent, err = t.SendIf(func(v attach.View) bool { return due() && btwTyped(v) }, keys[1])
+	if !t.WaitFor(func(s string) bool { return inInput(s, btwCommand) }, panelTyped) {
+		return notSent(errors.New("command not shown"))
+	}
+	r = protocol.KeepAliveAttempt{}
+	withdrawn := false
+	sent, err = t.SendIf(func(v attach.View) bool {
+		withdrawn = !due()
+		if withdrawn || !btwTyped(v) {
+			return false
+		}
+		r.At = h.opts.Now().UTC()
+		return true
+	}, keys[1])
+	if withdrawn {
+		return r, "enter", false, nil
+	}
 	if err != nil {
-		possible = sent || !(errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall))
-		return r, "enter", possible, err
+		if sent || !r.At.IsZero() && !(errors.Is(err, attach.ErrUnreliableScreen) || errors.Is(err, attach.ErrScreenTooSmall)) {
+			return r, "enter", true, err
+		}
+		return notSent(err)
 	}
 	if !sent {
-		return r, "enter", false, errors.New("command not submitted")
+		return notSent(errors.New("command not submitted"))
 	}
-	return protocol.KeepAliveAttempt{At: h.opts.Now().UTC()}, "", true, nil
+	return r, "", true, nil
 }
 
-func closeBtw(t btwTerminal, deadline time.Time) error {
+// clearBtw removes our command once it shows: Claude may draw the paste late.
+func clearBtw(t btwTerminal, deadline time.Time) {
+	t.WaitFor(func(s string) bool { return inInput(s, btwCommand) }, time.Until(deadline))
+	_, _ = sendBtwKey(t, btwTyped, attach.ClearLineKeys()[0], deadline)
+}
+
+func sendBtwKey(t btwTerminal, guard func(attach.View) bool, key attach.Step, deadline time.Time) (bool, error) {
 	for time.Now().Before(deadline) {
-		sent, err := t.SendIf(func(v attach.View) bool { return btwAnswer(v.Text()) }, attach.CancelKeys()[0])
+		sent, err := t.SendIf(guard, key)
 		if !sent && errors.Is(err, attach.ErrUnreliableScreen) && t.WaitFor(func(string) bool { return true }, time.Until(deadline)) {
 			continue
 		}
-		if err != nil {
-			return err
-		}
-		if sent && t.WaitFor(func(s string) bool { return !btwPanel(s) && inputEmpty(s) }, time.Until(deadline)) {
-			return nil
-		}
-		break
+		return sent, err
+	}
+	return false, context.DeadlineExceeded
+}
+
+func closeBtw(t btwTerminal, deadline time.Time) error {
+	_, err := sendBtwKey(t, func(v attach.View) bool { return btwAnswer(v.Text()) }, attach.CancelKeys()[0], deadline)
+	if err != nil {
+		return err
+	}
+	// With no Esc sent, someone closed the answer first; an empty input still confirms it.
+	if t.WaitFor(func(s string) bool { return !btwPanel(s) && inputEmpty(s) }, time.Until(deadline)) {
+		return nil
 	}
 	return errors.New("answer did not close onto empty input")
 }

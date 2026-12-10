@@ -295,4 +295,93 @@ class LimitForkTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("目标机没有回应，自动发送设置可能没保存"), notices)
     }
+
+    @Test fun doubleFailedAutoResumeRollsBackToConfirmedValue() = runTest(dispatcher) {
+        val vm = viewModel()
+        val gates = mutableListOf<CompletableDeferred<Unit>>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            val gate = CompletableDeferred<Unit>()
+            gates += gate
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+
+        // Agent confirmed autoResume=null. Tap on then off before either answers; both fail.
+        vm.setAutoResume(true)
+        vm.setAutoResume(false)
+        assertNull(vm.state.value.limit?.autoResume)
+
+        gates[0].complete(Unit)
+        gates[1].complete(Unit)
+        // Must roll back to agent-confirmed null, not the optimistic ON value from the first tap.
+        assertNull(vm.state.value.limit?.autoResume)
+        assertEquals("保存失败", withTimeout(1_000) { vm.messages.first() })
+
+        // First edit succeeds (confirmed ON), second edit fails -> rolls back to ON while keeping newer limit fields.
+        val gates2 = mutableListOf<CompletableDeferred<Unit>>()
+        var call = 0
+        relay.on(Method.CHAT_AUTO_RESUME) { req ->
+            val idx = ++call
+            val decoded = req.decode(ChatAutoResumeRequest.serializer())
+            val gate = CompletableDeferred<Unit>()
+            gates2 += gate
+            gate.await()
+            if (idx == 2) throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "第二次失败")
+            val out = limit.copy(autoResume = decoded.text?.let { AutoResume(it, resets.plusSeconds(60)) })
+            clauderc.app.protocol.ProtocolJson.encodeToJsonElement(ChatAutoResumeResponse.serializer(), ChatAutoResumeResponse(out))
+        }
+
+        vm.setAutoResume(true)
+        vm.setAutoResume(false)
+        gates2[0].complete(Unit)
+        val refreshed = limit.copy(text = "Updated limit copy", autoResume = null)
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", SessionState.Idle, limit = refreshed))
+        gates2[1].complete(Unit)
+        assertEquals(AutoResume("继续", resets.plusSeconds(60)), vm.state.value.limit?.autoResume)
+        assertEquals("Updated limit copy", vm.state.value.limit?.text)
+        assertEquals("第二次失败", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun autoResumeFailuresWhileTypingRollBackToConfirmedValue() = runTest(dispatcher) {
+        val vm = viewModel()
+        val gates = mutableListOf<CompletableDeferred<Unit>>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            val gate = CompletableDeferred<Unit>()
+            gates += gate
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+
+        // Agent confirmed autoResume=null. Turn it on and edit the text before the save answers.
+        vm.setAutoResume(true)
+        vm.typedResume("接着改测试")
+        // The first save fails before typing pauses, so the switch stays on for the next save.
+        gates[0].complete(Unit)
+        assertEquals("继续", vm.state.value.limit?.autoResume?.text)
+        advanceTimeBy(DRAFT_SAVE_MILLIS + 1)
+        assertEquals("接着改测试", relay.sent(Method.CHAT_AUTO_RESUME).last().decode(ChatAutoResumeRequest.serializer()).text)
+        gates[1].complete(Unit)
+        // Neither save reached the agent: the switch goes back to off.
+        assertNull(vm.state.value.limit?.autoResume)
+        assertEquals("保存失败", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun autoResumeFailureWhilePausedOnBackStackReportsViaNoticeAndRollsBack() = runTest(dispatcher) {
+        val notices = mutableListOf<String>()
+        val vm = viewModel(onNotice = { notices += it })
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+
+        vm.setAutoResume(true)
+        assertEquals("继续", vm.state.value.limit?.autoResume?.text)
+        // Chat leaves foreground (e.g. terminal opened) while staying alive on the back stack.
+        vm.setForeground(false)
+
+        gate.complete(Unit)
+        assertEquals(listOf("保存失败"), notices)
+        assertNull(vm.state.value.limit?.autoResume)
+    }
 }

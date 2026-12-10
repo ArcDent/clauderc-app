@@ -264,6 +264,9 @@ class ChatCache(private val capacity: Int = 8) {
         val switchingMode = MutableStateFlow(false)
         val draftLock = Mutex()
         @Volatile internal var draftPage: ChatViewModel? = null
+        /** The current non-cleared page for state updates and rollbacks even while paused on the back stack. */
+        @Volatile internal var livePage: ChatViewModel? = null
+        /** The page currently in the foreground; null sends setting failures straight to onNotice. */
         @Volatile internal var activePage: ChatViewModel? = null
         internal var unsaved: String? = null
         internal var saving: Job? = null
@@ -277,7 +280,7 @@ class ChatCache(private val capacity: Int = 8) {
             val seq: Long,
             val on: Boolean,
             val text: String,
-            val prior: Limit,
+            val resetsAt: Instant,
             val onNotice: (String) -> Unit,
         )
 
@@ -285,6 +288,8 @@ class ChatCache(private val capacity: Int = 8) {
         internal val resumeOps = Channel<AutoResumeOp>(Channel.UNLIMITED)
         internal var resumeSeq = 0L
         internal var resumeSettled = 0L
+        internal var confirmedAutoResume: AutoResume? = null
+        internal var confirmedLimitResetsAt: Instant? = null
         private var resumeRunner: Job? = null
 
         internal data class KeepAliveOp(
@@ -311,9 +316,11 @@ class ChatCache(private val capacity: Int = 8) {
                             Method.CHAT_AUTO_RESUME, machineId, ChatAutoResumeRequest(sessionId, op.on, op.text.takeIf { op.on }),
                             ChatAutoResumeRequest.serializer(), ChatAutoResumeResponse.serializer(),
                         )
+                        confirmedAutoResume = res.limit?.autoResume
+                        confirmedLimitResetsAt = res.limit?.resetsAt
                         if (op.seq == resumeSeq) {
                             resumeSettled = op.seq
-                            activePage?.takeUnless { it.cleared }?.onAutoResumeSuccess(res.limit)
+                            livePage?.takeUnless { it.cleared }?.onAutoResumeSuccess(res.limit)
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException && e !is TimeoutCancellationException) throw e
@@ -325,8 +332,12 @@ class ChatCache(private val capacity: Int = 8) {
                                 e is RemoteException -> e.message?.ifEmpty { null } ?: "设置自动发送失败"
                                 else -> "设置自动发送失败：${e.message}"
                             }
-                            val page = activePage?.takeUnless { it.cleared }
-                            if (page == null) op.onNotice(reason) else page.onAutoResumeFailure(op.prior, reason)
+                            val live = livePage?.takeUnless { it.cleared }
+                            val suppressed = live?.rollbackAutoResume(op.seq, op.resetsAt, confirmedAutoResume) == false
+                            if (!suppressed) {
+                                val page = activePage?.takeUnless { it.cleared }
+                                if (page == null) op.onNotice(reason) else page.showSettingFailure(reason)
+                            }
                         }
                     }
                 }
@@ -346,20 +357,21 @@ class ChatCache(private val capacity: Int = 8) {
                         confirmedKeepAlive = res.cache?.keepAlive
                         if (op.seq == keepAliveSeq) {
                             keepAliveSettled = op.seq
-                            activePage?.takeUnless { it.cleared }?.onKeepAliveSuccess(res.cache)
+                            livePage?.takeUnless { it.cleared }?.onKeepAliveSuccess(res.cache)
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException && e !is TimeoutCancellationException) throw e
                         if (op.seq == keepAliveSeq) {
                             keepAliveSettled = op.seq
                             val reason = when {
-                                e is TimeoutCancellationException -> "目标机没有回应，保活设置可能没保存"
-                                e is RemoteException && e.code == ErrorCode.UNKNOWN_METHOD -> "这台目标机的程序还不支持保活"
-                                e is RemoteException -> e.message?.ifEmpty { null } ?: "设置保活失败"
-                                else -> "设置保活失败：${e.message}"
+                                e is TimeoutCancellationException -> "目标机没有回应，缓存自动续期的设置可能没保存"
+                                e is RemoteException && e.code == ErrorCode.UNKNOWN_METHOD -> "这台目标机的程序还不支持缓存自动续期"
+                                e is RemoteException -> e.message?.ifEmpty { null } ?: "设置缓存自动续期失败"
+                                else -> "设置缓存自动续期失败：${e.message}"
                             }
+                            livePage?.takeUnless { it.cleared }?.rollbackKeepAlive(op.seq, confirmedKeepAlive)
                             val page = activePage?.takeUnless { it.cleared }
-                            if (page == null) op.onNotice(reason) else page.onKeepAliveFailure(confirmedKeepAlive, reason)
+                            if (page == null) op.onNotice(reason) else page.showSettingFailure(reason)
                         }
                     }
                 }
@@ -648,6 +660,7 @@ class ChatViewModel(
 
     init {
         if (agentId == null) {
+            outbox.livePage = this
             outbox.activePage = this
             viewModelScope.launch {
                 outbox.draftLock.withLock {
@@ -843,6 +856,11 @@ class ChatViewModel(
 
     /** The agent's [limit]; a text the agent is newly set to send replaces what was typed unless the user has unsent edits or a toggle in flight. */
     private fun ChatUiState.withLimit(limit: Limit?): ChatUiState {
+        val outboxPending = outbox.resumeSeq > outbox.resumeSettled
+        if (!outboxPending || limit == null || limit.resetsAt != outbox.confirmedLimitResetsAt) {
+            outbox.confirmedAutoResume = limit?.autoResume
+            outbox.confirmedLimitResetsAt = limit?.resetsAt
+        }
         val pending = resumePageSeq > outbox.resumeSettled || resuming?.isActive == true
         val keepPending = pending && limit != null && this.limit?.resetsAt == limit.resetsAt
         val effective = if (keepPending) limit.copy(autoResume = this.limit.autoResume) else limit
@@ -1678,6 +1696,16 @@ class ChatViewModel(
 
     fun removeImage(id: Long) = _state.update { s -> s.copy(attachments = s.attachments.filter { it.id != id }, attachError = null) }
 
+    /** Registers or unregisters this page as foreground so failures use onNotice while paused on the back stack. */
+    internal fun setForeground(foreground: Boolean) {
+        if (agentId != null) return
+        if (foreground) {
+            if (!cleared) outbox.activePage = this
+        } else {
+            if (outbox.activePage === this) outbox.activePage = null
+        }
+    }
+
     /**
      * Turns on or off the message the agent sends once the usage limit is lifted, with the typed text. The
      * switch moves at once and goes back if the agent refuses.
@@ -1688,10 +1716,11 @@ class ChatViewModel(
         val text = s.resumeText.trim()
         if (!s.online || (on && text.isEmpty())) return
         resuming?.cancel()
+        // The confirmed value comes only from the agent: a failure hidden while typing leaves the switch unconfirmed.
         val seq = ++outbox.resumeSeq
         resumePageSeq = seq
         _state.update { it.copy(limit = limit.copy(autoResume = if (on) AutoResume(text, limit.resetsAt.plusSeconds(RESUME_DELAY_SECONDS)) else null)) }
-        outbox.resumeOps.trySend(ChatCache.Outbox.AutoResumeOp(seq, on, text, limit, onNotice))
+        outbox.resumeOps.trySend(ChatCache.Outbox.AutoResumeOp(seq, on, text, limit.resetsAt, onNotice))
         outbox.ensureResumeRunner(appScope, relay, machineId, sessionId)
     }
 
@@ -1701,11 +1730,20 @@ class ChatViewModel(
         }
     }
 
-    internal suspend fun onAutoResumeFailure(prior: Limit, reason: String) {
-        if (resuming?.isActive != true) {
-            _state.update { if (it.limit?.resetsAt == prior.resetsAt) it.copy(limit = prior) else it }
-            _messages.send(reason)
+    internal fun rollbackAutoResume(seq: Long, resetsAt: Instant, rollback: AutoResume?): Boolean {
+        if (resuming?.isActive == true) return false
+        // Only undo optimistic state that this page instance itself displayed.
+        if (resumePageSeq != seq) return true
+        _state.update { cur ->
+            val shown = cur.limit ?: return@update cur
+            if (shown.resetsAt != resetsAt) cur
+            else cur.copy(limit = shown.copy(autoResume = rollback))
         }
+        return true
+    }
+
+    internal suspend fun showSettingFailure(reason: String) {
+        _messages.send(reason)
     }
 
     /** The text to send once the limit is lifted was edited; while the auto-send is on, it goes to the agent once typing pauses. */
@@ -1760,13 +1798,14 @@ class ChatViewModel(
         }
     }
 
-    internal suspend fun onKeepAliveFailure(rollback: KeepAlive?, reason: String) {
+    internal fun rollbackKeepAlive(seq: Long, rollback: KeepAlive?) {
+        // Only undo optimistic state that this page instance itself displayed.
+        if (keepAlivePageSeq != seq) return
         _state.update { cur ->
             val shown = cur.cache ?: return@update cur
             if (shown.ttl == CacheTtl.FiveMinutes) cur
             else cur.copy(cache = shown.copy(keepAlive = rollback))
         }
-        _messages.send(reason)
     }
 
     /** Steps keep-alive lead minutes by [delta] against the latest pending state so rapid taps accumulate. */
@@ -1950,6 +1989,7 @@ class ChatViewModel(
 
     override fun onCleared() {
         cleared = true
+        if (outbox.livePage === this) outbox.livePage = null
         if (outbox.activePage === this) outbox.activePage = null
         // Leaving the page keeps what was typed in the last half second too.
         appScope.launch(start = CoroutineStart.UNDISPATCHED) {

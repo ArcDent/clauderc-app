@@ -14,7 +14,7 @@ import (
 
 func TestKeepAlive(t *testing.T) {
 	if endpoint.url != "" {
-		t.Skip("保活回归需要账户登录")
+		t.Skip("缓存自动续期回归需要账户登录")
 	}
 	s := launchIn(t, "keepalive", shortCache)
 	var screen protocol.TermScreen
@@ -78,7 +78,7 @@ func TestKeepAlive(t *testing.T) {
 	}
 	mark := s.mark()
 	s.x.must(t, protocol.MethodChatKeepAlive, protocol.ChatKeepAliveRequest{SessionID: s.id, Mode: protocol.KeepAlive1h, LeadMinutes: 1}, nil)
-	waitFor(t, 5*time.Minute, "保活发出并关闭回答框", func() bool {
+	waitFor(t, 5*time.Minute, "自动续期发出并关闭回答框", func() bool {
 		s.x.mu.Lock()
 		defer s.x.mu.Unlock()
 		for i := len(s.x.events) - 1; i >= 0; i-- {
@@ -99,7 +99,7 @@ func TestKeepAlive(t *testing.T) {
 	// Another request during the wait would also explain a cache hit.
 	for _, e := range s.entries()[mark:] {
 		if e["isSidechain"] != true && (e["type"] == "assistant" || e["subtype"] == "away_summary") {
-			t.Fatal("等待期间有其他缓存请求，不能判定是保活续期")
+			t.Fatal("等待期间有其他缓存请求，不能判定是自动续期续上的")
 		}
 	}
 	checkFrames()

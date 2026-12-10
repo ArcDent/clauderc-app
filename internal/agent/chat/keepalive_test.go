@@ -289,16 +289,16 @@ func TestKeepAliveRefuses(t *testing.T) {
 			t.Fatalf("error = %+v; want invalidParams %q", res.Error, want)
 		}
 	}
-	reject(protocol.KeepAlive1h, 5, "这个会话还没有提示缓存，不能保活")
+	reject(protocol.KeepAlive1h, 5, "这个会话还没有提示缓存，不能自动续期")
 	f.replyAt(t, requested, protocol.CacheTTL5m)
-	reject(protocol.KeepAlive1h, 5, "5 分钟缓存的会话不能保活")
+	reject(protocol.KeepAlive1h, 5, "5 分钟缓存的会话不能自动续期")
 	f.replyAt(t, requested, protocol.CacheTTL1h)
 	for _, lead := range []int{0, 51} {
 		reject(protocol.KeepAlive1h, lead, "提前量要在 1 到 50 分钟之间")
 	}
 	reject("9h", 5, "请求内容格式不对")
 	f.setAgents(t, "idle", "done", "null")
-	reject(protocol.KeepAliveAlways, 5, "会话已停止，不能保活")
+	reject(protocol.KeepAliveAlways, 5, "会话已停止，不能自动续期")
 }
 
 // A draft appeared while the answer was closing. It is neither evidence of
@@ -531,4 +531,68 @@ func TestKeepAliveUnreliablePasteLeavesNoAttempt(t *testing.T) {
 	}
 	release()
 	f.await(t, skipped(""))
+}
+
+const drawKeepInput = `printf '\033[2J\033[H────────\r\n❯\302\240%s\r\n────────\033[2;3H' `
+
+func TestKeepAliveSmallerLeadAfterPaste(t *testing.T) {
+	t.Parallel()
+	gate := filepath.Join(t.TempDir(), "show-paste")
+	paste := "\x1b[200~" + command + "\x1b[201~"
+	readPaste := fmt.Sprintf(`head -c %d >> "$FAKE_ATTACH_LOG"; `, len(paste))
+	readKey := `head -c 1 >> "$FAKE_ATTACH_LOG"; `
+	script := drawKeepInput + `''; ` + readPaste + fmt.Sprintf(`while [ ! -f %q ]; do sleep .02; done; `, gate) +
+		drawKeepInput + `'` + command + `'; ` + readKey + drawKeepInput + `''; ` + readPaste + drawKeepInput + `'` + command + `'; ` + readKey +
+		`printf '\033[2J\033[H好\r\nc to copy · f to fork · Esc to close'; ` + readKey + drawKeepInput + `''; exec cat >> "$FAKE_ATTACH_LOG"`
+	file := filepath.Join(t.TempDir(), "keep.json")
+	f := newKeepFixture(t, setup{opts: func(o *chat.Options) {
+		o.KeepAliveFile = file
+		shellAttach(script)(o)
+	}})
+	f.replyAt(t, requested, protocol.CacheTTL1h)
+	f.set(t, protocol.KeepAliveAlways, 5)
+	f.clock.set(requested.Add(55 * time.Minute))
+	f.waitKeys(t, paste)
+	f.set(t, protocol.KeepAliveAlways, 1)
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.waitKeys(t, paste+"\x15")
+	if c := f.cache(); c.KeepAlive.Last != nil || !c.ExpiresAt.Equal(requested.Add(time.Hour)) {
+		t.Fatalf("withdrawn attempt changed cache: %+v", c)
+	}
+	due := requested.Add(59 * time.Minute)
+	f.clock.set(due)
+	c := f.await(t, skipped(""))
+	if !c.KeepAlive.Last.At.Equal(due) || f.changes.Load() != 3 || f.keyLog() != paste+"\x15"+paste+"\r\x1b" {
+		t.Fatalf("retry: last %+v, changes %d, keys %q", c.KeepAlive.Last, f.changes.Load(), f.keyLog())
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || strings.Contains(string(b), `"lastBasis"`) {
+		t.Fatalf("withdrawal saved a failure marker: %s, %v", b, err)
+	}
+}
+
+func TestKeepAliveClearAfterRedraw(t *testing.T) {
+	for _, text := range []string{command, command + " 草稿"} {
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+			paste := "\x1b[200~" + command + "\x1b[201~"
+			// The incomplete frame outlasts the wait for the paste to appear.
+			script := drawKeepInput + `''; ` + fmt.Sprintf(`head -c %d >> "$FAKE_ATTACH_LOG"; `, len(paste)) +
+				`printf '\033[?2026h\033[43;1Hx'; sleep 3; printf '\033[?2026l'; ` + drawKeepInput + `'` + text + `'; exec cat >> "$FAKE_ATTACH_LOG"`
+			f := newKeepFixture(t, setup{opts: shellAttach(script)})
+			f.replyAt(t, requested, protocol.CacheTTL1h)
+			f.set(t, protocol.KeepAliveAlways, 5)
+			f.clock.set(requested.Add(55 * time.Minute))
+			f.await(t, skipped(protocol.KeepAliveSkipFailed))
+			want := paste
+			if text == command {
+				want += "\x15"
+			}
+			if keys := f.keyLog(); keys != want {
+				t.Fatalf("keys = %q, want %q", keys, want)
+			}
+		})
+	}
 }
