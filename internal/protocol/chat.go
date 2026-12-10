@@ -223,6 +223,9 @@ type ChatStatus struct {
 	Partial string `json:"partial,omitempty"`
 	// Limit is set while the session waits out a plan usage limit.
 	Limit *Limit `json:"limit,omitempty"`
+	// Cache is the session's prompt cache, as in Session.Cache; never set
+	// for a subagent's chat.
+	Cache *SessionCache `json:"cache,omitempty"`
 }
 
 // Limit is the plan usage limit a session ran into: its transcript ends
@@ -261,6 +264,22 @@ type ChatAutoResumeRequest struct {
 // now; null when the session no longer waits on one.
 type ChatAutoResumeResponse struct {
 	Limit *Limit `json:"limit"`
+}
+
+// ChatKeepAliveRequest turns a session's keep-alive on for Mode, or off
+// with KeepAliveOff. Sending the mode the session already has only
+// changes LeadMinutes and keeps Until.
+type ChatKeepAliveRequest struct {
+	SessionID string        `json:"sessionId"`
+	Mode      KeepAliveMode `json:"mode"`
+	// LeadMinutes is 1–50; left out with KeepAliveOff.
+	LeadMinutes int `json:"leadMinutes,omitempty"`
+}
+
+// ChatKeepAliveResponse answers chat.keepAlive with the session's cache
+// as it is now.
+type ChatKeepAliveResponse struct {
+	Cache *SessionCache `json:"cache"`
 }
 
 // RewindRestore is what chat.rewind takes back, as the /rewind panel

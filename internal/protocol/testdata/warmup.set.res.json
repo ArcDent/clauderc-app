@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-075",
+  "method": "warmup.set",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "weekly": false,
+    "fiveHour": true,
+    "last": {
+      "at": "2026-12-08T10:00:00Z",
+      "outcome": "failed",
+      "failure": "timeout"
+    }
+  }
+}

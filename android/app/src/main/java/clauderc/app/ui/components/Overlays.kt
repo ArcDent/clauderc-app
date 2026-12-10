@@ -95,26 +95,27 @@ fun ClaudercSheet(
     anchor: Rect? = null,
     fromTop: Boolean = false,
     tall: Boolean = false,
+    snack: SnackState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Clauderc.colors
     val ui = Clauderc.style
     if (ui == UiStyle.Ink) {
-        MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, tall = tall) {
+        MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, tall = tall, snack = snack) {
             Column(Modifier.fillMaxWidth().padding(top = Clauderc.spacing.sp4, bottom = Clauderc.spacing.sp4), content = content)
         }
         return
     }
     if (ui == UiStyle.Plate) {
-        PlateSlipPanel(onDismiss = onDismiss, content = content)
+        PlateSlipPanel(onDismiss = onDismiss, snack = snack, content = content)
         return
     }
     if (ui == UiStyle.Clear) {
-        ClearDropPanel(onDismiss = onDismiss, content = content)
+        ClearDropPanel(onDismiss = onDismiss, snack = snack, content = content)
         return
     }
     if (ui == UiStyle.Tile) {
-        TileBottomSheet(onDismiss = onDismiss, content = content)
+        TileBottomSheet(onDismiss = onDismiss, snack = snack, content = content)
         return
     }
     val corner = when (ui) {

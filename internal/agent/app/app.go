@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ func Run(ctx context.Context, o Options) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	config.DisableIdleCompaction(cfg.ClaudeDir, log)
 	src := discovery.Source{ClaudePath: cfg.ClaudePath, ClaudeDir: cfg.ClaudeDir, ProfilesFile: cfg.ProfilesFile}
 	c, err := conn.New(conn.Options{
 		RelayURL:      cfg.RelayURL,
@@ -56,14 +58,28 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	// list is set below, before any request can arrive.
+	// A restored keep-alive can change the list before the first connection.
 	var list *sessions.Handler
-	life := lifecycle.New(lifecycle.Options{Source: src, Dir: cfg.LaunchDir, Logger: log, Changed: func() { list.Refresh() }})
-	plan := usage.New(usage.Options{ClaudeDir: cfg.ClaudeDir, UserAgent: "clauderc/" + o.Version, Logger: log})
-	chats := chat.New(chat.Options{Source: src, Push: c, Waker: life, Forker: life, Attach: o.Attach, ResumeFile: cfg.ResumeFile, HandbacksFile: cfg.HandbacksFile, Usage: plan.Get, Logger: log})
-	defer chats.Close()
-	list = sessions.New(sessions.Options{Source: src, Push: c, Dialog: chats.HasDialog})
+	listReady := make(chan struct{})
+	refresh := func() { <-listReady; list.Refresh() }
+	life := lifecycle.New(lifecycle.Options{Source: src, Dir: cfg.LaunchDir, Logger: log, Changed: refresh})
+	plan := usage.New(usage.Options{
+		ClaudeDir: cfg.ClaudeDir, UserAgent: "clauderc/" + o.Version, Logger: log,
+		ClaudePath: cfg.ClaudePath, WarmupFile: cfg.WarmupFile, WarmupDir: cfg.WarmupDir,
+		WarmupSettings: func() ([]byte, error) {
+			return lifecycle.AccountSettings(filepath.Join(cfg.ClaudeDir, "settings.json"))
+		},
+	})
+	chats := chat.New(chat.Options{
+		Source: src, Push: c, Waker: life, Forker: life, Attach: o.Attach,
+		ResumeFile: cfg.ResumeFile, HandbacksFile: cfg.HandbacksFile, KeepAliveFile: cfg.KeepAliveFile,
+		CacheChanged: refresh, Usage: plan.Get, Logger: log,
+	})
+	list = sessions.New(sessions.Options{Source: src, Push: c, Dialog: chats.HasDialog, Cache: chats.SessionCache})
+	close(listReady)
 	defer list.Close()
+	defer chats.Close()
+	defer plan.Close()
 	if err := c.Register(list, chats, life, gitops.New(gitops.Options{Source: src, Logger: log}), plan); err != nil {
 		return err
 	}

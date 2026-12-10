@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-070",
+  "method": "chat.keepAlive",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "cache": {
+      "expiresAt": "2026-12-08T10:55:00Z",
+      "ttl": "1h",
+      "keepAlive": {
+        "mode": "always",
+        "leadMinutes": 5,
+        "last": {
+          "at": "2026-12-08T10:50:00Z",
+          "skipped": "usage"
+        }
+      }
+    }
+  }
+}

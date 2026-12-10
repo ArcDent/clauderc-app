@@ -12,6 +12,7 @@ import clauderc.app.net.RemoteException
 import clauderc.app.net.call
 import clauderc.app.protocol.Answer
 import clauderc.app.protocol.AutoResume
+import clauderc.app.protocol.CacheTtl
 import clauderc.app.protocol.ChatAutoResumeRequest
 import clauderc.app.protocol.ChatAutoResumeResponse
 import clauderc.app.protocol.ChatAnswerRequest
@@ -23,6 +24,8 @@ import clauderc.app.protocol.ChatImageRequest
 import clauderc.app.protocol.ChatImageResponse
 import clauderc.app.protocol.ChatInterruptResponse
 import clauderc.app.protocol.ChatItem
+import clauderc.app.protocol.ChatKeepAliveRequest
+import clauderc.app.protocol.ChatKeepAliveResponse
 import clauderc.app.protocol.ChatRewindRequest
 import clauderc.app.protocol.ChatRewindResponse
 import clauderc.app.protocol.RewindRestore
@@ -48,12 +51,15 @@ import clauderc.app.protocol.Handback
 import clauderc.app.protocol.HandbackResult
 import clauderc.app.protocol.Image
 import clauderc.app.protocol.ItemKind
+import clauderc.app.protocol.KeepAlive
+import clauderc.app.protocol.KeepAliveMode
 import clauderc.app.protocol.Limit
 import clauderc.app.protocol.Method
 import clauderc.app.protocol.ModelOption
 import clauderc.app.protocol.Pending
 import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.Session
+import clauderc.app.protocol.SessionCache
 import clauderc.app.protocol.SessionCreateRequest
 import clauderc.app.protocol.SessionCreateResponse
 import clauderc.app.protocol.SessionIdRequest
@@ -61,7 +67,9 @@ import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.ToolImage
 import clauderc.app.protocol.ToolResult
 import clauderc.app.sessions.CREATE_SESSION_TIMEOUT_MILLIS
+import clauderc.app.ui.components.DEFAULT_KEEP_ALIVE_LEAD_MINUTES
 import java.io.IOException
+import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -80,6 +88,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
@@ -255,6 +264,7 @@ class ChatCache(private val capacity: Int = 8) {
         val switchingMode = MutableStateFlow(false)
         val draftLock = Mutex()
         @Volatile internal var draftPage: ChatViewModel? = null
+        @Volatile internal var activePage: ChatViewModel? = null
         internal var unsaved: String? = null
         internal var saving: Job? = null
         internal var draftBase = ""
@@ -262,6 +272,99 @@ class ChatCache(private val capacity: Int = 8) {
         internal var draftEdits = 0L
         internal var returnedImages = emptyList<Attachment>()
         internal var reservedHandbackBytes = 0L
+
+        internal data class AutoResumeOp(
+            val seq: Long,
+            val on: Boolean,
+            val text: String,
+            val prior: Limit,
+            val onNotice: (String) -> Unit,
+        )
+
+        /** Serializes chat.autoResume requests on appScope so queued changes finish after leaving the page. */
+        internal val resumeOps = Channel<AutoResumeOp>(Channel.UNLIMITED)
+        internal var resumeSeq = 0L
+        internal var resumeSettled = 0L
+        private var resumeRunner: Job? = null
+
+        internal data class KeepAliveOp(
+            val seq: Long,
+            val mode: KeepAliveMode,
+            val leadMinutes: Int?,
+            val onNotice: (String) -> Unit,
+        )
+
+        /** Serializes chat.keepAlive requests on appScope so queued changes finish after leaving the page. */
+        internal val keepAliveOps = Channel<KeepAliveOp>(Channel.UNLIMITED)
+        internal var keepAliveSeq = 0L
+        internal var keepAliveSettled = 0L
+        internal var confirmedKeepAlive: KeepAlive? = null
+        private var keepAliveRunner: Job? = null
+
+        internal fun ensureResumeRunner(appScope: CoroutineScope, relay: Relay, machineId: String, sessionId: String) {
+            if (resumeRunner?.isActive == true) return
+            resumeRunner = appScope.launch(Dispatchers.Main.immediate) {
+                for (op in resumeOps) {
+                    if (op.seq != resumeSeq) continue
+                    try {
+                        val res = relay.call(
+                            Method.CHAT_AUTO_RESUME, machineId, ChatAutoResumeRequest(sessionId, op.on, op.text.takeIf { op.on }),
+                            ChatAutoResumeRequest.serializer(), ChatAutoResumeResponse.serializer(),
+                        )
+                        if (op.seq == resumeSeq) {
+                            resumeSettled = op.seq
+                            activePage?.takeUnless { it.cleared }?.onAutoResumeSuccess(res.limit)
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                        if (op.seq == resumeSeq) {
+                            resumeSettled = op.seq
+                            val reason = when {
+                                e is TimeoutCancellationException -> "目标机没有回应，自动发送设置可能没保存"
+                                e is RemoteException && e.code == ErrorCode.UNKNOWN_METHOD -> "这台目标机的程序还不支持自动发送"
+                                e is RemoteException -> e.message?.ifEmpty { null } ?: "设置自动发送失败"
+                                else -> "设置自动发送失败：${e.message}"
+                            }
+                            val page = activePage?.takeUnless { it.cleared }
+                            if (page == null) op.onNotice(reason) else page.onAutoResumeFailure(op.prior, reason)
+                        }
+                    }
+                }
+            }
+        }
+
+        internal fun ensureKeepAliveRunner(appScope: CoroutineScope, relay: Relay, machineId: String, sessionId: String) {
+            if (keepAliveRunner?.isActive == true) return
+            keepAliveRunner = appScope.launch(Dispatchers.Main.immediate) {
+                for (op in keepAliveOps) {
+                    if (op.seq != keepAliveSeq) continue
+                    try {
+                        val res = relay.call(
+                            Method.CHAT_KEEP_ALIVE, machineId, ChatKeepAliveRequest(sessionId, op.mode, op.leadMinutes),
+                            ChatKeepAliveRequest.serializer(), ChatKeepAliveResponse.serializer(),
+                        )
+                        confirmedKeepAlive = res.cache?.keepAlive
+                        if (op.seq == keepAliveSeq) {
+                            keepAliveSettled = op.seq
+                            activePage?.takeUnless { it.cleared }?.onKeepAliveSuccess(res.cache)
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                        if (op.seq == keepAliveSeq) {
+                            keepAliveSettled = op.seq
+                            val reason = when {
+                                e is TimeoutCancellationException -> "目标机没有回应，保活设置可能没保存"
+                                e is RemoteException && e.code == ErrorCode.UNKNOWN_METHOD -> "这台目标机的程序还不支持保活"
+                                e is RemoteException -> e.message?.ifEmpty { null } ?: "设置保活失败"
+                                else -> "设置保活失败：${e.message}"
+                            }
+                            val page = activePage?.takeUnless { it.cleared }
+                            if (page == null) op.onNotice(reason) else page.onKeepAliveFailure(confirmedKeepAlive, reason)
+                        }
+                    }
+                }
+            }
+        }
 
         /** Under [draftLock], records the fragments applied and the text the composer now shows. */
         internal fun consumed(partCount: Int, text: String) {
@@ -362,6 +465,9 @@ data class ChatUiState(
     val creatingWorktree: Boolean = false,
     /** Why the last session.create from here failed, shown in the worktree dialog. */
     val worktreeError: String? = null,
+    /** The session's prompt cache and keep-alive state; null when unavailable or for a subagent. */
+    val cache: SessionCache? = session?.cache,
+    val stopping: Boolean = false,
 )
 
 /**
@@ -474,6 +580,8 @@ class ChatViewModel(
                 waking = s.state == SessionState.Stopped && out.any { !it.delivered && !it.queued },
                 opened = false,
                 wholeImages = outbox.localImagesSnapshot(),
+                cache = null,
+                stopping = sessionId in fleet.stopping.value[machineId].orEmpty(),
             )
         },
     )
@@ -492,12 +600,10 @@ class ChatViewModel(
 
     /** The wait before a text typed while the auto-send is on goes to the agent. */
     private var resuming: Job? = null
-
-    /** Serializes chat.autoResume requests; stale responses and errors are dropped once a newer toggle exists. */
-    private data class AutoResumeOp(val seq: Long, val on: Boolean, val text: String, val prior: Limit)
-    private val resumeOps = Channel<AutoResumeOp>(Channel.UNLIMITED)
-    private var resumeSeq = 0L
-    private var resumeSettled = 0L
+    private var resumePageSeq = 0L
+    private var keepAlivePageSeq = 0L
+    private var hasSessionCache = false
+    private var lastSessionCache: SessionCache? = null
 
     /** The tool_use id this phone just answered, so its own answer is not reported as handled elsewhere. */
     private var answered: String? = null
@@ -538,10 +644,11 @@ class ChatViewModel(
     private var viewerImageIds: Set<String>? = null
 
     /** True once the page has closed; app-scoped completions report through [onNotice] instead of [_messages]. */
-    @Volatile private var cleared = false
+    @Volatile internal var cleared = false
 
     init {
         if (agentId == null) {
+            outbox.activePage = this
             viewModelScope.launch {
                 outbox.draftLock.withLock {
                     outbox.draftPage = this@ChatViewModel
@@ -558,37 +665,10 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch {
-            for (op in resumeOps) {
-                if (op.seq != resumeSeq) continue
-                try {
-                    val res = relay.call(
-                        Method.CHAT_AUTO_RESUME, machineId, ChatAutoResumeRequest(sessionId, op.on, op.text.takeIf { op.on }),
-                        ChatAutoResumeRequest.serializer(), ChatAutoResumeResponse.serializer(),
-                    )
-                    if (op.seq == resumeSeq) {
-                        resumeSettled = op.seq
-                        if (resuming?.isActive != true) {
-                            _state.update { it.withLimit(res.limit) }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (op.seq == resumeSeq) {
-                        resumeSettled = op.seq
-                        if (resuming?.isActive != true) {
-                            _state.update { if (it.limit?.resetsAt == op.prior.resetsAt) it.copy(limit = op.prior) else it }
-                            _messages.send(
-                                when {
-                                    e is RemoteException && e.code == ErrorCode.UNKNOWN_METHOD -> "这台目标机的程序还不支持自动发送"
-                                    e is RemoteException -> e.message ?: "设置自动发送失败"
-                                    else -> "设置自动发送失败：${e.message}"
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+            fleet.stopping
+                .map { sessionId in it[machineId].orEmpty() }
+                .distinctUntilChanged()
+                .collect { stopping -> _state.update { it.copy(stopping = stopping) } }
         }
         viewModelScope.launch { outbox.switchingMode.collect { switching -> _state.update { it.copy(switchingMode = switching) } } }
         viewModelScope.launch { outbox.outgoing.collect { o -> _state.update { it.copy(outgoing = o) } } }
@@ -612,7 +692,18 @@ class ChatViewModel(
                     val connChanged = online && connId != null && lastConnId != null && connId != lastConnId
                     if (online && connId != null) lastConnId = connId
                     val reopen = (online && !_state.value.online) || connChanged
-                    _state.update { it.copy(session = session ?: it.session, online = online, offlineText = text) }
+                    val applySessionCache = agentId == null && session != null && (
+                        (hasSessionCache && session.cache != lastSessionCache) ||
+                            (!hasSessionCache && session.cache != null)
+                        )
+                    if (agentId == null && session != null) {
+                        hasSessionCache = true
+                        lastSessionCache = session.cache
+                    }
+                    _state.update {
+                        val updated = it.copy(session = session ?: it.session, online = online, offlineText = text)
+                        if (applySessionCache) updated.withCache(session.cache) else updated
+                    }
                     if (reopen) {
                         resetRevs()
                         subId = null
@@ -655,7 +746,11 @@ class ChatViewModel(
                             if (rev > 0L && rev < stateRev) return@collect
                             if (rev > 0L) stateRev = rev
                             _state.update {
-                                applyStatus(it, e.state, e.model, e.permissionMode).copy(unknownDialog = e.unknownDialog == true).withScreen(e.state, e.activity, e.partial).withLimit(e.limit)
+                                applyStatus(it, e.state, e.model, e.permissionMode)
+                                    .copy(unknownDialog = e.unknownDialog == true)
+                                    .withScreen(e.state, e.activity, e.partial)
+                                    .withLimit(e.limit)
+                                    .withCache(e.cache)
                             }
                         }
                     }
@@ -742,13 +837,13 @@ class ChatViewModel(
         val working = state == SessionState.Working
         return copy(
             activity = activity?.takeIf { working && it.isNotEmpty() },
-            partial = if (working) nextPartial(this.partial, partial, items) { "partial-${cache.nextId()}" } else null,
+            partial = if (working) nextPartial(this.partial, partial, items) { "partial-${this@ChatViewModel.cache.nextId()}" } else null,
         )
     }
 
     /** The agent's [limit]; a text the agent is newly set to send replaces what was typed unless the user has unsent edits or a toggle in flight. */
     private fun ChatUiState.withLimit(limit: Limit?): ChatUiState {
-        val pending = resumeSeq > resumeSettled || resuming?.isActive == true
+        val pending = resumePageSeq > outbox.resumeSettled || resuming?.isActive == true
         val keepPending = pending && limit != null && this.limit?.resetsAt == limit.resetsAt
         val effective = if (keepPending) limit.copy(autoResume = this.limit.autoResume) else limit
         val set = effective?.autoResume?.text
@@ -756,6 +851,22 @@ class ChatViewModel(
             limit = effective,
             resumeText = if (!keepPending && set != null && set != this.limit?.autoResume?.text) set else resumeText,
         )
+    }
+
+    /** The agent's [cache]; preserves an optimistic keep-alive setting while a chat.keepAlive call is in flight. */
+    private fun ChatUiState.withCache(cache: SessionCache?): ChatUiState {
+        if (agentId != null) return this
+        val outboxPending = outbox.keepAliveSeq > outbox.keepAliveSettled
+        if (!outboxPending || cache == null || cache.ttl == CacheTtl.FiveMinutes) {
+            outbox.confirmedKeepAlive = cache?.keepAlive
+        }
+        val pagePending = keepAlivePageSeq > outbox.keepAliveSettled
+        val effective = if (pagePending && cache != null && cache.ttl != CacheTtl.FiveMinutes && this.cache != null) {
+            cache.copy(keepAlive = this.cache.keepAlive)
+        } else {
+            cache
+        }
+        return copy(cache = effective)
     }
 
     private fun onPending(p: Pending?) {
@@ -865,6 +976,7 @@ class ChatViewModel(
                             .copy(unknownDialog = res.unknownDialog == true)
                             .withScreen(res.state, res.activity, res.partial)
                             .withLimit(res.limit)
+                            .withCache(res.cache)
                     } else {
                         current
                     }
@@ -1576,9 +1688,24 @@ class ChatViewModel(
         val text = s.resumeText.trim()
         if (!s.online || (on && text.isEmpty())) return
         resuming?.cancel()
-        val seq = ++resumeSeq
+        val seq = ++outbox.resumeSeq
+        resumePageSeq = seq
         _state.update { it.copy(limit = limit.copy(autoResume = if (on) AutoResume(text, limit.resetsAt.plusSeconds(RESUME_DELAY_SECONDS)) else null)) }
-        resumeOps.trySend(AutoResumeOp(seq, on, text, limit))
+        outbox.resumeOps.trySend(ChatCache.Outbox.AutoResumeOp(seq, on, text, limit, onNotice))
+        outbox.ensureResumeRunner(appScope, relay, machineId, sessionId)
+    }
+
+    internal fun onAutoResumeSuccess(limit: Limit?) {
+        if (resuming?.isActive != true) {
+            _state.update { it.withLimit(limit) }
+        }
+    }
+
+    internal suspend fun onAutoResumeFailure(prior: Limit, reason: String) {
+        if (resuming?.isActive != true) {
+            _state.update { if (it.limit?.resetsAt == prior.resetsAt) it.copy(limit = prior) else it }
+            _messages.send(reason)
+        }
     }
 
     /** The text to send once the limit is lifted was edited; while the auto-send is on, it goes to the agent once typing pauses. */
@@ -1590,6 +1717,74 @@ class ChatViewModel(
             delay(DRAFT_SAVE_MILLIS)
             setAutoResume(true)
         }
+    }
+
+    /**
+     * Changes the session's cache keep-alive mode or lead time. Shows the new choice at once,
+     * sends chat.keepAlive in order, drops stale replies and rolls back with the agent's error on failure.
+     */
+    fun setKeepAlive(mode: KeepAliveMode, leadMinutes: Int? = null) {
+        val s = _state.value
+        val current = s.cache ?: return
+        if (!s.online || agentId != null || current.ttl == CacheTtl.FiveMinutes) return
+        val curKeep = current.keepAlive
+        val curMode = curKeep?.mode ?: KeepAliveMode.Off
+        val curLead = curKeep?.leadMinutes?.takeIf { it in 1..50 } ?: DEFAULT_KEEP_ALIVE_LEAD_MINUTES
+        val lead = (leadMinutes ?: curLead).coerceIn(1, 50)
+        if (curMode == mode && (mode == KeepAliveMode.Off || curLead == lead)) return
+        if (outbox.keepAliveSeq == outbox.keepAliveSettled) outbox.confirmedKeepAlive = curKeep
+        val seq = ++outbox.keepAliveSeq
+        keepAlivePageSeq = seq
+        val until = when {
+            mode == KeepAliveMode.Off || mode == KeepAliveMode.Always -> null
+            mode == curMode && curKeep?.until != null -> curKeep.until
+            else -> Instant.ofEpochMilli(now() + keepAliveHours(mode) * 3_600_000L)
+        }
+        val nextKeep = KeepAlive(
+            mode = mode,
+            leadMinutes = lead,
+            until = until,
+            last = curKeep?.last,
+            ended = null,
+        )
+        _state.update { it.copy(cache = current.copy(keepAlive = nextKeep)) }
+        outbox.keepAliveOps.trySend(ChatCache.Outbox.KeepAliveOp(seq, mode, if (mode == KeepAliveMode.Off) null else lead, onNotice))
+        outbox.ensureKeepAliveRunner(appScope, relay, machineId, sessionId)
+    }
+
+    internal fun onKeepAliveSuccess(cache: SessionCache?) {
+        _state.update { cur ->
+            val shown = cur.cache
+            if (shown == null || shown.ttl == CacheTtl.FiveMinutes) cur
+            else cur.copy(cache = cache)
+        }
+    }
+
+    internal suspend fun onKeepAliveFailure(rollback: KeepAlive?, reason: String) {
+        _state.update { cur ->
+            val shown = cur.cache ?: return@update cur
+            if (shown.ttl == CacheTtl.FiveMinutes) cur
+            else cur.copy(cache = shown.copy(keepAlive = rollback))
+        }
+        _messages.send(reason)
+    }
+
+    /** Steps keep-alive lead minutes by [delta] against the latest pending state so rapid taps accumulate. */
+    fun stepKeepAliveLead(delta: Int) {
+        val current = _state.value.cache ?: return
+        val curKeep = current.keepAlive ?: return
+        if (curKeep.mode == KeepAliveMode.Off) return
+        val curLead = curKeep.leadMinutes.takeIf { it in 1..50 } ?: DEFAULT_KEEP_ALIVE_LEAD_MINUTES
+        val nextLead = (curLead + delta).coerceIn(1, 50)
+        if (nextLead == curLead) return
+        setKeepAlive(curKeep.mode, nextLead)
+    }
+
+    private fun keepAliveHours(mode: KeepAliveMode): Long = when (mode) {
+        KeepAliveMode.OneHour -> 1L
+        KeepAliveMode.ThreeHours -> 3L
+        KeepAliveMode.EightHours -> 8L
+        else -> 0L
     }
 
     /**
@@ -1755,6 +1950,7 @@ class ChatViewModel(
 
     override fun onCleared() {
         cleared = true
+        if (outbox.activePage === this) outbox.activePage = null
         // Leaving the page keeps what was typed in the last half second too.
         appScope.launch(start = CoroutineStart.UNDISPATCHED) {
             outbox.draftLock.withLock {

@@ -67,6 +67,7 @@ import clauderc.app.protocol.SessionList
 import clauderc.app.protocol.UsageResponse
 import clauderc.app.sessions.display
 import clauderc.app.ui.TimeText
+import clauderc.app.ui.components.AccountMetaRow
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.CookieShape
 import clauderc.app.ui.components.Glyph
@@ -74,8 +75,11 @@ import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.MorphOverlay
 import clauderc.app.ui.components.SheetHead
+import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
+import clauderc.app.ui.components.WarmupControls
+import clauderc.app.ui.components.WarmupUiState
 import clauderc.app.ui.components.topHighlight
 import kotlin.math.roundToInt
 import clauderc.app.ui.needsYou
@@ -352,9 +356,13 @@ fun InkStatusPanel(
     onDismiss: () -> Unit,
     onManageProfiles: (() -> Unit)? = null,
     onOpenRelay: (() -> Unit)? = null,
+    warmup: WarmupUiState = WarmupUiState(),
+    onToggleWarmupWeekly: () -> Unit = {},
+    onToggleWarmupFiveHour: () -> Unit = {},
+    snack: SnackState? = null,
 ) {
     val c = Clauderc.colors
-    MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = true, tag = "inkStatusPanel") {
+    MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = true, tag = "inkStatusPanel", snack = snack) {
         val close = LocalMorphClose.current
         fun dismissThen(action: () -> Unit) {
             if (close != null) close(action) else { onDismiss(); action() }
@@ -398,6 +406,15 @@ fun InkStatusPanel(
                         }
                     }
                 }
+            }
+            usage?.account?.let { account ->
+                AccountMetaRow(account, Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp))
+                WarmupControls(
+                    warmup = warmup,
+                    onToggleWeekly = onToggleWarmupWeekly,
+                    onToggleFiveHour = onToggleWarmupFiveHour,
+                    modifier = Modifier.padding(horizontal = 22.dp),
+                )
             }
             HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 6.dp), thickness = 1.dp, color = c.edge)
             if (onManageProfiles != null && profileCount > 0) {

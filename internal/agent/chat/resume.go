@@ -214,7 +214,9 @@ func sameLimit(a, b *protocol.Limit) bool {
 func sameStatus(a, b protocol.ChatStatus) bool {
 	la, lb := a.Limit, b.Limit
 	a.Limit, b.Limit = nil, nil
-	return a == b && sameLimit(la, lb)
+	ca, cb := a.Cache, b.Cache
+	a.Cache, b.Cache = nil, nil
+	return a == b && sameLimit(la, lb) && sameCache(ca, cb)
 }
 
 var (

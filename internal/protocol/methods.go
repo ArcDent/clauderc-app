@@ -36,6 +36,7 @@ const (
 	MethodChatToolOutput        Method = "chat.toolOutput"
 	MethodChatImage             Method = "chat.image"
 	MethodChatAutoResume        Method = "chat.autoResume"
+	MethodChatKeepAlive         Method = "chat.keepAlive"
 	MethodChatRewind            Method = "chat.rewind" // through Claude Code's own /rewind panel
 	EventChatItems              Method = "chat.items"
 	EventChatPending            Method = "chat.pending"
@@ -54,7 +55,9 @@ const (
 
 // Plan usage of the machine's Claude login.
 const (
-	MethodUsageGet Method = "usage.get"
+	MethodUsageGet  Method = "usage.get"
+	MethodWarmupGet Method = "warmup.get"
+	MethodWarmupSet Method = "warmup.set"
 )
 
 // Git methods (design D3).

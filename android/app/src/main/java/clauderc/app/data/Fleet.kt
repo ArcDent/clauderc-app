@@ -35,6 +35,10 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
     private val _sessions = MutableStateFlow<Map<String, SessionList>>(emptyMap())
     val sessions: StateFlow<Map<String, SessionList>> = _sessions.asStateFlow()
 
+    private val _stopping = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    /** Session ids whose session.stop request is in flight, keyed by machine id. */
+    val stopping: StateFlow<Map<String, Set<String>>> = _stopping.asStateFlow()
+
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val lock = Any()
 
@@ -144,6 +148,17 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
     }
 
     fun machine(id: String): Machine? = _machines.value?.firstOrNull { it.id == id }
+
+    fun markStopping(machineId: String, sessionId: String) {
+        _stopping.update { cur -> cur + (machineId to (cur[machineId].orEmpty() + sessionId)) }
+    }
+
+    fun clearStopping(machineId: String, sessionId: String) {
+        _stopping.update { cur ->
+            val left = cur[machineId].orEmpty() - sessionId
+            if (left.isEmpty()) cur - machineId else cur + (machineId to left)
+        }
+    }
 }
 
 /** This list with [m] in place of the machine with its id, or added at the end. */

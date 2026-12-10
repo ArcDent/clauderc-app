@@ -34,7 +34,7 @@ var bodyCases = []bodyCase{
 	// Session list.
 	{protocol.MethodSessionsSubscribe, "sessions.subscribe", protocol.KindRequest, func() any { return &protocol.Empty{} }, `{}`},
 	{protocol.MethodSessionsSubscribe, "sessions.subscribe", protocol.KindResponse, func() any { return &protocol.SessionList{} },
-		`{"sessions":[{"id":"a1","name":"fix","cwd":"/p/x","state":"pending","profileId":"api.anthropic.com","lastActiveAt":` + ts + `}],` +
+		`{"sessions":[{"id":"a1","name":"fix","cwd":"/p/x","state":"pending","profileId":"api.anthropic.com","lastActiveAt":` + ts + `,"cache":{"expiresAt":` + ts + `,"ttl":"1h"}}],` +
 			`"profiles":[{"id":"default","kind":"default"},{"id":"api.anthropic.com","kind":"endpoint"},{"id":"other","kind":"other"}]}`},
 	{protocol.MethodSessionsUnsubscribe, "sessions.unsubscribe", protocol.KindRequest, func() any { return &protocol.Empty{} }, `{}`},
 	{protocol.MethodSessionsUnsubscribe, "sessions.unsubscribe", protocol.KindResponse, func() any { return &protocol.Empty{} }, `{}`},
@@ -47,7 +47,7 @@ var bodyCases = []bodyCase{
 	{protocol.MethodChatOpen, "chat.open", protocol.KindResponse, func() any { return &protocol.ChatOpenResponse{} },
 		`{"items":[{"seq":51,"kind":"user","text":"hi"},{"seq":52,"kind":"assistant","text":"hello"},` +
 			`{"seq":53,"kind":"tool","tool":{"toolUseId":"toolu_1","toolName":"Bash","summary":"运行 ls","input":{"command":"ls"},"result":{"content":"a.txt","isError":false}}}],` +
-			`"hasMore":true,"state":"idle","model":"claude-opus-4-1","permissionMode":"default","pending":null}`},
+			`"hasMore":true,"state":"idle","model":"claude-opus-4-1","permissionMode":"default","pending":null,"cache":{"expiresAt":` + ts + `,"ttl":"1h"}}`},
 	{protocol.MethodChatClose, "chat.close", protocol.KindRequest, func() any { return &protocol.ChatCloseRequest{} }, `{"sessionId":"a1"}`},
 	{protocol.MethodChatClose, "chat.close", protocol.KindResponse, func() any { return &protocol.Empty{} }, `{}`},
 	{protocol.MethodChatSend, "chat.send", protocol.KindRequest, func() any { return &protocol.ChatSendRequest{} },
@@ -93,6 +93,10 @@ var bodyCases = []bodyCase{
 		`{"sessionId":"a1","on":true,"text":"继续"}`},
 	{protocol.MethodChatAutoResume, "chat.autoResume", protocol.KindResponse, func() any { return &protocol.ChatAutoResumeResponse{} },
 		`{"limit":{"window":"fiveHour","text":"You've hit your 5-hour limit · resets 10:40pm (America/Denver)","resetsAt":"2026-11-19T05:40:00Z","autoResume":{"text":"继续","at":"2026-11-19T05:41:00Z"}}}`},
+	{protocol.MethodChatKeepAlive, "chat.keepAlive", protocol.KindRequest, func() any { return &protocol.ChatKeepAliveRequest{} },
+		`{"sessionId":"a1","mode":"3h","leadMinutes":5}`},
+	{protocol.MethodChatKeepAlive, "chat.keepAlive", protocol.KindResponse, func() any { return &protocol.ChatKeepAliveResponse{} },
+		`{"cache":{"expiresAt":` + ts + `,"ttl":"1h","keepAlive":{"mode":"3h","leadMinutes":5,"until":` + ts + `,"last":{"at":` + ts + `}}}}`},
 	{protocol.MethodChatRewind, "chat.rewind", protocol.KindRequest, func() any { return &protocol.ChatRewindRequest{} },
 		`{"sessionId":"a1","uuid":"6cbceb2c-343c-432b-b686-a0cbb8482651","restore":"both"}`},
 	{protocol.MethodChatRewind, "chat.rewind", protocol.KindResponse, func() any { return &protocol.ChatRewindResponse{} }, `{}`},
@@ -139,7 +143,15 @@ var bodyCases = []bodyCase{
 	// Plan usage.
 	{protocol.MethodUsageGet, "usage.get", protocol.KindRequest, func() any { return &protocol.Empty{} }, `{}`},
 	{protocol.MethodUsageGet, "usage.get", protocol.KindResponse, func() any { return &protocol.UsageResponse{} },
-		`{"available":true,"fiveHour":{"utilization":12.5,"resetsAt":"2026-11-14T22:00:00Z"},"sevenDay":{"utilization":30},"fetchedAt":"2026-11-14T18:00:00Z","stale":"expired"}`},
+		`{"available":true,"fiveHour":{"utilization":12.5,"resetsAt":"2026-11-14T22:00:00Z"},"sevenDay":{"utilization":30},"fetchedAt":"2026-11-14T18:00:00Z","stale":"expired","account":{"id":"e2c7394a-8e6f-4fb2-9b73-fba621c057ab","email":"lin@example.com","plan":"Max 5x"}}`},
+
+	{protocol.MethodWarmupGet, "warmup.get", protocol.KindRequest, func() any { return &protocol.Empty{} }, `{}`},
+	{protocol.MethodWarmupGet, "warmup.get", protocol.KindResponse, func() any { return &protocol.Warmup{} },
+		`{"weekly":true,"fiveHour":false,"last":{"at":` + ts + `,"outcome":"sent","fiveHourResetsAt":` + ts + `}}`},
+	{protocol.MethodWarmupSet, "warmup.set", protocol.KindRequest, func() any { return &protocol.WarmupSetRequest{} },
+		`{"weekly":false,"fiveHour":true}`},
+	{protocol.MethodWarmupSet, "warmup.set", protocol.KindResponse, func() any { return &protocol.Warmup{} },
+		`{"weekly":false,"fiveHour":true,"last":{"at":` + ts + `,"outcome":"failed","failure":"timeout"}}`},
 
 	// Git.
 	{protocol.MethodGitStatus, "git.status", protocol.KindRequest, func() any { return &protocol.GitStatusRequest{} }, `{"dir":"/p/x"}`},
@@ -208,7 +220,8 @@ func TestEveryMethodHasBodyTypes(t *testing.T) {
 		"sessions.subscribe", "sessions.unsubscribe",
 		"chat.open", "chat.close", "chat.send", "chat.answer", "chat.interrupt", "chat.handback",
 		"chat.models", "chat.setModel", "chat.setPermissionMode", "chat.commands", "chat.toolOutput", "chat.image",
-		"chat.autoResume", "chat.rewind", "session.create", "session.stop", "session.remove", "dirs.recent", "usage.get",
+		"chat.autoResume", "chat.keepAlive", "chat.rewind", "session.create", "session.stop", "session.remove", "dirs.recent", "usage.get",
+		"warmup.get", "warmup.set",
 		"git.status", "git.log", "git.show", "git.diff", "git.branches", "git.stage",
 		"git.unstage", "git.commit", "git.pull", "git.push", "git.switch", "dir.busy",
 		"term.open", "term.key", "term.close",

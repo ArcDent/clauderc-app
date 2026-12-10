@@ -143,6 +143,8 @@ import clauderc.app.protocol.SessionList
 import clauderc.app.ui.needsYou
 import clauderc.app.ui.TimeText
 import clauderc.app.ui.components.AppBar
+import clauderc.app.ui.components.CacheClock
+import clauderc.app.ui.components.CacheRowBadge
 import clauderc.app.ui.components.GroupBlock
 import clauderc.app.ui.components.LocalInGroup
 import clauderc.app.ui.components.ClaudercDialog
@@ -162,6 +164,7 @@ import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.TextTone
 import clauderc.app.ui.components.UnderlineField
+import clauderc.app.ui.components.UsageSheet
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.LocalSwapInEnabled
@@ -173,6 +176,7 @@ import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.inkMorphConfirm
 import clauderc.app.ui.components.panelConfirm
 import clauderc.app.ui.components.rememberAnchorBox
+import clauderc.app.ui.components.rememberCacheClock
 import clauderc.app.ui.components.rememberGrowSwap
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.components.rememberSwapIn
@@ -220,6 +224,7 @@ private sealed interface Overlay {
     /** The branch sheet of one directory, looked up again on every change so it shows fresh branches. */
     data class Branches(val profileId: String, val dir: String, val anchor: Rect? = null, override val machineId: String? = null) : Overlay
     data class Status(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
+    data class Usage(override val machineId: String? = null) : Overlay
     data class PickProfile(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
     data class Relay(val anchor: Rect? = null) : Overlay { override val machineId: String? = null }
 }
@@ -269,6 +274,11 @@ fun SessionsScreen(
     relays: List<RelayLink> = emptyList(),
     onForget: (SessionGroup) -> Unit = {},
     currentMachineId: String? = state.machine?.id,
+    onOpenUsage: () -> Unit = {},
+    onCloseUsage: () -> Unit = {},
+    onToggleWarmupWeekly: () -> Unit = {},
+    onToggleWarmupFiveHour: () -> Unit = {},
+    onRefreshUsage: () -> Unit = {},
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
@@ -301,6 +311,11 @@ fun SessionsScreen(
     }
     val machine = state.machine?.takeIf { it.id == currentMachineId }
     val online = machine?.online == true
+    val cacheExpiries = remember(state.groups) {
+        state.groups.orEmpty().flatMap { it.sessions }.mapNotNull { it.cache?.expiresAt?.toEpochMilli() }
+    }
+    val cacheClock = rememberCacheClock(cacheExpiries)
+    val overlayOwnsSnack = (overlay is Overlay.Usage || overlay is Overlay.Status) && overlay?.machineId == currentMachineId && machine != null
     val pull = rememberPullToRefreshState()
     val allDirs = remember(state.groups) {
         state.groups.orEmpty().flatMap { it.dirs }.distinctBy { it.cwd }
@@ -463,6 +478,7 @@ fun SessionsScreen(
                                     onOpenPending = openPendingEntry,
                                     onRefresh = onRefresh,
                                     onCreate = onCreate,
+                                    onOpenUsage = { overlay = Overlay.Usage(machine.id) },
                                 )
                             }
                             ui == UiStyle.Ink -> {
@@ -602,6 +618,7 @@ fun SessionsScreen(
                                         onOpenPending = openPendingEntry,
                                         onCreate = onCreate,
                                         onPair = onPair,
+                                        onOpenUsage = { overlay = Overlay.Usage(machine.id) },
                                     )
                                 }
                             }
@@ -674,7 +691,7 @@ fun SessionsScreen(
                                     }
                                 }
                                 state.usage?.takeIf { it.available }?.let { usage ->
-                                    item(key = "usage") { ClearUsageGrid(usage) }
+                                    item(key = "usage") { ClearUsageGrid(usage, onOpenUsage = { machine?.let { overlay = Overlay.Usage(it.id) } }) }
                                 }
                             }
                         }
@@ -772,6 +789,7 @@ fun SessionsScreen(
                                                 (dirTitleByCwd[cwd] ?: clauderc.app.ui.baseName(cwd)).takeIf { it.isNotEmpty() }
                                             },
                                             foldable = false,
+                                            cacheClock = cacheClock,
                                         )
                                     }
                                 }
@@ -875,6 +893,7 @@ fun SessionsScreen(
                                                                                 onToggleForks = { onToggleForks(node) },
                                                                                 showBranch = dir.rowsShowBranch,
                                                                                 drafts = state.drafts,
+                                                                                cacheClock = cacheClock,
                                                                                 modifier = Modifier.graphicsLayer {
                                                                                     val p = Motion.rowIn(r, reveal.floatValue)
                                                                                     alpha = p
@@ -937,7 +956,9 @@ fun SessionsScreen(
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             }
-            SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = 88.dp)
+            if (!overlayOwnsSnack) {
+                SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = 88.dp)
+            }
         }
     }
 
@@ -1067,6 +1088,10 @@ fun SessionsScreen(
             }
         }
         is Overlay.Status -> if (machine != null) {
+            DisposableEffect(machine.id) {
+                onOpenUsage()
+                onDispose { onCloseUsage() }
+            }
             val renameable = state.groups.orEmpty().filter { it.canRename }
             InkStatusPanel(
                 machine = machine,
@@ -1079,6 +1104,28 @@ fun SessionsScreen(
                     overlay = if (renameable.size == 1) Overlay.Rename(renameable.first(), o.machineId) else Overlay.PickProfile(o.anchor, o.machineId)
                 }) else null,
                 onOpenRelay = { overlay = Overlay.Relay(o.anchor) },
+                warmup = state.warmup,
+                onToggleWarmupWeekly = onToggleWarmupWeekly,
+                onToggleWarmupFiveHour = onToggleWarmupFiveHour,
+                snack = snack,
+            )
+        } else {
+            SideEffect { overlay = null }
+        }
+        is Overlay.Usage -> if (machine != null && state.usage != null && state.usage.available) {
+            DisposableEffect(machine.id) {
+                onOpenUsage()
+                onDispose { onCloseUsage() }
+            }
+            UsageSheet(
+                machine = machine,
+                usage = state.usage,
+                warmup = state.warmup,
+                onDismiss = { overlay = null },
+                onRefreshUsage = onRefreshUsage,
+                onToggleWarmupWeekly = onToggleWarmupWeekly,
+                onToggleWarmupFiveHour = onToggleWarmupFiveHour,
+                snack = snack,
             )
         } else {
             SideEffect { overlay = null }
@@ -1646,6 +1693,7 @@ private fun SessionNodeRows(
     indent: Dp = DirIndent,
     dirPrefix: (Session) -> String? = { null },
     foldable: Boolean = true,
+    cacheClock: CacheClock,
 ) = Leaving(node.session, acts, modifier) {
     val s = node.session
     val forks = node.forks
@@ -1672,7 +1720,7 @@ private fun SessionNodeRows(
             SessionRow(
                 s, enabled = enabled, onOpen = { onOpen(s) }, acts = acts, tight = agents.isNotEmpty(),
                 forks = if (foldable) forks.size else 0, forksCollapsed = node.forksCollapsed, onToggleForks = onToggleForks,
-                showBranch = showBranch, draft = drafts[s.id], indent = indent, dirPrefix = dirPrefix(s),
+                showBranch = showBranch, draft = drafts[s.id], indent = indent, dirPrefix = dirPrefix(s), cacheClock = cacheClock,
             )
             AgentRows(agents, enabled = enabled && !acts.isRemoving(s.id), spot = spot, tree = tree, onOpen = { onOpenAgent(s, it) }, indent = indent)
         }
@@ -1731,7 +1779,7 @@ private fun SessionNodeRows(
                         val agents = runningAgents(f)
                         SessionRow(
                             f, enabled = enabled, onOpen = { onOpen(f) }, acts = acts, tight = agents.isNotEmpty(),
-                            showBranch = showBranch, draft = drafts[f.id], indent = indent, dirPrefix = dirPrefix(f),
+                            showBranch = showBranch, draft = drafts[f.id], indent = indent, dirPrefix = dirPrefix(f), cacheClock = cacheClock,
                         )
                         AgentRows(agents, enabled = enabled && !acts.isRemoving(f.id), spot = spot, tree = tree, onOpen = { onOpenAgent(f, it) }, indent = indent)
                     }
@@ -1846,6 +1894,7 @@ private fun SessionRow(
     draft: String? = null,
     indent: Dp = DirIndent,
     dirPrefix: String? = null,
+    cacheClock: CacheClock,
 ) {
     val sp = Clauderc.spacing
     val hub = acts.swipe
@@ -1917,7 +1966,7 @@ private fun SessionRow(
                 ) { StatusGlyph(it) }
                 Column(Modifier.weight(1f).clipToBounds()) {
                     Column(Modifier.graphicsLayer { translationX = slide.value }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        SessionRowText(s, showBranch, draft, dirPrefix, stopping = s.id in acts.stopping)
+                        SessionRowText(s, showBranch, draft, dirPrefix, stopping = s.id in acts.stopping, cacheClock = cacheClock)
                     }
                 }
             }
@@ -1952,10 +2001,17 @@ private fun SessionRow(
 
 /** A session row's title and time over its state line; the part of the row that slides. */
 @Composable
-private fun SessionRowText(s: Session, showBranch: Boolean, draft: String?, dirPrefix: String? = null, stopping: Boolean) {
+private fun SessionRowText(s: Session, showBranch: Boolean, draft: String?, dirPrefix: String? = null, stopping: Boolean, cacheClock: CacheClock) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    Row(horizontalArrangement = Arrangement.spacedBy(sp.sp3), verticalAlignment = Alignment.Bottom) {
+    val plate = Clauderc.style == UiStyle.Plate
+    val rowCache = s.cache?.takeIf { s.state != SessionState.Working && !stopping }
+    val since = TimeText.relative(s.lastActiveAt)
+    val metaText = contextPercent(s.context)?.let { "上下文 $it% · $since" } ?: since
+    Row(
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             display(s),
             modifier = Modifier.weight(1f),
@@ -1964,50 +2020,53 @@ private fun SessionRowText(s: Session, showBranch: Boolean, draft: String?, dirP
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val since = TimeText.relative(s.lastActiveAt)
-        // 印版 sets the time and the second line in small monospace.
-        val plate = Clauderc.style == UiStyle.Plate
-        Text(contextPercent(s.context)?.let { "上下文 $it% · $since" } ?: since, fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.caption, fontFamily = if (plate) MonoFamily else null, color = c.fg3, maxLines = 1)
+        if (rowCache != null) {
+            CacheRowBadge(cache = rowCache, clock = cacheClock)
+        }
     }
     // The directory is the row above, so the second line is the state and Claude Code's one-line progress, as in its agent view.
     // A worktree session leads with the worktree mark and its branch; others name their branch when [showBranch].
     // A draft takes the whole line: 「草稿：」 and its first line (.draft).
     val branch = s.branch?.takeIf { s.worktree != null || showBranch }
     val drafted = draft?.trim()?.takeIf { it.isNotEmpty() }?.lineSequence()?.first()
-    val plate = Clauderc.style == UiStyle.Plate
-    AnimatedContent(
-        stopping,
-        transitionSpec = { fadeIn(Motion.enter()) togetherWith fadeOut(Motion.exit()) using null },
-        label = "stopping",
-    ) { inFlight ->
-        Text(
-            buildAnnotatedString {
-                if (!dirPrefix.isNullOrEmpty()) {
-                    append(dirPrefix)
-                    append(" · ")
-                }
-                if (drafted != null && !inFlight) {
-                    withStyle(SpanStyle(color = c.danger)) { append("草稿：") }
-                    append(drafted)
-                    return@buildAnnotatedString
-                }
-                if (branch != null) {
-                    if (s.worktree != null) appendInlineContent(WorktreeMark, "worktree")
-                    withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.monoSm)) { append(branch) }
-                    append(" · ")
-                }
-                val word = if (inFlight) "正在停止" else sessionStateText(s)
-                if (!inFlight && (s.state == SessionState.Pending || needsReply(s))) withStyle(SpanStyle(color = c.accent)) { append(word) } else append(word)
-                // The detail still tells what the session was doing, which a stop in flight is ending.
-                if (!inFlight) s.detail?.takeIf { it.isNotBlank() }?.let { append(" · ${it.trim()}") }
-            },
-            fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.label,
-            fontFamily = if (plate) MonoFamily else null,
-            color = c.fg2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            inlineContent = worktreeMark,
-        )
+    Row(horizontalArrangement = Arrangement.spacedBy(sp.sp2), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedContent(
+            stopping,
+            modifier = Modifier.weight(1f),
+            transitionSpec = { fadeIn(Motion.enter()) togetherWith fadeOut(Motion.exit()) using null },
+            label = "stopping",
+        ) { inFlight ->
+            Text(
+                buildAnnotatedString {
+                    if (!dirPrefix.isNullOrEmpty()) {
+                        append(dirPrefix)
+                        append(" · ")
+                    }
+                    if (drafted != null && !inFlight) {
+                        withStyle(SpanStyle(color = c.danger)) { append("草稿：") }
+                        append(drafted)
+                        return@buildAnnotatedString
+                    }
+                    if (branch != null) {
+                        if (s.worktree != null) appendInlineContent(WorktreeMark, "worktree")
+                        withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.monoSm)) { append(branch) }
+                        append(" · ")
+                    }
+                    val word = if (inFlight) "正在停止" else sessionStateText(s)
+                    if (!inFlight && (s.state == SessionState.Pending || needsReply(s))) withStyle(SpanStyle(color = c.accent)) { append(word) } else append(word)
+                    // The detail still tells what the session was doing, which a stop in flight is ending.
+                    if (!inFlight) s.detail?.takeIf { it.isNotBlank() }?.let { append(" · ${it.trim()}") }
+                },
+                fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.label,
+                fontFamily = if (plate) MonoFamily else null,
+                color = c.fg2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                inlineContent = worktreeMark,
+            )
+        }
+        // 印版 sets the time and the second line in small monospace.
+        Text(metaText, fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.caption, fontFamily = if (plate) MonoFamily else null, color = c.fg3, maxLines = 1)
     }
 }
 

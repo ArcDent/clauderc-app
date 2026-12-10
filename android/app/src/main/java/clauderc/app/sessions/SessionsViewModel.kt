@@ -12,6 +12,7 @@ import clauderc.app.git.busyTitle
 import clauderc.app.git.failureOf
 import clauderc.app.git.gitMachineOnline
 import clauderc.app.git.gitResultUnknown
+import clauderc.app.net.ConnectionState
 import clauderc.app.net.Relay
 import clauderc.app.net.RemoteException
 import clauderc.app.net.call
@@ -31,13 +32,19 @@ import clauderc.app.protocol.SessionIdRequest
 import clauderc.app.protocol.SessionList
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.UsageResponse
+import clauderc.app.protocol.Warmup
+import clauderc.app.protocol.WarmupSetRequest
 import clauderc.app.ui.baseName
+import clauderc.app.ui.components.WarmupUiState
 import clauderc.app.ui.needsReply
 import clauderc.app.ui.profileTitle
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -254,6 +261,8 @@ data class SessionsUiState(
     val refreshing: Boolean = false,
     /** The plan usage of the machine's Claude login; shown only when available. */
     val usage: UsageResponse? = null,
+    /** Account warmup switches and peer lock state. */
+    val warmup: WarmupUiState = WarmupUiState(),
     /** A branch switch waiting for the user, because a session is working in the directory. */
     val switchAsk: BranchSwitch? = null,
     /** Session id to the text typed into its composer and not sent yet. */
@@ -305,9 +314,6 @@ class SessionsViewModel(
     /** Stops and removals already shown while the agent is still on them; null means removed. */
     private val pendingActs = MutableStateFlow<Map<String, SessionState?>>(emptyMap())
 
-    /** Tracks only the time that session.stop is in flight, not the list refresh. */
-    private val stopping = MutableStateFlow<Set<String>>(emptySet())
-
     /** Counts refused removals so the UI restores a row that folded away before session.remove failed. */
     private val removeFailed = MutableStateFlow(0)
 
@@ -315,6 +321,27 @@ class SessionsViewModel(
     private val forgetting = MutableStateFlow(ForgetState())
 
     private val usage = MutableStateFlow<UsageResponse?>(null)
+    private val warmup = MutableStateFlow(WarmupUiState())
+
+    private enum class WarmupLoadState { Idle, Loading, Ready, Failed }
+
+    private sealed interface PeerWarmupCheck {
+        data object NotActive : PeerWarmupCheck
+        data class Active(val name: String, val warmup: Warmup) : PeerWarmupCheck
+        data object Failed : PeerWarmupCheck
+    }
+
+    private data class WarmupOp(val seq: Long, val weekly: Boolean, val fiveHour: Boolean)
+    private val warmupOps = Channel<WarmupOp>(Channel.UNLIMITED)
+    private var warmupSeq = 0L
+    private var warmupSettled = 0L
+    /** Last local Warmup confirmed by the agent (from warmup.get or any succeeded warmup.set). */
+    private var confirmedWarmup: Warmup? = null
+    private var warmupLoadState = WarmupLoadState.Idle
+    private var warmupLoadGen = 0L
+    private var warmupLoadJob: Job? = null
+    private val usageOpen = MutableStateFlow(false)
+    private var relayOnline = true
 
     private val groupSettings = combine(
         names.names(machineId),
@@ -331,8 +358,12 @@ class SessionsViewModel(
         val removeFailed: Int,
         val stopping: Set<String>,
     )
-    private val activity = combine(refreshing, pendingActs, usage, removeFailed, stopping, ::ActivityState)
-        .combine(forgetting, ::Pair)
+    private val activity = combine(
+        combine(refreshing, pendingActs, usage, removeFailed, fleet.stopping.map { it[machineId].orEmpty() }.distinctUntilChanged(), ::ActivityState),
+        forgetting,
+        warmup,
+        ::Triple,
+    )
 
     /** Profile id to directory to the branch its rows are narrowed to; only in memory, so a restart shows every branch. */
     private val branchFilters = MutableStateFlow<Map<String, Map<String, String>>>(emptyMap())
@@ -344,7 +375,7 @@ class SessionsViewModel(
     private val switchAsk = MutableStateFlow<BranchSwitch?>(null)
     private val git = combine(branchFilters, branches, switchAsk, ::Triple)
 
-    val state: StateFlow<SessionsUiState> = combine(fleet.machines, fleet.sessions, groupSettings, activity, git) { machines, sessions, settings, (act, forget), (filters, known, ask) ->
+    val state: StateFlow<SessionsUiState> = combine(fleet.machines, fleet.sessions, groupSettings, activity, git) { machines, sessions, settings, (act, forget, warm), (filters, known, ask) ->
         val cached = known.mapNotNull { (dir, response) -> response?.let { dir to it } }.toMap()
         SessionsUiState(
             machine = machines?.firstOrNull { it.id == machineId },
@@ -361,6 +392,7 @@ class SessionsViewModel(
             },
             refreshing = act.refreshing,
             usage = act.usage,
+            warmup = warm,
             switchAsk = ask,
             drafts = settings.drafts,
             stopping = act.stopping,
@@ -383,6 +415,69 @@ class SessionsViewModel(
 
     init {
         loadUsage()
+        viewModelScope.launch {
+            for (op in warmupOps) {
+                if (op.seq != warmupSeq) continue
+                try {
+                    val res = relay.call(
+                        Method.WARMUP_SET, machineId, WarmupSetRequest(op.weekly, op.fiveHour),
+                        WarmupSetRequest.serializer(), Warmup.serializer(),
+                    )
+                    confirmedWarmup = res
+                    if (op.seq == warmupSeq) {
+                        warmupSettled = op.seq
+                        warmup.update { it.copy(local = res) }
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                    if (op.seq == warmupSeq) {
+                        warmupSettled = op.seq
+                        val rollback = confirmedWarmup
+                        warmup.update { it.copy(local = rollback) }
+                        _messages.send(
+                            when {
+                                e is TimeoutCancellationException -> "目标机没有回应，预热设置可能没保存"
+                                e is RemoteException && e.code == ErrorCode.UNKNOWN_METHOD -> "这台目标机的程序还不支持预热"
+                                e is RemoteException -> e.message?.ifEmpty { null } ?: "设置预热失败"
+                                else -> "设置预热失败：${e.message}"
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            relay.stateOf(machineId).collect {
+                val wasOnline = relayOnline
+                relayOnline = it == ConnectionState.Connected
+                if (!wasOnline && relayOnline && usageOpen.value) reloadWarmup()
+            }
+        }
+        // Re-check warmup across online peers whenever the set of online machines changes while the usage panel is open.
+        viewModelScope.launch {
+            var prevOnline: Map<String, String?>? = null
+            fleet.machines
+                .map { list -> list.orEmpty().filter { it.online }.associate { it.id to it.connId } }
+                .distinctUntilChanged()
+                .collect { online ->
+                    val changed = prevOnline != null && prevOnline != online
+                    prevOnline = online
+                    if (changed && usageOpen.value) {
+                        reloadWarmup()
+                    }
+                }
+        }
+        // Also reload if the account becomes known or changes while the panel is already open.
+        viewModelScope.launch {
+            var prevAccount: String? = null
+            usage.map { it?.account?.id }.distinctUntilChanged().collect { accountId ->
+                val changed = prevAccount != accountId
+                prevAccount = accountId
+                if (changed && usageOpen.value) {
+                    reloadWarmup()
+                }
+            }
+        }
         // Each directory in a git repository reads its branches once, when it first shows up.
         viewModelScope.launch {
             fleet.sessions.map { gitDirs(it[machineId]) }.distinctUntilChanged().collect { dirs ->
@@ -507,10 +602,164 @@ class SessionsViewModel(
     private fun loadUsage() {
         viewModelScope.launch {
             try {
-                usage.value = relay.call(Method.USAGE_GET, machineId, Empty(), Empty.serializer(), UsageResponse.serializer())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+                val res = relay.call(Method.USAGE_GET, machineId, Empty(), Empty.serializer(), UsageResponse.serializer())
+                usage.value = res
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            }
+        }
+    }
+
+    private fun isMachineOnline(): Boolean =
+        relayOnline && fleet.machine(machineId)?.online == true
+
+    /**
+     * Marks the usage panel open and reads warmup state for this machine and every other online machine,
+     * issuing fresh usage.get requests to identify same-account peers.
+     */
+    fun openUsage() {
+        usageOpen.value = true
+        reloadWarmup()
+    }
+
+    /** Marks the usage panel closed and cancels any in-flight warmup check. */
+    fun closeUsage() {
+        usageOpen.value = false
+        warmupLoadGen++
+        warmupLoadJob?.cancel()
+        warmupLoadJob = null
+        if (warmupLoadState == WarmupLoadState.Loading) warmupLoadState = WarmupLoadState.Idle
+    }
+
+    private fun reloadWarmup() {
+        val accountId = usage.value?.account?.id
+        if (accountId == null) {
+            warmupLoadGen++
+            warmupLoadJob?.cancel()
+            warmupLoadJob = null
+            warmupLoadState = WarmupLoadState.Idle
+            confirmedWarmup = null
+            warmup.value = WarmupUiState()
+            return
+        }
+        warmupLoadJob?.cancel()
+        val gen = ++warmupLoadGen
+        if (!isMachineOnline()) {
+            warmupLoadJob = null
+            warmupLoadState = WarmupLoadState.Failed
+            return
+        }
+        val seqAtStart = warmupSeq
+        warmupLoadState = WarmupLoadState.Loading
+        warmupLoadJob = viewModelScope.launch {
+            val ownJob = async {
+                try {
+                    Result.success(relay.call(Method.WARMUP_GET, machineId, Empty(), Empty.serializer(), Warmup.serializer()))
+                } catch (e: Exception) {
+                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                    Result.failure(e)
+                }
+            }
+            val peers = fleet.machines.value.orEmpty().filter { it.online && it.id != machineId }
+            val peerJobs = peers.map { peer ->
+                async {
+                    val peerUsage = try {
+                        relay.call(Method.USAGE_GET, peer.id, Empty(), Empty.serializer(), UsageResponse.serializer())
+                    } catch (e: Exception) {
+                        if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                        return@async PeerWarmupCheck.Failed
+                    }
+                    if (peerUsage.account?.id != accountId) return@async PeerWarmupCheck.NotActive
+                    val w = try {
+                        relay.call(Method.WARMUP_GET, peer.id, Empty(), Empty.serializer(), Warmup.serializer())
+                    } catch (e: Exception) {
+                        if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                        return@async PeerWarmupCheck.Failed
+                    }
+                    if (w.weekly || w.fiveHour) PeerWarmupCheck.Active(peer.name, w) else PeerWarmupCheck.NotActive
+                }
+            }
+            val own = ownJob.await().getOrNull()
+            val peerResults = peerJobs.awaitAll()
+            if (gen != warmupLoadGen) return@launch
+            val activePeer = peerResults.filterIsInstance<PeerWarmupCheck.Active>().firstOrNull()
+            val anyPeerFailed = peerResults.any { it is PeerWarmupCheck.Failed }
+            warmupLoadState = if (own == null || anyPeerFailed) WarmupLoadState.Failed else WarmupLoadState.Ready
+            val setDuringLoad = warmupSeq != seqAtStart
+            if (!setDuringLoad && own != null) {
+                confirmedWarmup = own
+            }
+            warmup.update { cur ->
+                val nextLocal = if (setDuringLoad) cur.local else (own ?: cur.local)
+                WarmupUiState(
+                    local = nextLocal,
+                    peerMachineName = activePeer?.name,
+                    peerWarmup = activePeer?.warmup,
+                )
+            }
+        }
+    }
+
+    /** Toggles the weekly warmup switch against the latest pending state. */
+    fun toggleWarmupWeekly() = toggleWarmup(weeklySwitch = true)
+
+    /** Toggles the 5-hour warmup switch against the latest pending state. */
+    fun toggleWarmupFiveHour() = toggleWarmup(weeklySwitch = false)
+
+    private fun toggleWarmup(weeklySwitch: Boolean) {
+        if (usage.value?.account == null) return
+        if (!isMachineOnline()) {
+            _messages.trySend("目标机不在线")
+            return
+        }
+        val cur = warmup.value
+        val local = cur.local
+        val peer = cur.peerMachineName
+        val turningOff = peer == null && local != null && (if (weeklySwitch) local.weekly else local.fiveHour)
+        if (!turningOff) {
+            when (warmupLoadState) {
+                WarmupLoadState.Idle, WarmupLoadState.Loading -> {
+                    _messages.trySend("正在读取预热设置")
+                    return
+                }
+                WarmupLoadState.Failed -> {
+                    _messages.trySend(if (peer != null) "已在 $peer 开着" else "没能读到预热设置，稍后再试")
+                    return
+                }
+                WarmupLoadState.Ready -> {
+                    if (peer != null) {
+                        _messages.trySend("已在 $peer 开着")
+                        return
+                    }
+                }
+            }
+            if (local == null) {
+                _messages.trySend("没能读到预热设置，稍后再试")
+                return
+            }
+        }
+        val base = local
+        val nextWeekly = if (weeklySwitch) !base.weekly else base.weekly
+        val nextFiveHour = if (weeklySwitch) base.fiveHour else !base.fiveHour
+        val seq = ++warmupSeq
+        val next = base.copy(weekly = nextWeekly, fiveHour = nextFiveHour)
+        warmup.update { it.copy(local = next) }
+        warmupOps.trySend(WarmupOp(seq, nextWeekly, nextFiveHour))
+    }
+
+    /** Refreshes plan usage and warmup state from inside the usage sheet. */
+    fun refreshUsage() {
+        viewModelScope.launch {
+            try {
+                val res = relay.call(Method.USAGE_GET, machineId, Empty(), Empty.serializer(), UsageResponse.serializer())
+                val prevAccount = usage.value?.account?.id
+                usage.value = res
+                if (res.account?.id == prevAccount || !usageOpen.value) reloadWarmup()
+                _messages.send("已刷新用量")
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                val reason = if (e is RemoteException) e.message?.ifEmpty { null } ?: "刷新用量失败" else "刷新用量失败"
+                _messages.send(reason)
             }
         }
     }
@@ -601,7 +850,7 @@ class SessionsViewModel(
         val isStop = method == Method.SESSION_STOP
         val id = session.id
         val name = display(session)
-        if (isStop) stopping.update { it + id }
+        if (isStop) fleet.markStopping(machineId, id)
         val before = pendingActs.getAndUpdate { if (!isStop && id in it && it[id] == null) it else it + (id to shown) }
         if (!isStop && id in before && before[id] == null) return
         (if (isStop) viewModelScope else appScope ?: viewModelScope).launch(Dispatchers.Main.immediate) {
@@ -609,7 +858,7 @@ class SessionsViewModel(
                 try {
                     relay.call(method, machineId, SessionIdRequest(id), SessionIdRequest.serializer(), Empty.serializer())
                 } finally {
-                    if (isStop) stopping.update { it - id }
+                    if (isStop) fleet.clearStopping(machineId, id)
                 }
                 fleet.refresh(machineId)
                 done?.let { _messages.send(it) }

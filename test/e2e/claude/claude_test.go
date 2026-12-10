@@ -68,7 +68,14 @@ const (
 	// the account login reads no user settings, where Claude Code keeps the
 	// bypassPermissions consent.
 	noMode
+	// shortCache forces 5-minute prompt caching. Its --settings comes after
+	// the account login's and replaces it, so it points claude back at the
+	// first-party API itself: otherwise the gateway in claude's own
+	// environment is used with the login, and refused.
+	shortCache
 )
+
+const shortCacheSettings = `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com","FORCE_PROMPT_CACHING_5M":"1"}}`
 
 // endpoint is the custom endpoint of CLAUDERC_E2E_BASE_URL and
 // CLAUDERC_E2E_API_KEY; with url empty sessions start on the account login.
@@ -188,11 +195,13 @@ func newHarness(t *testing.T) *harness {
 	x.safeLife = lifecycle.New(lifecycle.Options{Source: x.src, Dir: dir, ExtraFlags: append(slices.Clone(plainFlags), "--safe-mode"), Logger: logger})
 	x.noModeLife = lifecycle.New(lifecycle.Options{Source: x.src, Dir: dir, ExtraFlags: []string{"--effort", "low"}, Logger: logger})
 	x.chats = chat.New(chat.Options{
-		Source: x.src,
-		Push:   agent.PusherFunc(x.push),
-		Waker:  x.life,
-		Forker: x.life,
-		Attach: attach.Options{Linger: 2 * time.Second},
+		Source:              x.src,
+		Push:                agent.PusherFunc(x.push),
+		Waker:               x.life,
+		Forker:              x.life,
+		Attach:              attach.Options{Linger: 2 * time.Second},
+		KeepAliveShortCache: true,
+		KeepAliveInterval:   2 * time.Second,
 	})
 	return x
 }
@@ -227,7 +236,9 @@ func (x *harness) call(t *testing.T, method protocol.Method, body any) (protocol
 func (x *harness) create(t *testing.T, l launchMode, req protocol.SessionCreateRequest) string {
 	t.Helper()
 	life := x.life
-	if l == safe {
+	if l == shortCache {
+		life = lifecycle.New(lifecycle.Options{Source: x.src, Dir: x.launch, ExtraFlags: append(slices.Clone(plainFlags), "--settings", shortCacheSettings)})
+	} else if l == safe {
 		life = x.safeLife
 	} else if l == noMode {
 		life = x.noModeLife

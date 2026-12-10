@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "kind": "evt",
+  "method": "sessions.changed",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "sessions": [
+      {
+        "id": "a1b2c3",
+        "name": "缓存测试",
+        "cwd": "/srv/example/cache-demo",
+        "state": "idle",
+        "profileId": "api.anthropic.com",
+        "lastActiveAt": "2026-12-08T09:55:00Z",
+        "cache": {
+          "expiresAt": "2026-12-08T10:55:00Z",
+          "ttl": "1h",
+          "keepAlive": {
+            "mode": "3h",
+            "leadMinutes": 5,
+            "until": "2026-12-08T12:00:00Z",
+            "last": {
+              "at": "2026-12-08T09:55:00Z"
+            }
+          }
+        }
+      },
+      {
+        "id": "d4e5f6",
+        "name": "短缓存测试",
+        "cwd": "/srv/example/short-cache-demo",
+        "state": "idle",
+        "profileId": "default",
+        "lastActiveAt": "2026-12-08T09:58:00Z",
+        "cache": {
+          "expiresAt": "2026-12-08T10:03:00Z",
+          "ttl": "5m"
+        }
+      }
+    ],
+    "profiles": [
+      {
+        "id": "default",
+        "kind": "default"
+      },
+      {
+        "id": "api.anthropic.com",
+        "kind": "endpoint"
+      }
+    ]
+  }
+}

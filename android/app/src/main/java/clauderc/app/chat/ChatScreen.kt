@@ -151,10 +151,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import clauderc.app.protocol.CacheTtl
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.ChatLimits
 import clauderc.app.protocol.Command
 import clauderc.app.protocol.ItemKind
+import clauderc.app.protocol.KeepAliveMode
 import clauderc.app.protocol.ModelOption
 import clauderc.app.protocol.PermissionMode
 import clauderc.app.protocol.SessionState
@@ -169,6 +171,7 @@ import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.BarSubButton
 import clauderc.app.ui.components.BarTitle
 import clauderc.app.ui.components.BusyRing
+import clauderc.app.ui.components.CacheBarButton
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.ClaudercDialog
 import clauderc.app.ui.components.FieldError
@@ -186,6 +189,7 @@ import clauderc.app.ui.components.captureAnchor
 import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.inkMorphConfirm
 import clauderc.app.ui.components.rememberAnchorBox
+import clauderc.app.ui.components.rememberCacheClock
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.components.swapIn
 import androidx.compose.foundation.selection.toggleable
@@ -270,10 +274,14 @@ class ChatActions(
     val onRewind: (ChatItem, String) -> Unit = { _, _ -> },
     /** Jumps directly to the next pending session shown after answering the current one. */
     val onOpenNextPending: (PendingEntry) -> Unit = {},
+    /** Sets the prompt cache keep-alive: its mode, and its lead minutes when on. */
+    val onKeepAlive: (KeepAliveMode, Int?) -> Unit = { _, _ -> },
+    /** Steps the prompt cache keep-alive lead minutes by delta against the latest pending state. */
+    val onStepKeepAliveLead: (Int) -> Unit = {},
 )
 
 /** The sheets and dialogs the chat page opens, one at a time. */
-private enum class ChatSheet { Attach, Model, Mode, Control, Fork, Worktree }
+private enum class ChatSheet { Attach, Model, Mode, Control, Fork, Worktree, KeepAlive }
 
 private data class RewindPanel(val seq: Long, val confirmed: Boolean = false)
 
@@ -306,6 +314,21 @@ fun ChatScreen(
     }
     var ctlAnchor by remember { mutableStateOf<Rect?>(null) }
     var attachAnchor by remember { mutableStateOf<Rect?>(null) }
+    var cacheAnchor by remember { mutableStateOf<Rect?>(null) }
+    val cache = state.cache
+    val cacheClock = rememberCacheClock(remember(cache?.expiresAt) { listOfNotNull(cache?.expiresAt?.toEpochMilli()) })
+    val barCache = cache?.takeIf { state.state != SessionState.Working && !state.stopping }
+    val onTapCache: (Rect?) -> Unit = { rect ->
+        val cur = state.cache
+        if (cur != null) {
+            if (cur.ttl == CacheTtl.FiveMinutes) {
+                snack.show("5 分钟缓存的会话不能保活")
+            } else {
+                cacheAnchor = rect
+                sheet = ChatSheet.KeepAlive
+            }
+        }
+    }
     var rewindPanel by rememberSaveable(stateSaver = rewindPanelSaver) { mutableStateOf(null) }
     val rewinding = rewindPanel?.let { panel -> state.items.firstOrNull { it.seq == panel.seq } }
     val viewerSelection = rememberViewerSelection(state)
@@ -391,6 +414,10 @@ fun ChatScreen(
                     }
                 }
 
+                if (barCache != null) {
+                    CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache)
+                }
+
                 val termEnabled = state.online && state.state != SessionState.Stopped
                 val termPress = remember { MutableInteractionSource() }
                 Box(
@@ -467,6 +494,9 @@ fun ChatScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+                    if (barCache != null) {
+                        CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache)
                     }
                     SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped)
                     var gitMenu by remember { mutableStateOf(false) }
@@ -547,16 +577,19 @@ fun ChatScreen(
                 },
                 actions = {
                     if (ui == UiStyle.Tile) {
-                        // 素卡 grouped right white pill (.pillgroup): Terminal + Git together.
+                        // 素卡 grouped right white pill (.pillgroup): Cache + Terminal + Git together.
                         var gitMenu by remember { mutableStateOf(false) }
                         val canAct = state.online && state.session != null
                         Row(
                             Modifier
                                 .tileSurface(c.card, 999.dp)
-                                .padding(horizontal = 4.dp)
+                                .padding(horizontal = if (barCache != null) 2.dp else 4.dp)
                                 .testTag("tileChatPillGroup"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (barCache != null) {
+                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = true)
+                            }
                             SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = true)
                             Box {
                                 SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = canAct, small = true)
@@ -568,16 +601,22 @@ fun ChatScreen(
                             }
                         }
                     } else {
-                        SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped)
-                        // The git icon opens a small menu: fork this session, start one in a new worktree, or see git.
-                        var gitMenu by remember { mutableStateOf(false) }
-                        Box {
-                            SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = state.online && state.session != null)
-                            val canAct = state.online && state.session != null
-                            PopMenu(gitMenu && canAct, onDismiss = { gitMenu = false }) {
-                                PopMenuItem("Fork", Symbols.CallSplit, onClick = { gitMenu = false; sheet = ChatSheet.Fork }, enabled = canAct, first = true)
-                                PopMenuItem("Worktree", Symbols.AltRoute, onClick = { gitMenu = false; actions.onClearWorktreeError(); sheet = ChatSheet.Worktree }, enabled = canAct)
-                                PopMenuItem("看 git", Symbols.AccountTree, onClick = { gitMenu = false; state.session?.cwd?.let(actions.onOpenGit) }, enabled = canAct)
+                        val compact = barCache != null
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (barCache != null) {
+                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = compact)
+                            }
+                            SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = compact)
+                            // The git icon opens a small menu: fork this session, start one in a new worktree, or see git.
+                            var gitMenu by remember { mutableStateOf(false) }
+                            Box {
+                                SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = state.online && state.session != null, small = compact)
+                                val canAct = state.online && state.session != null
+                                PopMenu(gitMenu && canAct, onDismiss = { gitMenu = false }) {
+                                    PopMenuItem("Fork", Symbols.CallSplit, onClick = { gitMenu = false; sheet = ChatSheet.Fork }, enabled = canAct, first = true)
+                                    PopMenuItem("Worktree", Symbols.AltRoute, onClick = { gitMenu = false; actions.onClearWorktreeError(); sheet = ChatSheet.Worktree }, enabled = canAct)
+                                    PopMenuItem("看 git", Symbols.AccountTree, onClick = { gitMenu = false; state.session?.cwd?.let(actions.onOpenGit) }, enabled = canAct)
+                                }
                             }
                         }
                     }
@@ -757,8 +796,10 @@ fun ChatScreen(
             }
         }
         viewing?.let { v -> ChatImageViewer(v, state, actions, onSelected = viewerSelection::select, onClosed = viewerSelection::close) }
-        // Drawn after the viewer, so a snackbar shows over it.
-        SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = if (viewing != null) 24.dp else 84.dp, onCamera = viewing != null)
+        // Drawn after the viewer, so a snackbar shows over it; KeepAliveSheet hosts the snack inside its own dialog.
+        if (sheet != ChatSheet.KeepAlive) {
+            SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = if (viewing != null) 24.dp else 84.dp, onCamera = viewing != null)
+        }
     }
     }
 
@@ -891,6 +932,25 @@ fun ChatScreen(
                 onEdit = actions.onClearWorktreeError,
                 onCreate = actions.onCreateWorktree,
             )
+        }
+        ChatSheet.KeepAlive -> {
+            when {
+                cache == null -> SideEffect { sheet = null }
+                cache.ttl == CacheTtl.FiveMinutes -> SideEffect {
+                    sheet = null
+                    snack.show("5 分钟缓存的会话不能保活")
+                }
+                else -> KeepAliveSheet(
+                    cache = cache,
+                    clock = cacheClock,
+                    enabled = state.online,
+                    anchor = cacheAnchor,
+                    snack = snack,
+                    onKeepAlive = actions.onKeepAlive,
+                    onStepLead = actions.onStepKeepAliveLead,
+                    onDismiss = { sheet = null },
+                )
+            }
         }
         null -> Unit
     }
@@ -1138,7 +1198,7 @@ private fun InkChatControlPanel(
         }
         Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
             Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = Clauderc.fontSizes.headline, fontWeight = FontWeight.SemiBold, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (meta.isNotEmpty()) {
                     Text(meta, fontSize = 13.sp, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

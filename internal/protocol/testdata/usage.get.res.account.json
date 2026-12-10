@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-073",
+  "method": "usage.get",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "available": true,
+    "fiveHour": {
+      "utilization": 12.5,
+      "resetsAt": "2026-12-08T15:00:00Z"
+    },
+    "sevenDay": {
+      "utilization": 30,
+      "resetsAt": "2026-12-11T00:00:00Z"
+    },
+    "fetchedAt": "2026-12-08T10:00:00Z",
+    "account": {
+      "id": "e2c7394a-8e6f-4fb2-9b73-fba621c057ab",
+      "email": "lin@example.com",
+      "plan": "Max 5x"
+    }
+  }
+}

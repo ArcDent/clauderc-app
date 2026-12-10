@@ -712,7 +712,7 @@ func TestMethodsListsAllChatMethods(t *testing.T) {
 	want := map[protocol.Method]bool{
 		protocol.MethodChatOpen: true, protocol.MethodChatClose: true, protocol.MethodChatSend: true,
 		protocol.MethodChatAnswer: true, protocol.MethodChatInterrupt: true, protocol.MethodChatModels: true,
-		protocol.MethodChatHandback: true,
+		protocol.MethodChatHandback: true, protocol.MethodChatKeepAlive: true,
 		protocol.MethodChatSetModel: true, protocol.MethodChatSetPermissionMode: true, protocol.MethodChatCommands: true,
 		protocol.MethodChatToolOutput: true, protocol.MethodChatImage: true, protocol.MethodChatAutoResume: true, protocol.MethodChatRewind: true,
 		protocol.MethodTermOpen: true, protocol.MethodTermKey: true, protocol.MethodTermClose: true,

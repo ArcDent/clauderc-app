@@ -115,6 +115,7 @@ object Method {
     const val CHAT_TOOL_OUTPUT = "chat.toolOutput"
     const val CHAT_IMAGE = "chat.image"
     const val CHAT_AUTO_RESUME = "chat.autoResume"
+    const val CHAT_KEEP_ALIVE = "chat.keepAlive"
     const val CHAT_REWIND = "chat.rewind"
     const val CHAT_ITEMS = "chat.items"
     const val CHAT_PENDING = "chat.pending"
@@ -132,6 +133,8 @@ object Method {
     const val PROFILE_FORGET = "profile.forget"
     const val DIRS_RECENT = "dirs.recent"
     const val USAGE_GET = "usage.get"
+    const val WARMUP_GET = "warmup.get"
+    const val WARMUP_SET = "warmup.set"
 
     const val GIT_STATUS = "git.status"
     const val GIT_LOG = "git.log"
@@ -161,6 +164,7 @@ object Method {
         TERM_CLOSE,
         DIRS_RECENT,
         USAGE_GET,
+        WARMUP_GET,
         GIT_STATUS,
         GIT_LOG,
         GIT_SHOW,
