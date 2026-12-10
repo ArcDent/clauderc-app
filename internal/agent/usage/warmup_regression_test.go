@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -375,5 +376,368 @@ func TestWarmupSettingsReplaceSymlinkSafely(t *testing.T) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
 		t.Fatalf("settings copy is not a private regular file: %v %v", info, err)
+	}
+}
+
+func TestWarmupIdleNeedsFreshUsage(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("read=%d", failAt), func(t *testing.T) {
+			f := newManualWarmup(t)
+			f.noFiveHour(f.next)
+			f.set(t, false, true)
+			transport := f.h.opts.HTTPClient.Transport
+			f.h.opts.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if int(f.hits.Load())+1 == failAt {
+					return nil, fmt.Errorf("usage unavailable")
+				}
+				return transport.RoundTrip(r)
+			})
+			f.h.checkWarmup(t.Context())
+			if f.get(t).Last != nil || len(f.calls(t)) != 0 {
+				t.Fatal("unreadable usage was taken as an idle window")
+			}
+		})
+	}
+}
+
+func TestWarmupFirstPollJustAfterReset(t *testing.T) {
+	f := newManualWarmup(t)
+	f.set(t, false, true)
+	f.now.Store(f.reset.Add(time.Minute - time.Nanosecond).UnixNano())
+	f.h.checkWarmup(t.Context())
+	if f.hits.Load() != 1 || f.get(t).Last != nil || len(f.calls(t)) != 0 {
+		t.Fatal("first poll bypassed the reset delay")
+	}
+	f.usage(0, f.next, f.next.Add(7*24*time.Hour))
+	f.now.Store(f.reset.Add(time.Minute).UnixNano())
+	f.h.checkWarmup(t.Context())
+	f.h.checkWarmup(t.Context())
+	if last := f.get(t).Last; last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 1 {
+		t.Fatalf("after reset delay: %+v", last)
+	}
+}
+
+func TestWarmupOldResetStopsRetrying(t *testing.T) {
+	f := newManualWarmup(t)
+	f.h.Get(t.Context())
+	f.set(t, false, true)
+	writeAccount(t, filepath.Join(f.fakeDir, "mode"), "no-event")
+	f.now.Store(f.reset.Add(5*time.Minute - time.Second).UnixNano())
+	f.h.checkWarmup(t.Context())
+	if last := f.get(t).Last; last != nil || len(f.calls(t)) != 0 {
+		t.Fatalf("sent before five minutes: %+v", last)
+	}
+	sentAt := f.reset.Add(5 * time.Minute)
+	f.now.Store(sentAt.UnixNano())
+	f.h.checkWarmup(t.Context())
+	if last := f.get(t).Last; last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 1 {
+		t.Fatalf("old reset blocked warmup: %+v", last)
+	}
+	hits := f.hits.Load()
+	f.now.Store(sentAt.Add(30 * time.Second).UnixNano())
+	f.h.checkWarmup(t.Context())
+	if f.hits.Load() != hits {
+		t.Fatal("handled reset still forces a preflight every tick")
+	}
+	f.now.Store(sentAt.Add(warmupRefreshInterval).UnixNano())
+	f.h.checkWarmup(t.Context())
+	if f.hits.Load() != hits+1 || len(f.calls(t)) != 1 {
+		t.Fatal("periodic refresh retriggered the same reset")
+	}
+}
+
+func TestWarmupAccountOwnsPendingResets(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			f := newManualWarmup(t)
+			path := filepath.Join(f.opts.ClaudeDir, ".claude.json")
+			if !legacy {
+				writeAccount(t, path, `{"oauthAccount":{"accountUuid":"first"}}`)
+			}
+			f.usage(0, f.reset, f.reset)
+			f.h.Get(t.Context())
+			f.set(t, true, true)
+			f.h.Close()
+			f.h = New(f.opts)
+			writeAccount(t, path, `{"oauthAccount":{"accountUuid":"second"}}`)
+			week := f.next.Add(7 * 24 * time.Hour)
+			f.usage(0, f.next, week)
+			if legacy {
+				f.now.Store(f.reset.Add(30 * time.Second).UnixNano())
+				f.h.Get(t.Context())
+			}
+			last := f.checkDue(t)
+			if legacy {
+				if last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 1 {
+					t.Fatalf("reset from legacy file lost: %+v", last)
+				}
+			} else if last != nil || len(f.calls(t)) != 0 {
+				t.Fatalf("new account ran previous account's warmup: %+v", last)
+			}
+			f.h.Close()
+			f.h = New(f.opts)
+			w := f.h.warmup
+			if w.Account != "second" || !sameReset(w.FiveHourReset, &f.next) || !sameReset(w.SevenDayReset, &week) {
+				t.Fatalf("new account and resets not persisted: %+v", w)
+			}
+		})
+	}
+}
+
+func TestWarmupAllEnvironmentFiltered(t *testing.T) {
+	const marker = "WARMUP_TEST_BASE_URL"
+	if os.Getenv(marker) == "filtered" {
+		if env := warmupEnviron(); env == nil || len(env) != 0 {
+			t.Fatalf("filtered environment = %#v, want non-nil empty slice", env)
+		}
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWarmupAllEnvironmentFiltered$")
+	cmd.Env = []string{marker + "=filtered"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("isolated environment: %s: %v", out, err)
+	}
+}
+
+func TestWarmupSwitchAtProcessStart(t *testing.T) {
+	f := newManualWarmup(t)
+	trigger := warmupTrigger{fiveHour: true}
+	for _, off := range []bool{true, false} {
+		f.set(t, false, true)
+		if !f.h.warmupEnabled(trigger) {
+			t.Fatal("preflight did not pass")
+		}
+		cmd := exec.Command(f.opts.ClaudePath, "-p")
+		cmd.Env = []string{"CLAUDERC_WARMUP_FAKE=" + f.fakeDir}
+		if off {
+			f.set(t, false, false)
+		}
+		allowed, err := f.h.startWarmup(t.Context(), trigger, func() error {
+			if f.h.mu.TryLock() {
+				f.h.mu.Unlock()
+				t.Fatal("switch can change between the final check and Start")
+			}
+			return cmd.Start()
+		})
+		if allowed == off || err != nil {
+			t.Fatalf("off=%t: allowed=%t, err=%v", off, allowed, err)
+		}
+		if off {
+			if cmd.Process != nil || len(f.calls(t)) != 0 {
+				t.Fatal("disabled warmup started")
+			}
+		} else if err := cmd.Wait(); err != nil || len(f.calls(t)) != 1 {
+			t.Fatalf("enabled warmup did not run: %v", err)
+		}
+	}
+}
+
+func (f *warmupFixture) state() warmupState {
+	f.h.mu.Lock()
+	defer f.h.mu.Unlock()
+	return f.h.warmup
+}
+
+func TestWarmupNewAccountWhenUsageUnreadable(t *testing.T) {
+	for _, mode := range []string{"expired token", "unreadable login"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newManualWarmup(t)
+			path := filepath.Join(f.opts.ClaudeDir, ".claude.json")
+			writeAccount(t, path, `{"oauthAccount":{"accountUuid":"first"}}`)
+			f.h.Get(t.Context())
+			f.set(t, false, true)
+			writeAccount(t, path, `{"oauthAccount":{"accountUuid":"second"}}`)
+			if mode == "expired token" {
+				f.expired.Store(true)
+			} else {
+				f.h.opts.Credential = func(context.Context) (Credential, error) { return Credential{}, fmt.Errorf("login unreadable") }
+			}
+			if last := f.checkDue(t); last != nil || len(f.calls(t)) != 0 {
+				t.Fatalf("previous account's reset ran on the new login: %+v", last)
+			}
+			if w := f.state(); w.Account != "second" || w.FiveHourReset != nil || w.SevenDayReset != nil {
+				t.Fatalf("failed read did not record the new account: %+v", w)
+			}
+		})
+	}
+}
+
+func TestWarmupLegacyRecordChecksAccountAtLaunch(t *testing.T) {
+	f := newManualWarmup(t)
+	f.h.Get(t.Context())
+	f.set(t, false, true)
+	path := filepath.Join(f.opts.ClaudeDir, ".claude.json")
+	writeAccount(t, path, `{"oauthAccount":{"accountUuid":"first"}}`)
+	f.usage(0, f.next, f.next.Add(7*24*time.Hour))
+	settings := f.h.opts.WarmupSettings
+	f.h.opts.WarmupSettings = func() ([]byte, error) {
+		// The login switches while the warmup settings are prepared.
+		writeAccount(t, path, `{"oauthAccount":{"accountUuid":"second"}}`)
+		f.now.Store(f.reset.Add(3 * time.Minute).UnixNano())
+		f.h.Get(context.Background())
+		return settings()
+	}
+	if last := f.checkDue(t); last != nil || len(f.calls(t)) != 0 {
+		t.Fatalf("warmup launched on the switched login: %+v", last)
+	}
+}
+
+func TestWarmupReadOvertakenByWarmupKeepsAccount(t *testing.T) {
+	f := newManualWarmup(t)
+	path := filepath.Join(f.opts.ClaudeDir, ".claude.json")
+	writeAccount(t, path, `{"oauthAccount":{"accountUuid":"first"}}`)
+	f.h.Get(t.Context())
+	f.set(t, false, true)
+	f.usage(0, f.next, f.next.Add(7*24*time.Hour))
+	writeAccount(t, filepath.Join(f.fakeDir, "mode"), "wait")
+	f.now.Store(f.reset.Add(time.Minute + time.Second).UnixNano())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.h.checkWarmup(context.Background())
+	}()
+	for deadline := time.Now().Add(5 * time.Second); len(f.calls(t)) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("warmup did not start")
+		}
+	}
+	// A phone read for the new login is still in flight when the warmup finishes.
+	writeAccount(t, path, `{"oauthAccount":{"accountUuid":"second"}}`)
+	gate, asked := make(chan struct{}), make(chan struct{})
+	transport := f.h.opts.HTTPClient.Transport
+	f.h.opts.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		close(asked)
+		<-gate
+		return transport.RoundTrip(r)
+	})
+	f.now.Store(f.reset.Add(3 * time.Minute).UnixNano())
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		f.h.Get(context.Background())
+	}()
+	<-asked
+	writeAccount(t, filepath.Join(f.fakeDir, "release"), "")
+	<-done
+	close(gate)
+	<-read
+	if w := f.state(); w.Account != "second" || w.Last != nil {
+		t.Fatalf("overtaken read lost the new account: %+v", w)
+	}
+}
+
+func TestWarmupWindowEndsDuringPreflight(t *testing.T) {
+	f := newManualWarmup(t)
+	end := f.reset.Add(time.Hour)
+	f.usage(10, end, f.reset)
+	f.h.Get(t.Context())
+	f.set(t, true, false)
+	transport := f.h.opts.HTTPClient.Transport
+	f.h.opts.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		f.now.Store(end.Add(2 * time.Second).UnixNano())
+		return transport.RoundTrip(r)
+	})
+	f.now.Store(end.Add(-2 * time.Second).UnixNano())
+	f.h.checkWarmup(t.Context())
+	if last := f.get(t).Last; last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 1 {
+		t.Fatalf("window that ended during the preflight was taken as active: %+v", last)
+	}
+}
+
+func TestWarmupNewAccountIgnoresPreviousResult(t *testing.T) {
+	f := newManualWarmup(t)
+	path := filepath.Join(f.opts.ClaudeDir, ".claude.json")
+	writeAccount(t, path, `{"oauthAccount":{"accountUuid":"first"}}`)
+	f.h.Get(t.Context())
+	f.set(t, false, true)
+	f.usage(0, f.next, f.next.Add(7*24*time.Hour))
+	first := f.checkDue(t)
+	if first == nil || first.Outcome != protocol.WarmupSent {
+		t.Fatalf("first account: %+v", first)
+	}
+	// The second account's window ended before that warmup, and the endpoint still reports it.
+	writeAccount(t, path, `{"oauthAccount":{"accountUuid":"second"}}`)
+	ended := f.reset.Add(-30 * time.Minute)
+	f.usage(10, ended, ended.Add(7*24*time.Hour))
+	f.now.Store(first.At.Add(2 * time.Minute).UnixNano())
+	f.h.Get(t.Context())
+	if last := f.get(t).Last; last != nil {
+		t.Fatalf("previous account's result still shown: %+v", last)
+	}
+	f.h.checkWarmup(t.Context())
+	if last := f.get(t).Last; last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 2 {
+		t.Fatalf("new account's ended window was taken as handled: %+v", last)
+	}
+}
+
+func TestWarmupAccountSwitchDuringRun(t *testing.T) {
+	f := newManualWarmup(t)
+	path := filepath.Join(f.opts.ClaudeDir, ".claude.json")
+	writeAccount(t, path, `{"oauthAccount":{"accountUuid":"first"}}`)
+	f.h.Get(t.Context())
+	f.set(t, false, true)
+	f.usage(0, f.next, f.next.Add(7*24*time.Hour))
+	writeAccount(t, filepath.Join(f.fakeDir, "mode"), "wait")
+	f.now.Store(f.reset.Add(time.Minute + time.Second).UnixNano())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.h.checkWarmup(context.Background())
+	}()
+	for deadline := time.Now().Add(5 * time.Second); len(f.calls(t)) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("warmup did not start")
+		}
+	}
+	writeAccount(t, path, `{"oauthAccount":{"accountUuid":"second"}}`)
+	later := f.next.Add(time.Hour)
+	f.usage(0, later, later.Add(7*24*time.Hour))
+	f.now.Store(f.reset.Add(3 * time.Minute).UnixNano())
+	f.h.Get(t.Context())
+	writeAccount(t, filepath.Join(f.fakeDir, "release"), "")
+	<-done
+	if w := f.state(); w.Account != "second" || w.Last != nil || !sameReset(w.FiveHourReset, &later) {
+		t.Fatalf("finished warmup wrote back the previous account: %+v", w)
+	}
+}
+
+func TestWarmupWeeklyAfterFiveHourWindowEnded(t *testing.T) {
+	f := newManualWarmup(t)
+	f.usage(10, f.reset.Add(30*time.Second), f.reset)
+	f.h.Get(t.Context())
+	f.set(t, true, false)
+	// The machine slept through the weekly reset and the five-hour window that ended just after it.
+	f.now.Store(f.reset.Add(6 * time.Hour).UnixNano())
+	f.h.checkWarmup(t.Context())
+	if last := f.get(t).Last; last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 1 {
+		t.Fatalf("ended five-hour window was taken as active: %+v", last)
+	}
+}
+
+func TestWarmupFailedPollKeepsDueReset(t *testing.T) {
+	f := newManualWarmup(t)
+	f.noFiveHour(f.reset)
+	f.h.Get(t.Context())
+	f.set(t, true, true)
+	f.expired.Store(true)
+	if last := f.checkDue(t); last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 1 {
+		t.Fatalf("due weekly warmup waited for a readable poll: %+v", last)
+	}
+}
+
+func TestWarmupDueResetNotMergedIntoIdle(t *testing.T) {
+	f := newManualWarmup(t)
+	f.noFiveHour(f.reset)
+	f.h.Get(t.Context())
+	f.set(t, true, true)
+	transport := f.h.opts.HTTPClient.Transport
+	f.h.opts.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if f.hits.Load() == 2 {
+			return nil, fmt.Errorf("usage unavailable")
+		}
+		return transport.RoundTrip(r)
+	})
+	if last := f.checkDue(t); last == nil || last.Outcome != protocol.WarmupSent || len(f.calls(t)) != 1 {
+		t.Fatalf("failed preflight dropped the due weekly warmup: %+v", last)
 	}
 }

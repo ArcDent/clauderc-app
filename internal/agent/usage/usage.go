@@ -202,9 +202,16 @@ func (h *Handler) refresh(ctx context.Context, now time.Time) protocol.UsageResp
 		h.last = &answer
 	}
 	// A read whose caller gave up may have failed only for that.
-	if ctx.Err() == nil && generation == h.generation {
-		h.asked, h.answer = now, answer
-		if why == "" && h.rememberWindows(answer) {
+	if ctx.Err() == nil {
+		// A failed read, or one a finished warmup overtook, still tells which account is logged in.
+		seen := protocol.UsageResponse{Account: answer.Account}
+		if generation == h.generation {
+			h.asked, h.answer = now, answer
+			if why == "" {
+				seen = answer
+			}
+		}
+		if h.rememberWindows(seen) {
 			h.persistWarmup()
 		}
 	}
@@ -220,7 +227,7 @@ func (h *Handler) read(ctx context.Context, now time.Time) (protocol.UsageRespon
 	}
 	if err != nil {
 		h.opts.Logger.Warn("usage: reading the Claude login failed", "err", err)
-		return protocol.UsageResponse{}, protocol.UsageFailed
+		return protocol.UsageResponse{Account: h.account()}, protocol.UsageFailed
 	}
 	account := h.account()
 	if !cred.ExpiresAt.IsZero() && !now.Before(cred.ExpiresAt) {

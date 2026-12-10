@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -136,5 +137,189 @@ func TestKeepAliveRoundListsOnceAndDropsReplacedSessions(t *testing.T) {
 	}
 	if calls := fakeclaude.Calls(t, log); len(calls) != 1 {
 		t.Fatalf("list calls: %v", calls)
+	}
+}
+
+func TestKeepAliveRoundOnlyOff(t *testing.T) {
+	dir := t.TempDir()
+	cmd, log := fakeclaude.Command(t, dir)
+	h := New(Options{Source: discovery.Source{ClaudeDir: dir, ClaudePath: cmd}, KeepAliveInterval: time.Hour})
+	defer h.Close()
+	h.keeps.entries["off"] = keepEntry{KeepAlive: protocol.KeepAlive{Mode: protocol.KeepAliveOff}}
+	h.keepRound(t.Context(), map[string]*keepWatch{})
+	h.bg.Wait()
+	if calls := fakeclaude.Calls(t, log); len(calls) != 0 || h.keeps.get("off").Mode != protocol.KeepAliveOff {
+		t.Fatalf("off-only round: calls %v, entries %v", calls, h.keeps.entries)
+	}
+}
+
+func TestKeepAliveConfirmedAfterEnterError(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "answer")
+	const draw = `printf '\033[2J\033[H────────\r\n❯\302\240%s\r\n────────\033[2;3H' `
+	script := `stty raw -echo; ` + draw + `''; ` + fmt.Sprintf(`head -c %d >/dev/null; `, len(attach.SendKeys(btwCommand, nil, 0)[0].Keys)) + draw + `'` + btwCommand + `'; ` +
+		fmt.Sprintf(`while [ ! -f %q ]; do sleep .02; done; `, gate) + `printf '\033[2J\033[H好\r\nc to copy · f to fork · Esc to close'; head -c 1 >/dev/null; ` + fmt.Sprintf(`rm %q; `, gate) + draw + `''; exec cat >/dev/null`
+	pool := attach.NewPool(attach.Options{Command: func(string) []string { return []string{"/bin/sh", "-c", script} }})
+	defer pool.Close()
+	conn, err := pool.Acquire(t.Context(), "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Release("session")
+	enterAt := time.Now().UTC()
+	checks := 0
+	h := Handler{opts: Options{Now: func() time.Time {
+		if checks < 2 {
+			return enterAt.Add(-time.Minute)
+		}
+		if _, err := os.Stat(gate); err == nil {
+			return enterAt
+		}
+		return enterAt.Add(time.Minute)
+	}}}
+	writeCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = conn.Do(writeCtx, func(term *attach.Term) error {
+		r, step, err := h.sendBtw(t.Context(), term, func() bool {
+			checks++
+			if checks == 2 {
+				cancel() // The guarded Enter write reports cancellation, but the answer appears.
+				if err := os.WriteFile(gate, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return true
+		})
+		if err != nil || step != "" || r.Skipped != "" || !r.At.Equal(enterAt) || !inputEmpty(term.Screen()) {
+			t.Fatalf("attempt %+v, step %q, err %v", r, step, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The guard is skipped on an unreliable frame, as in attach.Conn.
+type btwRedrawTerm struct{ *btwTestTerm }
+
+func (t btwRedrawTerm) SendIf(ok func(attach.View) bool, s attach.Step) (bool, error) {
+	if string(s.Keys) == "\r" {
+		return false, attach.ErrUnreliableScreen
+	}
+	return t.btwTestTerm.SendIf(ok, s)
+}
+
+func TestKeepAliveLeadShortenedBeforeEnter(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		echo bool
+	}{{"echo missing", false}, {"redraw at Enter", true}} {
+		for _, stillDue := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/due=%t", tc.name, stillDue), func(t *testing.T) {
+				base := &btwTestTerm{view: btwTestView("")}
+				base.write = func(attach.Step) (bool, error) {
+					if tc.echo {
+						base.view = btwTestView(btwCommand)
+					}
+					return true, nil
+				}
+				checks := 0
+				h := Handler{opts: Options{Now: time.Now}}
+				r, step, possible, err := h.submitBtw(btwRedrawTerm{base}, func() bool { checks++; return checks == 1 || stillDue })
+				if step != "enter" || possible || (err == nil) == stillDue || !stillDue && !r.At.IsZero() {
+					t.Fatalf("attempt %+v, step %q, possible %t, err %v", r, step, possible, err)
+				}
+			})
+		}
+	}
+}
+
+func TestKeepAliveAnswerClosedFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		ok          bool
+	}{{"empty input", "", true}, {"draft typed", "草稿", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := &btwTestTerm{view: btwTestView(tc.input), write: func(attach.Step) (bool, error) {
+				t.Error("key sent without an answer on screen")
+				return true, nil
+			}}
+			if err := closeBtw(term, time.Now().Add(time.Second)); (err == nil) != tc.ok {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+}
+
+// The paste is drawn while the clear waits for it.
+type btwLateTerm struct {
+	*btwTestTerm
+	late attach.View
+}
+
+func (t btwLateTerm) WaitFor(ok func(string) bool, d time.Duration) bool {
+	t.view = t.late
+	return t.btwTestTerm.WaitFor(ok, d)
+}
+
+func TestKeepAliveClearWaitsForLatePaste(t *testing.T) {
+	for _, tc := range []struct {
+		name, late string
+		cleared    bool
+	}{{"our command", btwCommand, true}, {"other draft", "别的草稿", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := &btwTestTerm{view: btwTestView("")}
+			var keys []string
+			base.write = func(s attach.Step) (bool, error) {
+				keys = append(keys, string(s.Keys))
+				base.view = btwTestView("")
+				return true, nil
+			}
+			clearBtw(btwLateTerm{base, btwTestView(tc.late)}, time.Now().Add(time.Second))
+			want := []string{}
+			if tc.cleared {
+				want = append(want, string(attach.ClearLineKeys()[0].Keys))
+			}
+			if fmt.Sprint(keys) != fmt.Sprint(want) {
+				t.Fatalf("keys %q, want %q", keys, want)
+			}
+		})
+	}
+}
+
+func TestKeepAliveLeadShortenedWhileClearing(t *testing.T) {
+	const draw = `printf '\033[2J\033[H────────\r\n❯\302\240%s\r\n────────\033[2;3H' `
+	// The paste is read but never drawn: Enter is not written and the clear finds nothing to remove.
+	script := `stty raw -echo; ` + draw + `''; ` + fmt.Sprintf(`head -c %d >/dev/null; `, len(attach.SendKeys(btwCommand, nil, 0)[0].Keys)) + `exec cat >/dev/null`
+	pool := attach.NewPool(attach.Options{Command: func(string) []string { return []string{"/bin/sh", "-c", script} }})
+	defer pool.Close()
+	conn, err := pool.Acquire(t.Context(), "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Release("session")
+	checks := 0
+	h := Handler{opts: Options{Now: time.Now}}
+	err = conn.Do(t.Context(), func(term *attach.Term) error {
+		// Still due at the paste and when the echo times out; the lead time moves back while clearing.
+		r, step, err := h.sendBtw(t.Context(), term, func() bool { checks++; return checks <= 2 })
+		if err != nil || !r.At.IsZero() || step != "enter" || checks != 3 {
+			t.Fatalf("attempt %+v, step %q, err %v, %d checks", r, step, err, checks)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeepAliveAnswerHintCase(t *testing.T) {
+	for _, hint := range []string{"c to copy · f to fork · Esc to close · ← for agents", "c to copy · f to fork · esc to close · ← for agents"} {
+		if !btwAnswer("好\n" + hint) {
+			t.Errorf("answer not recognized: %q", hint)
+		}
+	}
+	if btwAnswer("esc to interrupt") {
+		t.Error("status line taken as an answer")
 	}
 }

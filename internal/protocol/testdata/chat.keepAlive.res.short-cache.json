@@ -7,6 +7,6 @@
   "client": "c-12",
   "error": {
     "code": "invalidParams",
-    "message": "5 分钟缓存的会话不能保活"
+    "message": "5 分钟缓存的会话不能自动续期"
   }
 }

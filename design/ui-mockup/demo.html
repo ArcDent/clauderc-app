@@ -2860,7 +2860,7 @@ svg.hs { display: none; flex: none; overflow: visible; }
 :root[data-theme="dark"] .upd-sys-sw.on { background: #A8C7FA; border-color: #A8C7FA; }
 :root[data-theme="dark"] .upd-sys-sw.on::after { background: #062E6F; }
 
-/* 第二十一轮：倒计时是一圈往箭头处缩短的弧线，时间写在圈里；开着保活时圈的末端出现箭头、颜色加深，需要留意时换成提醒色。 */
+/* 第二十一轮：倒计时是一圈往箭头处缩短的弧线，时间写在圈里；开着自动续期时圈的末端出现箭头、颜色加深，需要留意时换成提醒色。 */
 .kc-heading { display: flex; align-items: center; }
 .kc-heading .row-title { flex: 1; min-width: 0; }
 [data-kc] {
@@ -2924,7 +2924,7 @@ svg.hs { display: none; flex: none; overflow: visible; }
 :root[data-look="plate"] .kc-warn .kc-number { color: var(--c-bg); transition: color var(--d-m); }
 :root[data-look="plate"] .kc-row { font: 600 11px/1.5 var(--mono); }
 
-/* 第二十一轮：保活的提前分钟数与预热状态原地展开，不重建表单。 */
+/* 第二十一轮：自动续期的提前分钟数与预热状态原地展开，不重建表单。 */
 [data-kc-form] .kc-modes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
 [data-kc-form] .f-chip { min-width: 0; padding: 7px 0; white-space: nowrap; }
 .kc-lead { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--d-m) var(--ease); }
@@ -2943,8 +2943,23 @@ svg.hs { display: none; flex: none; overflow: visible; }
 .wu-row.wu-away { opacity: .52; }
 :root[data-look="ink"] .morph-body > :is(.wu-account, .wu-form) { padding: 0 22px; }
 :root[data-look="ink"] .wu-account { margin-top: 12px; }
+/* 第二十二轮：Claude 工作中顶栏的圈画满、不写分钟数；面板第一行换成工作中的说法，两句叠在同一格里淡入淡出；同账号两台都开着预热时提示用提醒色。 */
+.kc-cache { display: grid; }
+.kc-cache > .kc-line { grid-area: 1 / 1; transition: opacity var(--d-m) var(--ease); }
+.kc-cache > .kc-busy, [data-kc-form].kc-working .kc-cache > .kc-count { opacity: 0; pointer-events: none; }
+[data-kc-form].kc-working .kc-cache > .kc-busy { opacity: 1; pointer-events: auto; }
+.wu-note.wu-clash { color: var(--c-acc); transition: color var(--d-m); }
+/* 第二十二轮：浮墨里工作中的圈换成正文色提高对比度，整圈淡淡画满，亮的一段一直绕圈走，表示 Claude 正在工作、缓存一直在续；其余三套不带这段。 */
+.kc-run { opacity: 0; stroke-dasharray: 24 76; transition: opacity var(--d-m); }
+:root[data-look="ink"] .kc-bar .kc-run { animation: ink-kc-run calc(1.6s * var(--slow)) linear infinite; }
+:root[data-look="ink"] .kc-bar.kc-work { color: var(--c-fg); }
+:root[data-look="ink"] .kc-bar.kc-work .kc-arc { opacity: .3; }
+:root[data-look="ink"] .kc-bar.kc-work .kc-run { opacity: 1; }
+@keyframes ink-kc-run { to { stroke-dashoffset: -100; } }
 @media (prefers-reduced-motion: reduce) {
   .kc-pulse .kc-head, .kc-in, .kc-old { animation-duration: 0s; }
+  :root[data-look="ink"] .kc-bar .kc-run { animation: none; opacity: 0; }
+  :root[data-look="ink"] .kc-bar.kc-work .kc-arc { opacity: 1; }
 }
 </style>
 </head>
@@ -2979,15 +2994,10 @@ svg.hs { display: none; flex: none; overflow: visible; }
       </div>
     </div>
     <div>
-      <h2>第二十一轮</h2>
+      <h2>第二十二轮</h2>
       <div class="rrow">
-        <button class="rbtn" data-kc-demo="fast">缓存快进 10 分钟</button>
-        <button class="rbtn" data-kc-demo="ok">保活成功一次</button>
-        <button class="rbtn" data-kc-demo="skip">保活没发一次</button>
-        <button class="rbtn" data-kc-demo="end">保活到时关掉</button>
-        <button class="rbtn" data-wu-demo="ok">预热成功一次</button>
-        <button class="rbtn" data-wu-demo="skip">预热跳过一次</button>
-        <button class="rbtn" data-wu-demo="fail">预热失败一次</button>
+        <button class="rbtn" id="rv-work">让 Claude 工作或停下</button>
+        <button class="rbtn" id="rv-both">两台都开着预热</button>
       </div>
     </div>
     <div>
@@ -3057,7 +3067,7 @@ svg.hs { display: none; flex: none; overflow: visible; }
       s("s8", "m2", "default", "物理实验数据表", "physics-experiment", "idle", "10 分钟前", { ctx: 22 })
     ];
 
-    // 第二十一轮：从会话最后活动或保活成功的时刻推算缓存到期时间。
+    // 第二十一轮：从会话最后活动或自动续期成功的时刻推算缓存到期时间。
     function withCache(session, ttl, activity, settings) {
       var keep = session.keep = Object.assign({ mode: "off", lead: 5, until: null, last: null, off: null }, settings);
       if (ttl) {
@@ -3563,7 +3573,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     ];
 
     return {
-      withCache: withCache, warm: warm, cacheEpoch: now, cacheJump: 0, skipUsage: false,
+      withCache: withCache, warm: warm, cacheEpoch: now, cacheJump: 0,
       machines: machines, sessions: sessions, profiles: profiles, dirs: dirs, chat: chat,
       pendingDetail: pendingDetail, tasks: tasks, repos: repos, olderCommits: olderCommits,
       commits: repos["clauderc-app"].commits, files: repos["clauderc-app"].files,
@@ -5633,14 +5643,16 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function cacheLabel(ms) { return "缓存" + (ms >= minute ? " " : "") + leftText(ms); }
     function cacheFace(s, part) {
       var left = shownLeft(s), on = s.keep.mode !== "off";
-      var hidden = s.state === "work" || s.stopping;
+      // 第二十二轮：顶栏在 Claude 工作中也留着，圈画满、不写分钟数；会话列表照旧不显示。
+      var hidden = part === "bar" ? !!s.stopping : s.state === "work" || s.stopping;
+      if (part === "bar" && s.state === "work") return { hidden: hidden, work: true, on: on, warn: false, expired: false, gap: 0, text: "", label: "Claude 工作中，回复结束后开始倒计时" };
       var warn = on ? s.keep.last && !s.keep.last.ok : left <= 5 * minute;
       var text = "";
       if (left && part === "row") text = leftText(left);
       else if (left) text = left < minute ? "<1" : String(Math.floor(left / minute));
-      return { hidden: hidden, on: on, warn: !!warn, expired: !left, gap: 100 - 100 * left / ttlMs(s), text: text, label: cacheLabel(left) };
+      return { hidden: hidden, work: false, on: on, warn: !!warn, expired: !left, gap: 100 - 100 * left / ttlMs(s), text: text, label: cacheLabel(left) };
     }
-    // 圈从正上方起顺时针走一圈，弧线只留结尾那一段，末端总停在正上方，开着保活时箭头就画在那里；印版用直角方框。
+    // 圈从正上方起顺时针走一圈，弧线只留结尾那一段，末端总停在正上方，开着自动续期时箭头就画在那里；印版用直角方框。
     function glyphHTML(look, big) {
       var box = big ? 26 : 13, c = box / 2, r = big ? 10.5 : 5, top = c - r, side = c + r, a = big ? 2.1 : 1.6;
       var n = function (x) { return Math.round(x * 100) / 100; };
@@ -5649,7 +5661,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         : "M" + c + " " + top + "A" + r + " " + r + " 0 1 1 " + c + " " + side + "A" + r + " " + r + " 0 1 1 " + c + " " + top;
       var head = "M" + n(c - a * 0.6) + " " + n(top - a * 1.4) + "L" + n(c + a * 1.4) + " " + top + "L" + n(c - a * 0.6) + " " + n(top + a * 1.4) + "Z";
       return '<svg class="kc-glyph" viewBox="0 0 ' + box + " " + box + '" aria-hidden="true"><path class="kc-track" d="' + d + '"/>' +
-        '<path class="kc-arc" pathLength="100" d="' + d + '"/><path class="kc-head" d="' + head + '"/></svg>';
+        '<path class="kc-arc" pathLength="100" d="' + d + '"/><path class="kc-run" pathLength="100" d="' + d + '"/><path class="kc-head" d="' + head + '"/></svg>';
     }
     function cacheHTML(s, look, part) {
       if (!s.cache || (part === "row" && (s.stopping || s.state === "work"))) return "";
@@ -5657,7 +5669,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var num = '<span class="kc-number"><span class="kc-value">' + esc(f.text) + '</span></span>';
       var mark = '<span class="kc-mark">' + glyphHTML(look, part === "bar") + (part === "bar" ? num : "") + '</span>';
       var btnCls = part === "bar" ? (look === "ink" ? " orb" : " ibtn") : "";
-      return '<button type="button" class="kc-' + part + btnCls + (f.on ? " kc-on" : "") + (f.warn ? " kc-warn" : "") + (f.expired ? " kc-expired" : "") +
+      return '<button type="button" class="kc-' + part + btnCls + (f.on ? " kc-on" : "") + (f.warn ? " kc-warn" : "") + (f.expired ? " kc-expired" : "") + (f.work ? " kc-work" : "") +
         '" data-kc="' + s.id + '" data-kc-part="' + part + '" aria-label="' + f.label + '" style="--kc-gap:' + f.gap + '"' +
         (f.hidden ? " hidden" : "") + (part === "row" && f.expired ? " inert" : "") + '>' + mark + (part !== "bar" ? num : "") + '</button>';
     }
@@ -5686,6 +5698,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         btn.classList.toggle("kc-on", f.on);
         btn.classList.toggle("kc-warn", f.warn);
         btn.classList.toggle("kc-expired", f.expired);
+        btn.classList.toggle("kc-work", !!f.work);
         btn.style.setProperty("--kc-gap", f.gap);
         btn.setAttribute("aria-label", f.label);
         changeText(btn.querySelector(".kc-number"), f.text);
@@ -5705,19 +5718,22 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function endTimedKeep() {
       RC.sessions.forEach(function (s) { if (s.keep && s.keep.until && s.keep.until <= cacheNow()) keepOff(s, "时长到了"); });
     }
-    A.cacheDemo = function (action) {
-      if (action === "fast") { RC.cacheJump += 10 * minute; endTimedKeep(); }
-      else {
-        var at = cacheNow();
-        RC.sessions.forEach(function (s) {
-          if (!s.cache || s.keep.mode === "off") return;
-          if (action === "ok") { s.cache.expiresAt = at + ttlMs(s); s.keep.last = { at: at, ok: true }; }
-          if (action === "skip") s.keep.last = { at: at, ok: false, why: RC.skipUsage ? "5 小时用量超过 90%" : "电脑输入框有字" };
-          if (action === "end" && s.keep.until) keepOff(s, "时长到了");
-        });
-        if (action === "skip") RC.skipUsage = !RC.skipUsage;
-      }
-      A.refreshCache(action === "ok");
+    // 第二十二轮：审阅栏让开着的聊天页里 Claude 开始或停下工作，看顶栏的圈在画满和倒计时之间过渡。
+    A.demoWork = function (ctx) {
+      var top = ctx.stack.top();
+      var s = top && top.classList.contains("chat") ? K.session(RC, top.dataset.s) : null;
+      if (!s) { ctx.toast("先打开一个会话的聊天页"); return; }
+      if (s.state === "stop") { ctx.toast("会话已停止，先发一条消息唤醒"); return; }
+      if (s.state === "need") { ctx.toast("先处理待确认"); return; }
+      var ws = top.querySelector(".work-sec"), work = s.state !== "work";
+      s.state = work ? "work" : "idle";
+      s.detail = work ? "正在跑 go test ./..." : "";
+      if (work) s.startedAt = Date.now();
+      else { s.agents = null; s.time = "刚刚"; }
+      if (ws) ws.classList.toggle("on", work);
+      A.cacheActivity(s);
+      ctx.refresh(false);
+      ctx.toast(work ? "Claude 开始工作" : "这轮回复结束");
     };
     var cacheTimer;
     A.startCacheClock = function () {
@@ -5727,11 +5743,18 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       }, minute - (Date.now() - RC.cacheEpoch) % minute);
     };
 
-    // 第二十一轮：保活面板原地改选项，列表和开着的聊天页同步更新。
+    // 第二十一轮：自动续期面板原地改选项，列表和开着的聊天页同步更新。
     var keepModes = [["off", "关"], ["1h", "1 小时"], ["3h", "3 小时"], ["8h", "8 小时"], ["always", "一直开"]];
     function keepNote(s) {
       var k = s.keep;
       if (k.mode === "off") return k.off ? "已关：" + k.off : "";
+      if (s.state === "work") {
+        // 第二十二轮：工作中下次时间还定不了，只写上次结果和到点关的时刻。
+        var bits = [];
+        if (k.last) bits.push("上次 " + clock(k.last.at) + (k.last.ok ? " 已续上" : " 没发：" + k.last.why));
+        if (k.until) bits.push(clock(k.until) + " 关");
+        return bits.join(" · ");
+      }
       if (!A.cacheLeft(s)) return "等下一条回复后开始";
       if (k.last && !k.last.ok) return "上次 " + clock(k.last.at) + " 没发：" + k.last.why;
       return (k.last ? "上次 " + clock(k.last.at) + " 已续上 · " : "") + "下次 " + clock(Math.max(cacheNow(), s.cache.expiresAt - k.lead * minute)) +
@@ -5744,6 +5767,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function keepLeft(s) { return leftText(shownLeft(s)); }
     function syncKeep(form, s) {
       var k = s.keep;
+      form.classList.toggle("kc-working", s.state === "work");
       form.querySelector(".kc-pre").textContent = keepPre(s);
       changeText(form.querySelector(".kc-left"), keepLeft(s));
       form.querySelectorAll("[data-kc-mode]").forEach(function (chip) {
@@ -5758,10 +5782,10 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       changeText(form.querySelector(".kc-note"), keepNote(s));
     }
     A.openKeepAlive = function (ctx, s, fromEl) {
-      if (s.cache.ttl === "5m") { ctx.toast("5 分钟缓存的会话不能保活"); return; }
+      if (s.cache.ttl === "5m") { ctx.toast("5 分钟缓存的会话不能自动续期"); return; }
       var k = s.keep;
-      var body = '<div class="f-wrap" data-kc-form="' + s.id + '"><p class="kc-cache">缓存<span class="kc-pre">' + keepPre(s) + '</span>' +
-        '<b class="kc-left"><span class="kc-value">' + keepLeft(s) + '</span></b></p>' +
+      var body = '<div class="f-wrap" data-kc-form="' + s.id + '"><p class="kc-cache"><span class="kc-line kc-count">缓存<span class="kc-pre">' + keepPre(s) + '</span>' +
+        '<b class="kc-left"><span class="kc-value">' + keepLeft(s) + '</span></b></span><span class="kc-line kc-busy"><b>工作中</b>，回复结束后开始倒计时</span></p>' +
         '<div class="f-chips kc-modes">' + keepModes.map(function (m) {
           return '<button class="f-chip" data-kc-mode="' + m[0] + '">' + m[1] + '</button>';
         }).join("") + '</div><div class="kc-lead"><div><div class="meta-row"><span class="mk">提前</span>' +
@@ -5769,7 +5793,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<button type="button" class="kc-step" data-kc-step="1">+</button></div></div></div>' +
         '<div class="f-note kc-note"><span class="kc-value">' + keepNote(s) + '</span></div>' +
         '<div class="f-acts"><button type="button" class="f-btn pri" data-kc-done>好</button></div></div>';
-      var modal = ctx.openModal("保活", body, fromEl);
+      var modal = ctx.openModal("缓存自动续期", body, fromEl);
       syncKeep(modal.querySelector("[data-kc-form]"), s);
       modal.addEventListener("click", function (e) {
         var b = e.target.closest("button"); if (!b) return;
@@ -5790,46 +5814,73 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       if (!m.account) return "";
       return '<div class="wu-account"><div class="meta-row"><span class="mk">账号</span><span class="mv">' + esc(m.account.email + " · " + m.account.plan) + '</span></div></div>';
     };
+    // 第二十二轮：同一账号两台都开着时，w.both 按目标机分别记开关；另一台就是 both 里不是 m 的那台。
+    function warmPeer(m, w) {
+      return w.both && w.both[m.id] ? Object.keys(w.both).filter(function (id) { return id !== m.id; })[0] : null;
+    }
+    function warmSwitches(m, w) { return warmPeer(m, w) ? w.both[m.id] : w; }
+    function warmAway(m, w) { return !warmPeer(m, w) && !!w.on && w.on !== m.id; }
     function warmNote(m, w) {
-      var bits = [];
-      if (w.on && w.on !== m.id) bits.push("在 " + K.machine(RC, w.on).name + " 上开着");
+      var bits = [], clash = warmPeer(m, w);
+      if (clash) bits.push("在 " + K.machine(RC, clash).name + " 上也开着，只能留一台");
+      else if (w.on && w.on !== m.id) bits.push("在 " + K.machine(RC, w.on).name + " 上开着");
       if (w.last) bits.push("上次 " + clock(w.last.at) + " " + { ok: "成功", skip: "没发：新窗口已有用量", fail: "失败：2 分钟没结束" }[w.last.kind]);
       return bits.join(" · ");
     }
     A.warmHTML = function (m, look) {
       if (!m.account) return "";
-      var w = RC.warm[m.account.id];
+      var w = RC.warm[m.account.id], sw = warmSwitches(m, w);
       return '<div class="wu-form" data-wu="' + m.id + '">' +
         [["weekly", "周额度刷新后预热"], ["five", "5 小时窗口到期就续上"]].map(function (pair) {
-          return '<label class="meta-row wu-row' + (w.on && w.on !== m.id ? " wu-away" : "") + '"><span>' + pair[1] + '</span>' +
-            '<button type="button" class="toggle' + (w[pair[0]] ? " on" : "") + '" role="switch" aria-checked="' + w[pair[0]] + '" data-wu-key="' + pair[0] + '"></button></label>';
-        }).join("") + '<div class="f-note wu-note"><span class="kc-value">' + esc(warmNote(m, w)) + '</span></div></div>';
+          return '<label class="meta-row wu-row' + (warmAway(m, w) ? " wu-away" : "") + '"><span>' + pair[1] + '</span>' +
+            '<button type="button" class="toggle' + (sw[pair[0]] ? " on" : "") + '" role="switch" aria-checked="' + !!sw[pair[0]] + '" data-wu-key="' + pair[0] + '"></button></label>';
+        }).join("") + '<div class="f-note wu-note' + (warmPeer(m, w) ? " wu-clash" : "") + '"><span class="kc-value">' + esc(warmNote(m, w)) + '</span></div></div>';
     };
     A.refreshWarm = function () {
       phone.querySelectorAll("[data-wu]").forEach(function (form) {
-        var m = K.machine(RC, form.dataset.wu), w = RC.warm[m.account.id];
+        var m = K.machine(RC, form.dataset.wu), w = RC.warm[m.account.id], sw = warmSwitches(m, w);
         form.querySelectorAll("[data-wu-key]").forEach(function (b) {
-          b.parentNode.classList.toggle("wu-away", !!w.on && w.on !== m.id);
-          b.classList.toggle("on", w[b.dataset.wuKey]); b.setAttribute("aria-checked", String(w[b.dataset.wuKey]));
+          b.parentNode.classList.toggle("wu-away", warmAway(m, w));
+          b.classList.toggle("on", !!sw[b.dataset.wuKey]); b.setAttribute("aria-checked", String(!!sw[b.dataset.wuKey]));
         });
-        changeText(form.querySelector(".wu-note"), warmNote(m, w));
+        var note = form.querySelector(".wu-note");
+        note.classList.toggle("wu-clash", !!warmPeer(m, w));
+        changeText(note, warmNote(m, w));
       });
     };
     A.bindWarm = function (ctx, panel, m) {
       panel.addEventListener("click", function (e) {
         var b = e.target.closest("[data-wu-key]"); if (!b) return;
-        var w = RC.warm[m.account.id];
+        var w = RC.warm[m.account.id], key = b.dataset.wuKey, clash = warmPeer(m, w);
+        if (clash) {
+          // 两台都开着：本机只能关，不能再开新的；本机全关后回到只显示另一台开关的样子。
+          var mine = w.both[m.id];
+          if (!mine[key]) { ctx.toast("已在 " + K.machine(RC, clash).name + " 开着"); return; }
+          mine[key] = false;
+          if (!mine.weekly && !mine.five) { w.weekly = w.both[clash].weekly; w.five = w.both[clash].five; w.on = clash; w.both = null; }
+          A.refreshWarm();
+          return;
+        }
         if (w.on && w.on !== m.id) { ctx.toast("已在 " + K.machine(RC, w.on).name + " 开着"); return; }
-        w[b.dataset.wuKey] = !w[b.dataset.wuKey];
+        w[key] = !w[key];
         w.on = w.weekly || w.five ? m.id : null;
         A.refreshWarm();
       });
     };
-    A.warmDemo = function (kind) {
+    // 第二十二轮：审阅栏让同一账号的两台都开着预热，看本机开关能关、新的开启被拦。
+    A.warmBoth = function (ctx) {
       var m = K.machine(RC, S.machine);
-      if (!m || !m.account) return;
-      RC.warm[m.account.id].last = { at: cacheNow(), kind: kind };
+      var peer = m && m.account && RC.machines.filter(function (x) { return x.id !== m.id && x.account && x.account.id === m.account.id; })[0];
+      if (!peer) { ctx.toast("切到工作室 Mac mini 或 MacBook Pro 再试"); return; }
+      var w = RC.warm[m.account.id];
+      if (w.both) { ctx.toast("已经是两台都开着"); return; }
+      var sw = w.weekly || w.five ? { weekly: w.weekly, five: w.five } : { weekly: false, five: true };
+      w.both = {};
+      w.both[m.id] = { weekly: sw.weekly, five: sw.five };
+      w.both[peer.id] = { weekly: sw.weekly, five: sw.five };
+      w.on = m.id;
       A.refreshWarm();
+      ctx.toast("两台都开着了，打开额度与用量看");
     };
 
     A.openUsageModal = function (ctx, m, fromEl) {
@@ -9440,11 +9491,12 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   }
 
   /* ---------- 审阅栏 ---------- */
-  var R21_ITEMS = [
-    "会话列表每行标题右端是缓存倒计时：小圆环按剩余比例变短，开着保活时圆环末端带箭头，剩 5 分钟内又没保活时用提醒色，过期后收起；工作中的会话不显示，「README 截图」代表经路由的会话，没有倒计时",
-    "聊天页顶栏是缓存倒计时，圆环里写剩余分钟，四套各用自己的按钮；点它打开保活面板，5 分钟缓存的会话只弹一句提示",
-    "保活面板能选 1、3、8 小时或一直开，提前分钟数 1 到 50，状态行写上次结果和下次时间；点「保活成功一次」看圆环补满，点「保活没发一次」和「保活到时关掉」看其余几种状态",
-    "额度与用量里能看到账号和预热，浮墨在状态面板里；两台 Mac 登录同一个账号，切到 MacBook Pro 点预热开关，会提示已在工作室 Mac mini 开着"
+  var R22_ITEMS = [
+    "功能改叫「缓存自动续期」：聊天页顶栏的圈点开是「缓存自动续期」面板；5 分钟缓存的会话点了提示「5 分钟缓存的会话不能自动续期」",
+    "Claude 工作中，聊天页顶栏也留着这个圈：画满一圈、不写分钟数，开着自动续期时照样带箭头，点开照样能设；浮墨里圈换成正文色，亮的一段一直绕圈走，表示正在工作；面板第一行写「工作中，回复结束后开始倒计时」，下面只写上次结果和到点关的时刻",
+    "打开「修复重连」看工作中的样子；或者打开任一会话点「让 Claude 工作或停下」，看分钟数淡出、圈补满，停下后「60」淡入",
+    "会话列表不变：工作中的行照旧不显示倒计时；会话停止中顶栏也不显示",
+    "切到工作室 Mac mini 或 MacBook Pro，点「两台都开着预热」，再打开额度与用量，浮墨在状态面板里：本机开关亮着、能关，下面用提醒色写「在 X 上也开着，只能留一台」；点没开的那个开关提示「已在 X 开着」；本机全关后回到只显示另一台开关的样子"
   ];
   var LOOK_INFO = {
     tile: { name: "素卡", acc: "主题色", lead: "暖灰底上的白色大圆角块，打开就是这台目标机的概览和会话。" },
@@ -9473,7 +9525,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       pnavBtn.textContent = S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏";
     }
     byId("rv-slow").classList.toggle("on", K.slow > 1);
-    byId("rv-list").innerHTML = R21_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
+    byId("rv-list").innerHTML = R22_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
   }
 
   function goSettings() {
@@ -9609,8 +9661,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       drawReview();
       api.toast(S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏");
     }
-    else if (t.dataset.kcDemo) A.cacheDemo(t.dataset.kcDemo);
-    else if (t.dataset.wuDemo) A.warmDemo(t.dataset.wuDemo);
+    else if (t.id === "rv-work") A.demoWork(api);
+    else if (t.id === "rv-both") A.warmBoth(api);
     else if (t.id === "rv-slow") { K.setSlow(K.slow === 1); drawReview(); }
     else if (t.id === "rv-reset") {
       cancelFakeReply();

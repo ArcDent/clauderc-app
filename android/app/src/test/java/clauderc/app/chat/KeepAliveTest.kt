@@ -26,6 +26,7 @@ import clauderc.app.testing.decode
 import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
 import clauderc.app.ui.components.CacheClock
+import clauderc.app.ui.components.cacheFace
 import clauderc.app.ui.components.keepAliveLeftPrefix
 import clauderc.app.ui.components.keepAliveLeftValue
 import clauderc.app.ui.components.keepAliveNote
@@ -48,6 +49,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -152,11 +154,11 @@ class KeepAliveTest {
         assertEquals(8, vm.state.value.cache?.keepAlive?.leadMinutes)
 
         // Agent error rolls back to the last confirmed cache and surfaces the agent's message.
-        relay.fail(Method.CHAT_KEEP_ALIVE, ErrorCode.INVALID_PARAMS, "会话已经停止，不能保活")
+        relay.fail(Method.CHAT_KEEP_ALIVE, ErrorCode.INVALID_PARAMS, "会话已经停止，不能自动续期")
         vm.setKeepAlive(KeepAliveMode.Always, 10)
         assertEquals(KeepAliveMode.EightHours, vm.state.value.cache?.keepAlive?.mode)
         assertEquals(8, vm.state.value.cache?.keepAlive?.leadMinutes)
-        assertEquals("会话已经停止，不能保活", withTimeout(1_000) { vm.messages.first() })
+        assertEquals("会话已经停止，不能自动续期", withTimeout(1_000) { vm.messages.first() })
     }
 
     @Test fun cacheFollowsChatStateAndSessionsChangedEvents() = runTest(dispatcher) {
@@ -266,7 +268,7 @@ class KeepAliveTest {
         vm.setKeepAlive(KeepAliveMode.ThreeHours, 5)
         testScheduler.advanceUntilIdle()
         assertNull(vm.state.value.cache?.keepAlive)
-        assertEquals("目标机没有回应，保活设置可能没保存", withTimeout(1_000) { vm.messages.first() })
+        assertEquals("目标机没有回应，缓存自动续期的设置可能没保存", withTimeout(1_000) { vm.messages.first() })
 
         // Queue stays alive after timeout: a second edit still goes out and succeeds.
         vm.setKeepAlive(KeepAliveMode.EightHours, 7)
@@ -409,7 +411,7 @@ class KeepAliveTest {
         val gate = CompletableDeferred<Unit>()
         relay.on(Method.CHAT_KEEP_ALIVE) {
             gate.await()
-            throw clauderc.app.net.RemoteException(ErrorCode.INVALID_PARAMS, "会话已经停止，不能保活")
+            throw clauderc.app.net.RemoteException(ErrorCode.INVALID_PARAMS, "会话已经停止，不能自动续期")
         }
 
         val store = ViewModelStore()
@@ -418,7 +420,7 @@ class KeepAliveTest {
         store.clear()
 
         gate.complete(Unit)
-        assertEquals(listOf("会话已经停止，不能保活"), notices)
+        assertEquals(listOf("会话已经停止，不能自动续期"), notices)
     }
 
     @Test fun reopenedChatPageSharesKeepAliveQueueOrderAndFollowsAgentState() = runTest(dispatcher) {
@@ -458,5 +460,134 @@ class KeepAliveTest {
         assertEquals(9, vm2.state.value.cache?.keepAlive?.leadMinutes)
         assertEquals(emptyList<String>(), notices)
         store2.clear()
+    }
+
+    @Test fun reopenedChatPageKeepsAgentStateWhenOldPageKeepAliveTimesOut() = runTest(dispatcher) {
+        val chatCache = ChatCache()
+        val fleet = Fleet(relay, scope)
+        val notices = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_KEEP_ALIVE) {
+            gate.await()
+            withTimeout(1) { awaitCancellation() }
+        }
+
+        val store1 = ViewModelStore()
+        val vm1 = pageIn(store1, chatCache, fleet, onNotice = { notices += it })
+        vm1.setKeepAlive(KeepAliveMode.OneHour)
+        store1.clear()
+
+        // Reopen: agent reports a newer confirmed keep-alive state while vm1's call is still pending.
+        val serverCache = baseCache.copy(keepAlive = KeepAlive(KeepAliveMode.ThreeHours, 8, until = now.plusSeconds(3 * 3600)))
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(state = SessionState.Idle, cache = serverCache))
+        val store2 = ViewModelStore()
+        val vm2 = pageIn(store2, chatCache, fleet, onNotice = { notices += it })
+        assertEquals(serverCache, vm2.state.value.cache)
+
+        // vm1's request times out: vm2 shows the timeout message but keeps the agent's real state.
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("目标机没有回应，缓存自动续期的设置可能没保存", withTimeout(1_000) { vm2.messages.first() })
+        assertEquals(serverCache, vm2.state.value.cache)
+        assertEquals(emptyList<String>(), notices)
+        store2.clear()
+    }
+
+    @Test fun keepAliveFailureWhilePausedOnBackStackReportsViaNoticeAndRollsBack() = runTest(dispatcher) {
+        val notices = mutableListOf<String>()
+        val vm = viewModel(onNotice = { notices += it })
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_KEEP_ALIVE) {
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INVALID_PARAMS, "会话已经停止，不能自动续期")
+        }
+
+        vm.setKeepAlive(KeepAliveMode.ThreeHours)
+        assertEquals(KeepAliveMode.ThreeHours, vm.state.value.cache?.keepAlive?.mode)
+        vm.setForeground(false)
+
+        gate.complete(Unit)
+        assertEquals(listOf("会话已经停止，不能自动续期"), notices)
+        assertNull(vm.state.value.cache?.keepAlive)
+
+        // Returning to foreground restores local page snackbar routing.
+        vm.setForeground(true)
+        val gate2 = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_KEEP_ALIVE) {
+            gate2.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INVALID_PARAMS, "再次失败")
+        }
+        vm.setKeepAlive(KeepAliveMode.OneHour)
+        gate2.complete(Unit)
+        assertEquals("再次失败", withTimeout(1_000) { vm.messages.first() })
+        assertEquals(listOf("会话已经停止，不能自动续期"), notices)
+    }
+
+    @Test fun cacheFaceAndKeepAliveNoteWhileWorking() {
+        val z = ZoneOffset.UTC
+        val t = Instant.parse("2026-12-08T10:00:00Z")
+        val clock = CacheClock(t.toEpochMilli(), t.toEpochMilli())
+        val skipAt = Instant.parse("2026-12-08T09:58:00Z")
+        val expiredSkipped = SessionCache(
+            expiresAt = t.minusSeconds(60),
+            ttl = CacheTtl.OneHour,
+            keepAlive = KeepAlive(KeepAliveMode.ThreeHours, 5, until = Instant.parse("2026-12-08T13:00:00Z"), last = KeepAliveAttempt(skipAt, KeepAliveSkip.Input)),
+        )
+
+        val barWorking = cacheFace(expiredSkipped, clock, forBar = true, working = true)
+        assertTrue(barWorking.working)
+        assertTrue(barWorking.keepAliveOn)
+        assertFalse(barWorking.warn)
+        assertFalse(barWorking.expired)
+        assertEquals(1f, barWorking.share, 0f)
+        assertEquals("", barWorking.text)
+        assertEquals("Claude 工作中，回复结束后开始倒计时", barWorking.label)
+
+        val barWorkingOff = cacheFace(SessionCache(t.plusSeconds(120), CacheTtl.OneHour), clock, forBar = true, working = true)
+        assertTrue(barWorkingOff.working)
+        assertFalse(barWorkingOff.keepAliveOn)
+        assertFalse(barWorkingOff.warn)
+        assertEquals(1f, barWorkingOff.share, 0f)
+        assertEquals("", barWorkingOff.text)
+
+        val rowFace = cacheFace(SessionCache(t.plusSeconds(20 * 60), CacheTtl.OneHour), clock, forBar = false, working = true)
+        assertFalse(rowFace.working)
+        assertEquals("20 分钟", rowFace.text)
+
+        // Working keepAliveNote: off stays unchanged; on omits 「下次」 and 「等下一条回复后开始」.
+        val c = SessionCache(t.plusSeconds(50 * 60), CacheTtl.OneHour)
+        assertEquals("已关：时长到了", keepAliveNote(c.copy(keepAlive = KeepAlive(KeepAliveMode.Off, 5, ended = KeepAliveEnd.TimeUp)), t.toEpochMilli(), z, working = true))
+        assertEquals("", keepAliveNote(c.copy(expiresAt = t, keepAlive = KeepAlive(KeepAliveMode.Always, 5)), t.toEpochMilli(), z, working = true))
+        assertEquals(
+            "13:00 关",
+            keepAliveNote(c.copy(keepAlive = KeepAlive(KeepAliveMode.ThreeHours, 5, until = Instant.parse("2026-12-08T13:00:00Z"))), t.toEpochMilli(), z, working = true),
+        )
+        assertEquals(
+            "上次 09:58 已续上 · 13:00 关",
+            keepAliveNote(c.copy(keepAlive = KeepAlive(KeepAliveMode.ThreeHours, 5, until = Instant.parse("2026-12-08T13:00:00Z"), last = KeepAliveAttempt(skipAt))), t.toEpochMilli(), z, working = true),
+        )
+        assertEquals(
+            "上次 09:58 没发：电脑输入框有字 · 13:00 关",
+            keepAliveNote(expiredSkipped, t.toEpochMilli(), z, working = true),
+        )
+        assertEquals(
+            "上次 09:58 没发：5 小时用量超过 90%",
+            keepAliveNote(c.copy(keepAlive = KeepAlive(KeepAliveMode.Always, 5, last = KeepAliveAttempt(skipAt, KeepAliveSkip.Usage))), t.toEpochMilli(), z, working = true),
+        )
+    }
+
+    @Test fun keepAliveErrorMessagesUseNewName() = runTest(dispatcher) {
+        val vm = viewModel()
+        relay.fail(Method.CHAT_KEEP_ALIVE, ErrorCode.UNKNOWN_METHOD, "")
+        vm.setKeepAlive(KeepAliveMode.OneHour)
+        assertEquals("这台目标机的程序还不支持缓存自动续期", withTimeout(1_000) { vm.messages.first() })
+
+        relay.fail(Method.CHAT_KEEP_ALIVE, ErrorCode.INTERNAL, "")
+        vm.setKeepAlive(KeepAliveMode.OneHour)
+        assertEquals("设置缓存自动续期失败", withTimeout(1_000) { vm.messages.first() })
+
+        relay.on(Method.CHAT_KEEP_ALIVE) { throw IllegalStateException("断开了") }
+        vm.setKeepAlive(KeepAliveMode.OneHour)
+        assertEquals("设置缓存自动续期失败：断开了", withTimeout(1_000) { vm.messages.first() })
     }
 }

@@ -24,6 +24,7 @@ var warmupTimeout = 2 * time.Minute
 const warmupRefreshInterval = 15 * time.Minute
 
 type warmupTrigger struct {
+	account          string
 	fiveHour, weekly bool
 	reset            time.Time
 	// idle allows starting a window when the periodic read found none active.
@@ -36,6 +37,7 @@ func (w warmupState) handled(reset *time.Time) bool {
 
 type warmupState struct {
 	protocol.Warmup
+	Account       string     `json:"account,omitempty"`
 	FiveHourReset *time.Time `json:"fiveHourReset,omitempty"`
 	SevenDayReset *time.Time `json:"sevenDayReset,omitempty"`
 }
@@ -104,6 +106,13 @@ func (h *Handler) setWarmup(ctx context.Context, req protocol.Envelope) protocol
 
 func (h *Handler) rememberWindows(u protocol.UsageResponse) bool {
 	before := h.warmup
+	if a := u.Account; a != nil && a.ID != "" {
+		if before.Account != "" && before.Account != a.ID {
+			// The previous account's resets and last result say nothing about this one.
+			h.warmup.FiveHourReset, h.warmup.SevenDayReset, h.warmup.Last = nil, nil, nil
+		}
+		h.warmup.Account = a.ID
+	}
 	now := h.opts.Now()
 	update := func(current **time.Time, next *protocol.UsageWindow) {
 		// A phone read must leave a missed reset for the scheduler to handle.
@@ -113,7 +122,7 @@ func (h *Handler) rememberWindows(u protocol.UsageResponse) bool {
 	}
 	update(&h.warmup.FiveHourReset, u.FiveHour)
 	update(&h.warmup.SevenDayReset, u.SevenDay)
-	return !sameReset(before.FiveHourReset, h.warmup.FiveHourReset) || !sameReset(before.SevenDayReset, h.warmup.SevenDayReset)
+	return before.Account != h.warmup.Account || !sameReset(before.FiveHourReset, h.warmup.FiveHourReset) || !sameReset(before.SevenDayReset, h.warmup.SevenDayReset)
 }
 
 func sameReset(a, b *time.Time) bool {
@@ -156,8 +165,7 @@ func (h *Handler) checkWarmup(ctx context.Context) {
 	needsRefresh := func(on bool, reset *time.Time) bool {
 		return on && (reset == nil || !now.Before(*reset) && h.warmup.handled(reset))
 	}
-	pollFive := needsRefresh(h.warmup.FiveHour, h.warmup.FiveHourReset)
-	poll := (pollFive || needsRefresh(h.warmup.Weekly, h.warmup.SevenDayReset)) &&
+	poll := (needsRefresh(h.warmup.FiveHour, h.warmup.FiveHourReset) || needsRefresh(h.warmup.Weekly, h.warmup.SevenDayReset)) &&
 		(h.warmupChecked.IsZero() || now.Sub(h.warmupChecked) >= warmupRefreshInterval)
 	if poll {
 		h.warmupChecked = now
@@ -177,6 +185,7 @@ func (h *Handler) checkWarmup(ctx context.Context) {
 		return on && reset != nil && now.Sub(*reset) >= time.Minute && !h.warmup.handled(reset)
 	}
 	trigger := warmupTrigger{
+		account:  h.warmup.Account,
 		fiveHour: due(h.warmup.FiveHour, h.warmup.FiveHourReset),
 		weekly:   due(h.warmup.Weekly, h.warmup.SevenDayReset),
 	}
@@ -186,7 +195,9 @@ func (h *Handler) checkWarmup(ctx context.Context) {
 	if trigger.weekly && h.warmup.SevenDayReset.After(trigger.reset) {
 		trigger.reset = *h.warmup.SevenDayReset
 	}
-	if poll && pollFive && h.warmup.FiveHour && !futureWindow(u.FiveHour, now) {
+	sentForReset := u.FiveHour != nil && h.warmup.handled(u.FiveHour.ResetsAt) && h.warmup.Last.Outcome == protocol.WarmupSent
+	// Only a fresh read shows no window is active; a reset already due runs as scheduled.
+	if poll && u.Stale == "" && u.Available && !trigger.fiveHour && !trigger.weekly && needsRefresh(h.warmup.FiveHour, h.warmup.FiveHourReset) && !futureWindow(u.FiveHour, now) && !sentForReset {
 		trigger.fiveHour, trigger.idle, trigger.reset = true, true, now
 	}
 	h.mu.Unlock()
@@ -202,7 +213,11 @@ func futureWindow(w *protocol.UsageWindow, now time.Time) bool {
 func (h *Handler) warmupEnabled(trigger warmupTrigger) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return trigger.fiveHour && h.warmup.FiveHour || trigger.weekly && h.warmup.Weekly
+	return h.warmup.enabled(trigger)
+}
+
+func (w warmupState) enabled(trigger warmupTrigger) bool {
+	return (trigger.account == "" || trigger.account == w.Account) && (trigger.fiveHour && w.FiveHour || trigger.weekly && w.Weekly)
 }
 
 func (h *Handler) runWarmup(ctx context.Context, now time.Time, trigger warmupTrigger) {
@@ -210,17 +225,22 @@ func (h *Handler) runWarmup(ctx context.Context, now time.Time, trigger warmupTr
 		return
 	}
 	u := h.get(ctx, true)
-	if ctx.Err() != nil || !h.warmupEnabled(trigger) {
+	fresh := u.Stale == ""
+	if ctx.Err() != nil || (trigger.idle && !fresh) || !h.warmupEnabled(trigger) {
 		return
+	}
+	// The account the preflight saw also guards the launch, as an old record may name none.
+	if u.Account != nil && u.Account.ID != "" {
+		trigger.account = u.Account.ID
 	}
 	last := &protocol.WarmupResult{At: now.UTC(), Outcome: protocol.WarmupSent}
 	switch {
-	case !u.Available && u.Stale == "":
+	case fresh && !u.Available:
 		last.Outcome, last.Failure = protocol.WarmupFailed, protocol.WarmupError
-	case u.Stale == "" && !trigger.idle && u.FiveHour != nil && u.FiveHour.ResetsAt != nil && !u.FiveHour.ResetsAt.After(trigger.reset):
-		// The endpoint still reports the old window; check again next tick.
+	case fresh && !trigger.idle && now.Sub(trigger.reset) < 5*time.Minute && u.FiveHour != nil && u.FiveHour.ResetsAt != nil && !u.FiveHour.ResetsAt.After(trigger.reset):
+		// Give the endpoint up to five minutes after reset to report the new window.
 		return
-	case u.Stale == "" && futureWindow(u.FiveHour, trigger.reset) && u.FiveHour.Utilization > 0:
+	case fresh && futureWindow(u.FiveHour, h.opts.Now()) && u.FiveHour.Utilization > 0:
 		last.Outcome = protocol.WarmupSkipped
 	default:
 		out, failure, abandoned := h.sendWarmup(ctx, trigger)
@@ -241,7 +261,8 @@ func (h *Handler) runWarmup(ctx context.Context, now time.Time, trigger warmupTr
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if ctx.Err() != nil {
+	// After a login switch during the run, the result belongs to the old account.
+	if ctx.Err() != nil || trigger.account != "" && trigger.account != h.warmup.Account {
 		return
 	}
 	h.warmup.Last = last
@@ -318,10 +339,15 @@ func (h *Handler) sendWarmup(ctx context.Context, trigger warmupTrigger) ([]byte
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
-	if ctx.Err() != nil || !h.warmupEnabled(trigger) {
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	allowed, err := h.startWarmup(ctx, trigger, cmd.Start)
+	if !allowed {
 		return nil, "", true
 	}
-	out, err := cmd.Output()
+	if err == nil {
+		err = cmd.Wait()
+	}
 	// The parent may have exited while descendants still hold its pipes.
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -335,11 +361,20 @@ func (h *Handler) sendWarmup(ctx context.Context, trigger warmupTrigger) ([]byte
 	if err != nil {
 		return nil, protocol.WarmupError, false
 	}
-	return out, "", false
+	return out.Bytes(), "", false
+}
+
+func (h *Handler) startWarmup(ctx context.Context, trigger warmupTrigger, start func() error) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ctx.Err() != nil || !h.warmup.enabled(trigger) {
+		return false, nil
+	}
+	return true, start()
 }
 
 func warmupEnviron() []string {
-	var env []string
+	env := []string{}
 	for _, kv := range config.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		if name != "ANTHROPIC_API_KEY" && name != "ANTHROPIC_AUTH_TOKEN" && !strings.HasSuffix(name, "_BASE_URL") && !strings.HasPrefix(name, "CLAUDE_CODE_USE_") {

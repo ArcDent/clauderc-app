@@ -65,6 +65,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigation.NavController
@@ -1197,6 +1198,10 @@ internal fun InkDiffMorphHost(
 private fun ChatRouteContent(container: AppContainer, r: ChatRoute, nav: NavHostController, entry: NavBackStackEntry) {
     val context = LocalContext.current
     val vm = viewModel { ChatViewModel(r.machineId, r.sessionId, container.connection, container.fleet, container.scope, cache = container.chatCache, drafts = container.drafts, saver = container.gallery, onNotice = container::notice) }
+    LifecycleResumeEffect(vm) {
+        vm.setForeground(true)
+        onPauseOrDispose { vm.setForeground(false) }
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     val machines by container.fleet.machines.collectAsStateWithLifecycle()
     val allSessions by container.fleet.sessions.collectAsStateWithLifecycle()

@@ -1,12 +1,20 @@
 package clauderc.app.chat
 
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,23 +30,38 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import clauderc.app.AppNoticeHost
+import clauderc.app.ChatRoute
+import clauderc.app.ClaudercNavHost
+import clauderc.app.TermRoute
 import clauderc.app.data.Fleet
 import clauderc.app.data.UiStyle
+import clauderc.app.navigateFrom
 import clauderc.app.protocol.CacheTtl
+import clauderc.app.protocol.ChatKeepAliveRequest
+import clauderc.app.protocol.ChatKeepAliveResponse
 import clauderc.app.protocol.ChatOpenResponse
+import clauderc.app.protocol.ErrorCode
 import clauderc.app.protocol.KeepAlive
 import clauderc.app.protocol.KeepAliveAttempt
 import clauderc.app.protocol.KeepAliveMode
 import clauderc.app.protocol.KeepAliveSkip
 import clauderc.app.protocol.MachinesListResponse
 import clauderc.app.protocol.Method
+import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionCache
 import clauderc.app.protocol.SessionContext
 import clauderc.app.protocol.SessionList
@@ -49,20 +72,30 @@ import clauderc.app.sessions.SessionsUiState
 import clauderc.app.sessions.SessionsViewModel
 import clauderc.app.sessions.groupSessions
 import clauderc.app.testing.FakeRelay
+import clauderc.app.testing.decode
 import clauderc.app.testing.machine
 import clauderc.app.testing.profileNames
 import clauderc.app.testing.sampleProfiles
 import clauderc.app.testing.session
+import clauderc.app.ui.components.CacheBarButton
+import clauderc.app.ui.components.CacheClock
 import clauderc.app.ui.components.LocalCacheNow
+import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercTheme
 import java.time.Instant
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -188,7 +221,7 @@ class KeepAliveScreenTest {
         }
         compose.onNodeWithTag("chatCacheButton").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("5 分钟缓存的会话不能保活").assertIsDisplayed()
+        compose.onNodeWithText("5 分钟缓存的会话不能自动续期").assertIsDisplayed()
         compose.onNodeWithTag("keepAlivePanel").assertDoesNotExist()
     }
 
@@ -232,7 +265,7 @@ class KeepAliveScreenTest {
 
         compose.onNodeWithTag("chatCacheButton").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("保活").assertIsDisplayed()
+        compose.onNodeWithText("缓存自动续期").assertIsDisplayed()
         assertEquals(
             "缓存还剩 46 分钟",
             compose.onNodeWithTag("keepAliveLeft").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text },
@@ -293,7 +326,7 @@ class KeepAliveScreenTest {
         cache = SessionCache(now.plusSeconds(4 * 60), CacheTtl.FiveMinutes)
         compose.waitForIdle()
         compose.onNodeWithTag("keepAlivePanel").assertDoesNotExist()
-        compose.onNodeWithText("5 分钟缓存的会话不能保活").assertIsDisplayed()
+        compose.onNodeWithText("5 分钟缓存的会话不能自动续期").assertIsDisplayed()
     }
 
     @Test fun countdownPausesBelowStartedAndRefreshesImmediatelyOnStart() {
@@ -570,6 +603,374 @@ class KeepAliveScreenTest {
         } finally {
             scope.cancel()
             storeScope.cancel()
+        }
+    }
+
+    @Test fun leavingChatToTermReportsKeepAliveFailureImmediatelyViaNotice() {
+        val now = Instant.parse("2026-12-08T10:00:00Z")
+        val targetCache = SessionCache(now.plusSeconds(46 * 60), CacheTtl.OneHour)
+        val failGate = CompletableDeferred<Unit>()
+        val notices = Channel<String>(Channel.BUFFERED)
+        val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
+        try {
+            val relay = FakeRelay().apply {
+                respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "Mac mini"))))
+                respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), SessionList(listOf(session("s-need", "自动续期会话", SessionState.Idle, "default")), sampleProfiles))
+                respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(state = SessionState.Idle, cache = targetCache))
+                on(Method.CHAT_KEEP_ALIVE) {
+                    failGate.await()
+                    throw clauderc.app.net.RemoteException(ErrorCode.INVALID_PARAMS, "会话已经停止，不能自动续期")
+                }
+            }
+            val fleet = Fleet(relay, scope)
+            val chatCache = ChatCache()
+            var createdVm: ChatViewModel? = null
+            compose.setContent {
+                CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                    ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                        val nav = rememberNavController()
+                        AppNoticeHost(nav, remember { notices.receiveAsFlow() }) {
+                            ClaudercNavHost(nav, startDestination = ChatRoute("m-1", "s-need")) {
+                                composable<ChatRoute> { entry ->
+                                    val vm = viewModel {
+                                        ChatViewModel(
+                                            "m-1", "s-need", relay, fleet, scope,
+                                            now = { now.toEpochMilli() }, cache = chatCache,
+                                            background = Dispatchers.Unconfined, onNotice = { notices.trySend(it) },
+                                        )
+                                    }
+                                    LifecycleResumeEffect(vm) {
+                                        vm.setForeground(true)
+                                        onPauseOrDispose { vm.setForeground(false) }
+                                    }
+                                    createdVm = vm
+                                    val state by vm.state.collectAsState()
+                                    val snack = remember { SnackState() }
+                                    LaunchedEffect(vm) { vm.messages.collect { snack.show(it) } }
+                                    ChatScreen(
+                                        state = state,
+                                        snack = snack,
+                                        actions = ChatActions(
+                                            onKeepAlive = vm::setKeepAlive,
+                                            onOpenTerm = { nav.navigateFrom(entry, TermRoute("m-1", "s-need")) },
+                                        ),
+                                    )
+                                }
+                                composable<TermRoute> {
+                                    Text("终端页")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            compose.waitUntil(5_000) { createdVm?.state?.value?.cache != null }
+            compose.onNodeWithTag("chatCacheButton").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("keepMode:ThreeHours").performClick()
+            compose.onNodeWithTag("keepAliveDone").performClick()
+            compose.waitForIdle()
+
+            // Immediately navigate to terminal so ChatRoute stays paused on the back stack.
+            compose.onNodeWithContentDescription("打开终端").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("终端页").assertIsDisplayed()
+
+            // Failure lands while on terminal: notice pops up immediately and backgrounded ChatViewModel rolls back.
+            compose.runOnUiThread { failGate.complete(Unit) }
+            compose.waitForIdle()
+            compose.onNodeWithText("会话已经停止，不能自动续期").assertIsDisplayed()
+            assertEquals(null, createdVm?.state?.value?.cache?.keepAlive)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun tappingOneHourThenOffBeforeRecompositionSendsOff() {
+        val now = Instant.parse("2026-12-08T10:00:00Z")
+        val targetCache = SessionCache(now.plusSeconds(46 * 60), CacheTtl.OneHour)
+        val gates = mutableListOf<CompletableDeferred<Unit>>()
+        val sent = mutableListOf<ChatKeepAliveRequest>()
+        val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
+        try {
+            val relay = FakeRelay().apply {
+                respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "Mac mini"))))
+                respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), SessionList(listOf(session("s-need", "自动续期会话", SessionState.Idle, "default")), sampleProfiles))
+                respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(state = SessionState.Idle, cache = targetCache))
+                on(Method.CHAT_KEEP_ALIVE) { req ->
+                    val decoded = req.decode(ChatKeepAliveRequest.serializer())
+                    sent += decoded
+                    val gate = CompletableDeferred<Unit>()
+                    gates += gate
+                    gate.await()
+                    val out = targetCache.copy(keepAlive = KeepAlive(decoded.mode, decoded.leadMinutes ?: 5))
+                    ProtocolJson.encodeToJsonElement(ChatKeepAliveResponse.serializer(), ChatKeepAliveResponse(out))
+                }
+            }
+            val fleet = Fleet(relay, scope)
+            val vm = ChatViewModel("m-1", "s-need", relay, fleet, scope, now = { now.toEpochMilli() }, background = Dispatchers.Unconfined)
+            compose.setContent {
+                val state by vm.state.collectAsState()
+                CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                    ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                        ChatScreen(
+                            state = state,
+                            actions = ChatActions(onKeepAlive = vm::setKeepAlive, onStepKeepAliveLead = vm::stepKeepAliveLead),
+                        )
+                    }
+                }
+            }
+            compose.waitUntil(5_000) { vm.state.value.cache != null }
+            compose.onNodeWithTag("chatCacheButton").performClick()
+            compose.waitForIdle()
+
+            // Fire both clicks in the same frame before recomposition while Off still looks selected.
+            val oneHourClick = compose.onNodeWithTag("keepMode:OneHour").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            val offClick = compose.onNodeWithTag("keepMode:Off").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            compose.runOnUiThread {
+                oneHourClick.invoke()
+                offClick.invoke()
+            }
+            compose.runOnUiThread { gates[0].complete(Unit) }
+            compose.runOnUiThread { gates[1].complete(Unit) }
+            compose.waitForIdle()
+
+            assertEquals(listOf(KeepAliveMode.OneHour, KeepAliveMode.Off), sent.map { it.mode })
+            assertEquals(KeepAliveMode.Off, vm.state.value.cache?.keepAlive?.mode)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun keepAlivePanelWakesUnderOneMinuteWhenAlignedToMinute() {
+        val base = Instant.parse("2026-12-08T10:00:00Z").toEpochMilli()
+        val exp = Instant.ofEpochMilli(base + 120_000L) // exact 2 minutes
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalCacheNow provides { base + compose.mainClock.currentTime }) {
+                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                    ChatScreen(
+                        state = ChatUiState(
+                            session = session("s-exact", "整分倒计时", SessionState.Idle, "default"),
+                            loading = false,
+                            cache = SessionCache(exp, CacheTtl.OneHour),
+                        ),
+                        actions = ChatActions(),
+                    )
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithTag("chatCacheButton").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(
+            "缓存还剩 2 分钟",
+            compose.onNodeWithTag("keepAliveLeft").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text },
+        )
+
+        // Past the 60s mark (59s remaining): the extra under-minute wake switches to 不到 1 分钟 instead of holding 1 分钟 until expiry.
+        compose.mainClock.advanceTimeBy(60_400L) // currentTime = 61_000 (59s left)
+        assertEquals(
+            "缓存还剩不到 1 分钟",
+            compose.onNodeWithTag("keepAliveLeft").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text },
+        )
+
+        compose.mainClock.advanceTimeBy(60_000L) // currentTime = 121_000 (expired)
+        assertEquals(
+            "缓存已过期",
+            compose.onNodeWithTag("keepAliveLeft").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text },
+        )
+    }
+
+    @Test fun workingSessionShowsTopBarCacheAndWorkingSheetButHidesRowBadgeAndStopping() {
+        val now = Instant.parse("2026-12-08T10:00:00Z")
+        val workingCache = SessionCache(
+            expiresAt = now.plusSeconds(46 * 60),
+            ttl = CacheTtl.OneHour,
+            keepAlive = KeepAlive(
+                mode = KeepAliveMode.ThreeHours,
+                leadMinutes = 5,
+                until = now.plusSeconds(3 * 3600),
+                last = KeepAliveAttempt(now.minusSeconds(6 * 60)),
+            ),
+        )
+        val list = SessionList(
+            sessions = listOf(
+                session("s-work", "修复重连", SessionState.Working, "default").copy(cache = workingCache),
+            ),
+            profiles = sampleProfiles,
+        )
+        var showChat by mutableStateOf(false)
+        var stopping by mutableStateOf(false)
+        var cache by mutableStateOf(workingCache)
+        compose.setContent {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                    if (!showChat) {
+                        SessionsScreen(
+                            state = SessionsUiState(machine("m-1", "Mac mini"), groupSessions(list, emptyMap())),
+                            onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                            initialInkTab = InkListTab.All,
+                        )
+                    } else {
+                        ChatScreen(
+                            state = ChatUiState(
+                                session = session("s-work", "修复重连", SessionState.Working, "default"),
+                                state = SessionState.Working,
+                                stopping = stopping,
+                                loading = false,
+                                cache = cache,
+                            ),
+                            actions = ChatActions(),
+                        )
+                    }
+                }
+            }
+        }
+        // Session list working row still has no cache countdown.
+        compose.onNodeWithText("46 分钟").assertDoesNotExist()
+        compose.onNodeWithContentDescription("缓存 46 分钟").assertDoesNotExist()
+
+        // Working chat top bar shows the cache button without minutes text.
+        showChat = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("chatCacheButton").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Claude 工作中，回复结束后开始倒计时").assertIsDisplayed()
+        compose.onNodeWithText("46").assertDoesNotExist()
+
+        // Tapping opens the working keep-alive sheet with working first line and no 「下次」 in the note.
+        compose.onNodeWithTag("chatCacheButton").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("keepAlivePanel").assertIsDisplayed()
+        compose.onNodeWithText("缓存自动续期").assertIsDisplayed()
+        assertEquals(
+            "工作中，回复结束后开始倒计时",
+            compose.onNodeWithTag("keepAliveLeft").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text },
+        )
+        val workLayout = textLayout(compose.onNodeWithTag("keepAliveWorking", useUnmergedTree = true))
+        val boldSpan = workLayout.layoutInput.text.spanStyles.single { it.item.fontWeight == FontWeight.SemiBold }
+        assertEquals(0, boldSpan.start)
+        assertEquals(3, boldSpan.end)
+        val noteText = compose.onNodeWithTag("keepAliveNote").fetchSemanticsNode()
+            .config[SemanticsProperties.Text].joinToString("") { it.text }
+        assertTrue(noteText, noteText.contains("上次 "))
+        assertTrue(noteText, noteText.contains("已续上"))
+        assertTrue(noteText, noteText.contains(" 关"))
+        assertFalse(noteText, noteText.contains("下次"))
+
+        // Close sheet, check 5m working toast, and verify stopping hides the button.
+        compose.onNodeWithTag("keepAliveDone").performClick()
+        compose.waitForIdle()
+        cache = SessionCache(now.plusSeconds(4 * 60), CacheTtl.FiveMinutes)
+        compose.waitForIdle()
+        compose.onNodeWithTag("chatCacheButton").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("5 分钟缓存的会话不能自动续期").assertIsDisplayed()
+        compose.onNodeWithTag("keepAlivePanel").assertDoesNotExist()
+
+        stopping = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("chatCacheButton").assertDoesNotExist()
+    }
+
+    @Test fun inkWorkingCacheDrawsSpinningArcOnlyWhenAnimationsEnabled() {
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val setting = Settings.Global.ANIMATOR_DURATION_SCALE
+        val previous = Settings.Global.getFloat(resolver, setting, 1f)
+        val now = Instant.parse("2026-12-08T10:00:00Z")
+        val clock = CacheClock(now.toEpochMilli(), now.toEpochMilli())
+        val cache = SessionCache(now.plusSeconds(60 * 60), CacheTtl.OneHour)
+        var style by mutableStateOf(UiStyle.Ink)
+        var dark by mutableStateOf(true)
+        var working by mutableStateOf(true)
+        var version by mutableStateOf(0)
+        var fg = Color.Unspecified
+        val scale = 3f
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(scale)) {
+                key(version) {
+                    ClaudercTheme(darkTheme = dark, style = style) {
+                        fg = Clauderc.colors.fg
+                        CacheBarButton(cache = cache, clock = clock, onClick = {}, working = working)
+                    }
+                }
+            }
+        }
+        fun nearFg(c: Color): Boolean =
+            abs(c.red - fg.red) < 0.05f && abs(c.green - fg.green) < 0.05f && abs(c.blue - fg.blue) < 0.05f
+        fun ringSamples(): List<Color> {
+            val px = compose.onNodeWithTag("chatCacheButton").captureToImage().toPixelMap()
+            val cx = px.width / 2f
+            val cy = px.height / 2f
+            val r = 10.5f * scale
+            // Index 0 starts at 12 o'clock (-90°) and steps clockwise in 16 increments.
+            return (0 until 16).map { i ->
+                val a = -PI / 2.0 + i * 2.0 * PI / 16.0
+                val x = (cx + r * cos(a)).roundToInt().coerceIn(0, px.width - 1)
+                val y = (cy + r * sin(a)).roundToInt().coerceIn(0, px.height - 1)
+                px[x, y]
+            }
+        }
+        fun ringBrightAngles(): Set<Int> = ringSamples().mapIndexedNotNull { i, c -> i.takeIf { nearFg(c) } }.toSet()
+        fun shot() = compose.onNodeWithTag("chatCacheButton").captureToImage().asAndroidBitmap()
+
+        try {
+            Settings.Global.putFloat(resolver, setting, 1f)
+            compose.mainClock.advanceTimeBy(400)
+            val at400 = ringBrightAngles()
+            assertTrue("expected partial 24% bright arc on dimmed ring, got ${at400.size}/16 bright: $at400", at400.size in 3..5)
+            val first = shot()
+            compose.mainClock.advanceTimeBy(400) // quarter turn of 1.6s -> shifts clockwise by 4/16
+            val at800 = ringBrightAngles()
+            assertFalse("Ink working arc should rotate over 400ms", first.sameAs(shot()))
+            assertTrue("expected bright arc to advance clockwise from $at400 to $at800", at800 != at400 && at800.size in 3..5)
+
+            // Leaving working fades the arc out while keeping it spinning clockwise (not snapping back to 12 o'clock).
+            compose.runOnUiThread { working = false }
+            compose.mainClock.advanceTimeBy(80)
+            val fading = ringSamples()
+            val brightestFading = fading.indices.maxBy { fading[it].red }
+            assertTrue(
+                "expected fading arc to stay past 6 o'clock (indices 8..13) instead of snapping to top, brightest=$brightestFading",
+                brightestFading in 8..13,
+            )
+
+            // Turning animations off removes the spinning arc and restores full ring opacity.
+            Settings.Global.putFloat(resolver, setting, 0f)
+            compose.runOnUiThread {
+                working = true
+                version++
+            }
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeBy(100)
+            val brightNoAnim = ringBrightAngles().size
+            assertEquals("reduced motion should draw the full ring at opacity 1", 16, brightNoAnim)
+            val staticFirst = shot()
+            compose.mainClock.advanceTimeBy(400)
+            assertTrue("reduced motion should not animate the working ring", staticFirst.sameAs(shot()))
+
+            // Non-Ink styles do not draw the spinning arc even with animations on.
+            Settings.Global.putFloat(resolver, setting, 1f)
+            compose.runOnUiThread {
+                style = UiStyle.Tile
+                dark = false
+                working = true
+                version++
+            }
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            val tileFirst = shot()
+            compose.mainClock.advanceTimeBy(400)
+            val tileSecond = shot()
+            assertEquals(120, tileFirst.width)
+            assertTrue(
+                "Tile working ring should stay static (${tileFirst.width}x${tileFirst.height} vs ${tileSecond.width}x${tileSecond.height})",
+                tileFirst.sameAs(tileSecond),
+            )
+        } finally {
+            Settings.Global.putFloat(resolver, setting, previous)
         }
     }
 }

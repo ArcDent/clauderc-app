@@ -118,6 +118,8 @@ func TestTailCache(t *testing.T) {
 	write := line(2, `"type":"assistant","promptCacheRequested":"1h","message":{"id":"a","usage":{"cache_creation_input_tokens":100}}`)
 	hit := line(3, `"type":"assistant","message":{"id":"a","usage":{"cache_read_input_tokens":100}}`)
 	next := line(8, `"type":"assistant","message":{"id":"b","usage":{"cache_read_input_tokens":100}}`)
+	short := line(8, `"type":"assistant","message":{"id":"b","usage":{"cache_creation_input_tokens":10}}`)
+	late := line(9, `"type":"assistant","message":{"id":"a","usage":{"cache_read_input_tokens":100}}`)
 	breakdown := line(2, `"type":"assistant","message":{"usage":{"cache_creation_input_tokens":123,"cache_creation":{"ephemeral_1h_input_tokens":123}}}`)
 	summary := line(10, `"type":"system","subtype":"away_summary","message":"recap"`)
 	for _, tc := range []struct {
@@ -127,6 +129,8 @@ func TestTailCache(t *testing.T) {
 		ttl        protocol.CacheTTL
 	}{
 		{"first record of reply", []string{user, line(1, `"type":"user","isSidechain":true`), write, line(2, `"type":"assistant","message":{"id":"other","usage":{"input_tokens":1}}`), hit}, 0, protocol.CacheTTL1h},
+		{"older fragment after short write", []string{user, write, line(7, `"type":"user"`), short, late}, 7, protocol.CacheTTL5m},
+		{"hit after interleaved writes", []string{user, write, short, late, line(10, `"type":"assistant","message":{"id":"c","usage":{"cache_read_input_tokens":10}}`)}, 9, protocol.CacheTTL5m},
 		{"hit inherits write", []string{user, breakdown, line(7, `"type":"user"`), next}, 7, protocol.CacheTTL1h},
 		{"missing predecessor", []string{write, hit}, 2, protocol.CacheTTL1h},
 		{"old predecessor", []string{line(-4, `"type":"user"`), write, hit}, -4, protocol.CacheTTL1h},

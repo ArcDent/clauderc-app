@@ -157,7 +157,7 @@ func scanTail(buf []byte) (t Tail, branchSeen bool) {
 		requested, write protocol.CacheTTL
 	}
 	replies := map[string]reply{}
-	var prev time.Time
+	var prev, latest time.Time
 	var written protocol.CacheTTL
 	for line := range bytes.SplitSeq(buf, []byte{'\n'}) {
 		var r usageRecord
@@ -178,6 +178,7 @@ func scanTail(buf []byte) (t Tail, branchSeen bool) {
 		}
 		if r.Type == "system" && r.Subtype == "away_summary" && t.Cache != nil && at.After(t.Cache.RequestAt) {
 			t.Cache.RequestAt = at
+			latest = at
 		}
 		var m usageMessage
 		if r.Type != "assistant" || json.Unmarshal(r.Message, &m) != nil {
@@ -221,6 +222,10 @@ func scanTail(buf []byte) (t Tail, branchSeen bool) {
 		if u.CacheCreationInputTokens <= 0 && u.CacheReadInputTokens <= 0 {
 			continue
 		}
+		if group.request.Before(latest) {
+			continue
+		}
+		latest = group.request
 		if group.write != "" {
 			written = group.write
 			if group.requested != "" {

@@ -1766,6 +1766,108 @@ class ScreensTest {
         }
     }
 
+    /** Round 22: working chat top-bar cache button, working keep-alive sheet, and dual-machine warmup clash. */
+    @Test fun roundTwentyTwo() {
+        compose.mainClock.autoAdvance = false
+        val zone = java.time.ZoneId.systemDefault()
+        val nowZdt = java.time.ZonedDateTime.now(zone).withHour(15).withMinute(12).withSecond(0).withNano(0)
+        val now = nowZdt.toInstant()
+        val minute = 60L
+        val account = Account("acc-1", "lin@example.com", "Max 5x")
+        val usage = UsageResponse(
+            available = true,
+            fiveHour = UsageWindow(62.0, nowZdt.withHour(22).withMinute(40).toInstant()),
+            sevenDay = UsageWindow(71.0, nowZdt.plusDays(4).withHour(11).withMinute(0).toInstant()),
+            fetchedAt = now,
+            account = account,
+        )
+        val clashWarm = WarmupUiState(
+            local = Warmup(
+                weekly = false,
+                fiveHour = true,
+                last = WarmupResult(nowZdt.withHour(22).withMinute(41).toInstant(), WarmupOutcome.Sent),
+            ),
+            peerMachineName = "MacBook Pro",
+            peerWarmup = Warmup(weekly = false, fiveHour = true),
+        )
+        val workingCache = SessionCache(
+            expiresAt = now.plusSeconds(54 * minute),
+            ttl = CacheTtl.OneHour,
+            keepAlive = KeepAlive(
+                mode = KeepAliveMode.ThreeHours,
+                leadMinutes = 5,
+                until = now.plusSeconds(130 * minute),
+                last = KeepAliveAttempt(now.minusSeconds(6 * minute)),
+            ),
+        )
+        val workingChat = ChatUiState(
+            session = session("s12", "工具视图重写", SessionState.Working, "default", cwd = "/Users/me/github/clauderc-app", context = SessionContext(470_000, 1_000_000))
+                .copy(branch = "worktree-tools-view"),
+            state = SessionState.Working,
+            workingSinceMillis = System.currentTimeMillis() - 42_000,
+            activity = "正在跑 go test ./internal/relay/...",
+            loading = false,
+            model = "claude-opus-5-5",
+            permissionMode = "default",
+            cache = workingCache,
+            items = listOf(
+                ChatItem(1, ItemKind.USER, text = "把工具视图的折叠行改成按需展开，不要一次撑开全部输出。"),
+                ChatItem(2, ItemKind.ASSISTANT, text = "好，我把超过 8 KB 的输出改成点开再取全文，保留原来的差异高亮。"),
+                ChatItem(3, ItemKind.TOOL, tool = ToolCall("t1", "Edit", "编辑 ToolViews.kt", buildJsonObject { put("file_path", "ToolViews.kt") }, ToolResult("updated"))),
+                ChatItem(4, ItemKind.ASSISTANT, text = "正在跑一遍回归测试，看看有没有遗漏。"),
+            ),
+        )
+        val machineList = listOf(
+            machine("m-1", "工作室 Mac mini"),
+            machine("m-2", "MacBook Pro"),
+        )
+        val sessionsState = SessionsUiState(
+            machine = machineList.first(),
+            groups = groupSessions(sampleSessions, emptyMap()),
+            usage = usage,
+            warmup = clashWarm,
+        )
+        val relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected))
+        val allTab = clauderc.app.sessions.InkListTab.All
+        val looks = listOf(
+            Triple("tile", false, UiStyle.Tile),
+            Triple("ink", true, UiStyle.Ink),
+            Triple("clear", false, UiStyle.Clear),
+            Triple("plate", false, UiStyle.Plate),
+        )
+        for ((slug, isDark, look) in looks) {
+            shot("r22-chat-working-$slug", isDark = isDark, look = look, fresh = true) {
+                CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                    ChatScreen(workingChat, ChatActions())
+                }
+            }
+            shot(
+                "r22-keepalive-working-$slug", isDark = isDark, look = look, fresh = true,
+                open = { compose.onNodeWithTag("chatCacheButton").performClick() },
+            ) {
+                CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                    ChatScreen(workingChat, ChatActions())
+                }
+            }
+        }
+        shot(
+            "r22-usage-clash-tile", isDark = false, nav = 0, look = UiStyle.Tile, fresh = true,
+            open = { compose.onNodeWithTag("tileUsageCard").performClick() },
+        ) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
+            }
+        }
+        shot(
+            "r22-usage-clash-ink", isDark = true, nav = 0, look = UiStyle.Ink, fresh = true,
+            open = { compose.onNodeWithTag("inkMachinePill").performClick() },
+        ) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays, initialInkTab = allTab)
+            }
+        }
+    }
+
     /** The machine's plan usage: 60% of the 5 hours, starting over in 3 hours, and 70% of the week. */
     private fun sampleUsage() = UsageResponse(
         available = true,

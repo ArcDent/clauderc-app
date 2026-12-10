@@ -1,14 +1,17 @@
 package clauderc.app.chat
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,9 +45,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import clauderc.app.data.UiStyle
@@ -86,6 +92,7 @@ private val KeepAliveModes = listOf(
 internal fun KeepAliveSheet(
     cache: SessionCache,
     clock: CacheClock,
+    working: Boolean,
     enabled: Boolean,
     anchor: Rect?,
     snack: SnackState?,
@@ -96,12 +103,13 @@ internal fun KeepAliveSheet(
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val ui = Clauderc.style
+    val m = Clauderc.motion
     val animated = Motion.animationsEnabled()
     val mode = cache.keepAlive?.mode ?: KeepAliveMode.Off
     val liveLead = cache.keepAlive?.leadMinutes?.takeIf { it in 1..50 }
     var shownLead by remember { mutableIntStateOf(liveLead ?: DEFAULT_KEEP_ALIVE_LEAD_MINUTES) }
     if (liveLead != null) shownLead = liveLead
-    val note = keepAliveNote(cache, clock.nowMillis)
+    val note = keepAliveNote(cache, clock.nowMillis, working = working)
     var lastNote by remember { mutableStateOf(note) }
     if (note.isNotEmpty()) lastNote = note
 
@@ -110,7 +118,7 @@ internal fun KeepAliveSheet(
     ClaudercSheet(onDismiss = onDismiss, anchor = anchor, fromTop = true, snack = snack) {
         val close = LocalMorphClose.current
         val dismiss = { close?.invoke(null) ?: onDismiss() }
-        SheetHead("保活")
+        SheetHead("缓存自动续期")
         Column(
             Modifier
                 .fillMaxWidth()
@@ -118,33 +126,57 @@ internal fun KeepAliveSheet(
                 .padding(bottom = 10.dp)
                 .testTag("keepAlivePanel"),
         ) {
-            Row(
-                Modifier
+            AnimatedContent(
+                targetState = working,
+                modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 5.dp)
                     .semantics(mergeDescendants = true) {}
                     .testTag("keepAliveLeft"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    keepAliveLeftPrefix(cache, clock),
-                    fontSize = 13.5.sp,
-                    color = c.fg,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("keepAliveLeftPrefix"),
-                )
-                CacheSwapText(
-                    text = keepAliveLeftValue(cache, clock),
-                    rise = true,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("keepAliveLeftValue"),
-                    style = TextStyle(
+                contentAlignment = Alignment.CenterStart,
+                transitionSpec = {
+                    if (!animated) {
+                        (EnterTransition.None togetherWith ExitTransition.None).using(SizeTransform(clip = false))
+                    } else {
+                        val spec = tween<Float>(m.durM, easing = m.easeEmph)
+                        (fadeIn(spec) togetherWith fadeOut(spec)).using(SizeTransform(clip = false))
+                    }
+                },
+                label = "keepAliveLeftLine",
+            ) { isWorking ->
+                if (isWorking) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("工作中") }
+                            append("，回复结束后开始倒计时")
+                        },
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
                         color = c.fg,
-                    ),
-                )
+                        modifier = Modifier.testTag("keepAliveWorking"),
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            keepAliveLeftPrefix(cache, clock),
+                            fontSize = 13.5.sp,
+                            color = c.fg,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("keepAliveLeftPrefix"),
+                        )
+                        CacheSwapText(
+                            text = keepAliveLeftValue(cache, clock),
+                            rise = true,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("keepAliveLeftValue"),
+                            style = TextStyle(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                color = c.fg,
+                            ),
+                        )
+                    }
+                }
             }
 
             Row(
@@ -161,11 +193,7 @@ internal fun KeepAliveSheet(
                         selected = picked,
                         enabled = enabled,
                         modifier = Modifier.weight(1f).testTag("keepMode:${m.name}"),
-                        onClick = {
-                            if (!picked) {
-                                onKeepAlive(m, null)
-                            }
-                        },
+                        onClick = { onKeepAlive(m, null) },
                     )
                 }
             }
