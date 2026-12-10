@@ -902,6 +902,11 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
         onForget = vm::forget,
         onToggle = vm::toggle,
         onToggleDir = vm::toggleDir,
+        onOpenUsage = vm::openUsage,
+        onCloseUsage = vm::closeUsage,
+        onToggleWarmupWeekly = vm::toggleWarmupWeekly,
+        onToggleWarmupFiveHour = vm::toggleWarmupFiveHour,
+        onRefreshUsage = vm::refreshUsage,
         snack = snack,
         onOpenAgent = { s, a -> nav.navigateFrom(home, agentRoute(machineId, s.id, a)) },
         onToggleForks = vm::toggleForks,
@@ -1247,6 +1252,8 @@ private fun ChatRouteContent(container: AppContainer, r: ChatRoute, nav: NavHost
             onLoadModels = vm::loadModels,
             onSetModel = vm::setModel,
             onSetMode = vm::setPermissionMode,
+            onKeepAlive = vm::setKeepAlive,
+            onStepKeepAliveLead = vm::stepKeepAliveLead,
             onPickImages = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onTakePhoto = {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot()

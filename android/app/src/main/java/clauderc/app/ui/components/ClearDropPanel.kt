@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +59,7 @@ fun ClearDropPanel(
     onDismiss: () -> Unit,
     tag: String = "clearDrop",
     dismissEnabled: Boolean = true,
+    snack: SnackState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Clauderc.colors
@@ -139,6 +141,9 @@ fun ClearDropPanel(
                 ) {
                     content()
                 }
+            }
+            if (snack != null) {
+                SnackHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
         }
     }

@@ -42,6 +42,8 @@ type Options struct {
 	// the MCP server approval; a blocked session that does is pending even
 	// with nothing pending in its transcript. Nil checks nothing.
 	Dialog func(ctx context.Context, id string) bool
+	// Cache includes the agent's last keep-alive; nil uses transcript times alone.
+	Cache func(id, sessionID string, c *transcript.Cache) *protocol.SessionCache
 }
 
 // subAttempt tracks an in-flight sessions.subscribe so ClientGone,
@@ -365,6 +367,11 @@ func (h *Handler) list(ctx context.Context) (protocol.SessionList, error) {
 		}
 		tail := h.contexts.get(h.opts.Source.ClaudeDir, t.SessionID)
 		list.Sessions[i].Context = tail.Context
+		if h.opts.Cache != nil {
+			list.Sessions[i].Cache = h.opts.Cache(t.ID, t.SessionID, tail.Cache)
+		} else {
+			list.Sessions[i].Cache = tail.Cache.Status(time.Time{}, nil)
+		}
 		// The transcript knows the branch the session is on now; the
 		// worktree branch from discovery only stands in until it is read.
 		if tail.Branch != "" {

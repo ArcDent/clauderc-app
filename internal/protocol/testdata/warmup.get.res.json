@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-074",
+  "method": "warmup.get",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "weekly": true,
+    "fiveHour": false,
+    "last": {
+      "at": "2026-12-08T09:00:00Z",
+      "outcome": "sent",
+      "fiveHourResetsAt": "2026-12-08T14:00:00Z"
+    }
+  }
+}

@@ -46,6 +46,7 @@ const (
 	envPerm        = "FAKE_ATTACH_PERMISSION"
 	envInput       = "FAKE_ATTACH_INPUT"
 	envBusy        = "FAKE_ATTACH_BUSY"
+	envBtw         = "FAKE_ATTACH_BTW"
 )
 
 // Command is the argv of a fake attach to session id: the running test
@@ -154,6 +155,9 @@ func InputEnv(text string) string { return envInput + "=" + text }
 // BusyEnv shows the working hint until the turn is interrupted.
 func BusyEnv() string { return envBusy + "=1" }
 
+// BtwEnv opens a transient answer instead of recording /btw in the transcript.
+func BtwEnv() string { return envBtw + "=1" }
+
 // Gone reports whether no process with pid exists.
 func Gone(pid int) bool {
 	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
@@ -238,6 +242,7 @@ type input struct {
 	picker  bool
 	cursor  int
 	confirm bool
+	btw     bool
 	// prompt is true while the permission prompt of PermissionEnv shows.
 	prompt bool
 	// status is the status line drawn above the input box, "" for none.
@@ -290,6 +295,8 @@ func (in *input) render() {
 	var b strings.Builder
 	b.WriteString("\x1b[2J\x1b[H")
 	switch {
+	case in.btw:
+		b.WriteString("\x1b[?25l好\r\n  c to copy · f to fork · Esc to close · ← for agents")
 	case in.prompt:
 		// Laid out as Claude Code draws a Bash permission prompt, no input
 		// box on screen and the cursor hidden.
@@ -380,6 +387,9 @@ func (in *input) render() {
 			b.WriteString(rule + "\r\n❯\u00a0")
 		}
 		b.WriteString(strings.Join(lines, "\r\n  ") + "\r\n" + rule + "\x1b[40;1H  " + footers[in.modes[in.mode]])
+		if os.Getenv(envBtw) == "1" && in.text == "" && in.status == "" {
+			b.WriteString("\x1b[2;3H")
+		}
 	}
 	_, _ = in.out.WriteString(b.String())
 }
@@ -391,6 +401,14 @@ func (in *input) key(k string) bool {
 		return true
 	}
 	switch {
+	case k == "\r" && os.Getenv(envBtw) == "1" && !in.bash && strings.HasPrefix(in.text, "/btw "):
+		in.text = ""
+		time.AfterFunc(100*time.Millisecond, func() {
+			in.mu.Lock()
+			defer in.mu.Unlock()
+			in.btw = true
+			in.render()
+		})
 	case in.prompt && (k == "\r" || k == "\x1b"):
 		// Allowed or denied: the input box comes back with the cursor.
 		in.prompt = false
@@ -501,6 +519,16 @@ func (in *input) feed(b []byte) (error, bool) {
 	in.pending = append(in.pending, b...)
 	for len(in.pending) > 0 {
 		d := in.pending
+		if in.btw {
+			if d[0] != '\x1b' || escapeLen(d) != 1 {
+				return errors.New("unexpected key in /btw answer"), true
+			}
+			in.pending = d[1:]
+			in.btw = false
+			_, _ = in.out.WriteString("\x1b[?25h")
+			in.render()
+			continue
+		}
 		switch {
 		case bytes.HasPrefix(d, pasteStart):
 			end := bytes.Index(d, pasteEnd)

@@ -93,10 +93,20 @@ import clauderc.app.net.RelayLink
 import clauderc.app.pair.PairScreen
 import clauderc.app.pair.PairUiState
 import java.time.Instant
+import clauderc.app.protocol.Account
+import clauderc.app.protocol.CacheTtl
+import clauderc.app.protocol.KeepAlive
+import clauderc.app.protocol.KeepAliveAttempt
+import clauderc.app.protocol.KeepAliveMode
+import clauderc.app.protocol.KeepAliveSkip
 import clauderc.app.protocol.ModelTier
+import clauderc.app.protocol.SessionCache
 import clauderc.app.protocol.UsageWindow
 import clauderc.app.protocol.UsageStale
 import clauderc.app.protocol.UsageResponse
+import clauderc.app.protocol.Warmup
+import clauderc.app.protocol.WarmupOutcome
+import clauderc.app.protocol.WarmupResult
 import clauderc.app.protocol.SessionContext
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.Commit
@@ -136,9 +146,11 @@ import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
 import clauderc.app.testing.session
 import clauderc.app.ui.components.GlassNavBar
+import clauderc.app.ui.components.LocalCacheNow
 import clauderc.app.ui.components.NavTab
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.PillButton
+import clauderc.app.ui.components.WarmupUiState
 import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercTheme
@@ -1588,6 +1600,169 @@ class ScreensTest {
             shot(name, isDark = isDark, look = look, fresh = true, open = {
                 compose.onNodeWithTag("chatList").performScrollToIndex(1)
             }) { ChatScreen(topChat, ChatActions()) }
+        }
+    }
+
+    /** Round 21: cache countdown on session rows & chat top bar, keep-alive sheet, and account + warmup usage panels. */
+    @Test fun roundTwentyOne() {
+        compose.mainClock.autoAdvance = false
+        val zone = java.time.ZoneId.systemDefault()
+        val nowZdt = java.time.ZonedDateTime.now(zone).withHour(15).withMinute(12).withSecond(0).withNano(0)
+        val now = nowZdt.toInstant()
+        val minute = 60L
+        val account = Account("acc-1", "lin@example.com", "Max 5x")
+        val usage = UsageResponse(
+            available = true,
+            fiveHour = UsageWindow(62.0, nowZdt.withHour(22).withMinute(40).toInstant()),
+            sevenDay = UsageWindow(71.0, nowZdt.plusDays(4).withHour(11).withMinute(0).toInstant()),
+            fetchedAt = now,
+            account = account,
+        )
+        val warm = WarmupUiState(
+            local = Warmup(
+                weekly = false,
+                fiveHour = true,
+                last = WarmupResult(nowZdt.withHour(22).withMinute(41).toInstant(), WarmupOutcome.Sent),
+            ),
+        )
+        val s12Cache = SessionCache(
+            expiresAt = now.plusSeconds(54 * minute),
+            ttl = CacheTtl.OneHour,
+            keepAlive = KeepAlive(
+                mode = KeepAliveMode.ThreeHours,
+                leadMinutes = 5,
+                until = now.plusSeconds(130 * minute),
+                last = KeepAliveAttempt(now.minusSeconds(6 * minute)),
+            ),
+        )
+        val s3Cache = SessionCache(
+            expiresAt = now.plusSeconds(3 * minute),
+            ttl = CacheTtl.OneHour,
+            keepAlive = KeepAlive(
+                mode = KeepAliveMode.Always,
+                leadMinutes = 5,
+                last = KeepAliveAttempt(now.minusSeconds(2 * minute), KeepAliveSkip.Input),
+            ),
+        )
+        val realNow = Instant.now()
+        fun r21Session(id: String, name: String, state: SessionState, minutesAgo: Long, cwd: String, ctxTokens: Int) =
+            session(id, name, state, "default", cwd = cwd, context = SessionContext(ctxTokens, 1_000_000))
+                .copy(lastActiveAt = realNow.minusSeconds(minutesAgo * minute))
+        val r21Sessions = clauderc.app.protocol.SessionList(
+            sessions = listOf(
+                r21Session("s1", "clauderc 协议", SessionState.Pending, 2, "/Users/me/github/clauderc-app", 250_000)
+                    .copy(branch = "dev", detail = "go vet ./... && go test ./internal/protocol/...", cache = SessionCache(now.plusSeconds(58 * minute), CacheTtl.OneHour)),
+                r21Session("s13", "补错误码测试", SessionState.Idle, 14, "/Users/me/github/clauderc-app", 310_000)
+                    .copy(branch = "dev", forkOf = "s1", cache = SessionCache(now.plusSeconds(46 * minute), CacheTtl.OneHour)),
+                r21Session("s12", "工具视图重写", SessionState.Idle, 6, "/Users/me/github/clauderc-app/.claude/worktrees/tools-view", 470_000)
+                    .copy(
+                        dir = "/Users/me/github/clauderc-app",
+                        branch = "worktree-tools-view",
+                        worktree = clauderc.app.protocol.SessionWorktree("tools-view", "/Users/me/github/clauderc-app/.claude/worktrees/tools-view"),
+                        cache = s12Cache,
+                    ),
+                r21Session("s9", "README 截图", SessionState.Idle, 12, "/Users/me/github/clauderc-app", 180_000)
+                    .copy(branch = "dev"),
+                r21Session("s2", "修复重连", SessionState.Working, 0, "/Users/me/github/relay-svc", 620_000)
+                    .copy(branch = "fix-reconnect", detail = "正在跑 go test ./internal/relay/...", cache = SessionCache(now.plusSeconds(60 * minute), CacheTtl.OneHour)),
+                r21Session("s22", "退避说明", SessionState.Idle, 1, "/Users/me/github/relay-svc", 140_000)
+                    .copy(branch = "main", cache = SessionCache(now.plusSeconds(4 * minute), CacheTtl.FiveMinutes)),
+                r21Session("s3", "周报整理", SessionState.Idle, 57, "/Users/me/notes", 80_000)
+                    .copy(cache = s3Cache),
+                r21Session("s5", "landing 页", SessionState.Stopped, 1440, "/Users/me/github/site", 710_000)
+                    .copy(branch = "redesign", cache = SessionCache(now.minusSeconds(60 * minute), CacheTtl.OneHour)),
+            ),
+            profiles = listOf(clauderc.app.protocol.Profile("default", clauderc.app.protocol.ProfileKind.Default)),
+        )
+        val machineList = listOf(
+            machine("m-1", "工作室 Mac mini"),
+            machine("m-2", "MacBook Pro"),
+        )
+        val sessionsState = SessionsUiState(
+            machine = machineList.first(),
+            groups = groupSessions(r21Sessions, emptyMap()),
+            usage = usage,
+            warmup = warm,
+        )
+        val relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected))
+        val chatState = ChatUiState(
+            session = r21Sessions.sessions.first { it.id == "s12" },
+            loading = false,
+            model = "claude-opus-5-5",
+            permissionMode = "default",
+            cache = s12Cache,
+            items = listOf(
+                ChatItem(1, ItemKind.USER, text = "把工具视图的折叠行改成按需展开，不要一次撑开全部输出。"),
+                ChatItem(2, ItemKind.ASSISTANT, text = "好，我把超过 8 KB 的输出改成点开再取全文，保留原来的差异高亮。"),
+                ChatItem(3, ItemKind.TOOL, tool = ToolCall("t1", "Edit", "编辑 ToolViews.kt", buildJsonObject { put("file_path", "ToolViews.kt") }, ToolResult("updated"))),
+                ChatItem(4, ItemKind.ASSISTANT, text = "已经改完，单元和界面测试都通过了。"),
+            ),
+        )
+        val allTab = clauderc.app.sessions.InkListTab.All
+        val looks = listOf(
+            Triple("tile", false, UiStyle.Tile),
+            Triple("ink", true, UiStyle.Ink),
+            Triple("clear", false, UiStyle.Clear),
+            Triple("plate", false, UiStyle.Plate),
+        )
+        for ((slug, isDark, look) in looks) {
+            shot("r21-sessions-$slug", isDark = isDark, nav = 0, look = look, fresh = true) {
+                CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                    SessionsScreen(
+                        sessionsState, {}, {}, {}, { _, _ -> }, {}, {},
+                        machines = machineList,
+                        relays = relays,
+                        initialInkTab = allTab,
+                    )
+                }
+            }
+            shot("r21-chat-$slug", isDark = isDark, look = look, fresh = true) {
+                CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                    ChatScreen(chatState, ChatActions())
+                }
+            }
+            shot(
+                "r21-keepalive-$slug", isDark = isDark, look = look, fresh = true,
+                open = { compose.onNodeWithTag("chatCacheButton").performClick() },
+            ) {
+                CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                    ChatScreen(chatState, ChatActions())
+                }
+            }
+        }
+        shot(
+            "r21-usage-tile", isDark = false, nav = 0, look = UiStyle.Tile, fresh = true,
+            open = { compose.onNodeWithTag("tileUsageCard").performClick() },
+        ) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
+            }
+        }
+        shot(
+            "r21-usage-ink", isDark = true, nav = 0, look = UiStyle.Ink, fresh = true,
+            open = { compose.onNodeWithTag("inkMachinePill").performClick() },
+        ) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays, initialInkTab = allTab)
+            }
+        }
+        val expiredWarnChat = chatState.copy(cache = SessionCache(now.minusSeconds(10 * minute), CacheTtl.OneHour))
+        val expiredKeepChat = chatState.copy(
+            cache = SessionCache(
+                now.minusSeconds(10 * minute),
+                CacheTtl.OneHour,
+                keepAlive = KeepAlive(KeepAliveMode.Always, 5, last = KeepAliveAttempt(now.minusSeconds(15 * minute))),
+            ),
+        )
+        shot("r21-chat-plate-expired-warn", isDark = false, look = UiStyle.Plate, fresh = true) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                ChatScreen(expiredWarnChat, ChatActions())
+            }
+        }
+        shot("r21-chat-plate-expired-keep", isDark = false, look = UiStyle.Plate, fresh = true) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                ChatScreen(expiredKeepChat, ChatActions())
+            }
         }
     }
 

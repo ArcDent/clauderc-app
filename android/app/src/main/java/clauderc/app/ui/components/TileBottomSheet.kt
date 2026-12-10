@@ -56,6 +56,7 @@ fun TileBottomSheet(
     onDismiss: () -> Unit,
     tag: String = "tileSheet",
     dismissEnabled: Boolean = true,
+    snack: SnackState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Clauderc.colors
@@ -135,6 +136,9 @@ fun TileBottomSheet(
                 ) {
                     content()
                 }
+            }
+            if (snack != null) {
+                SnackHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
         }
     }

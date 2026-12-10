@@ -65,6 +65,18 @@ type Options struct {
 	// ResumeFile keeps the messages waiting for a usage limit to be lifted
 	// (chat.autoResume) across restarts; empty keeps them in memory.
 	ResumeFile string
+	// KeepAliveFile keeps each session's keep-alive across restarts; empty
+	// keeps them in memory only.
+	KeepAliveFile string
+	// KeepAliveInterval is how often due keep-alives are looked for; it
+	// defaults to DefaultKeepAliveInterval, 15 seconds.
+	KeepAliveInterval time.Duration
+	// CacheChanged is called after a keep-alive changed what the session
+	// list shows, so the list is pushed again; nil does nothing.
+	CacheChanged func()
+	// KeepAliveShortCache lets 5-minute caches be kept alive too; only the
+	// real-Claude test sets it.
+	KeepAliveShortCache bool
 	// HandbacksFile keeps offers and claim results across restarts; empty keeps them in memory.
 	HandbacksFile string
 	// ResumeInterval is how often due messages are looked for; it defaults
@@ -151,6 +163,8 @@ type Handler struct {
 	driving      map[string]int
 	closed       bool
 
+	keeps      *keepAlives
+	keepDone   chan struct{}
 	resumes    *resumes
 	stopResume context.CancelFunc
 	resumeDone chan struct{}
@@ -207,6 +221,9 @@ func New(opts Options) *Handler {
 	if opts.ResumeInterval <= 0 {
 		opts.ResumeInterval = DefaultResumeInterval
 	}
+	if opts.KeepAliveInterval <= 0 {
+		opts.KeepAliveInterval = DefaultKeepAliveInterval
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -223,6 +240,9 @@ func New(opts Options) *Handler {
 	h.resumes = loadResumes(opts.ResumeFile)
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stopResume, h.resumeDone = cancel, make(chan struct{})
+	h.keeps = loadKeepAlives(opts.KeepAliveFile)
+	h.keepDone = make(chan struct{})
+	go h.keepAliveLoop(ctx)
 	go h.resumeLoop(ctx, h.resumeDone)
 	return h
 }
@@ -243,6 +263,7 @@ func (h *Handler) Methods() []protocol.Method {
 		protocol.MethodChatToolOutput,
 		protocol.MethodChatImage,
 		protocol.MethodChatAutoResume,
+		protocol.MethodChatKeepAlive,
 		protocol.MethodChatRewind,
 		protocol.MethodTermOpen,
 		protocol.MethodTermKey,
@@ -286,6 +307,8 @@ func (h *Handler) Handle(ctx context.Context, req protocol.Envelope) protocol.En
 		return h.toolOutput(ctx, req)
 	case protocol.MethodChatImage:
 		return h.image(ctx, req)
+	case protocol.MethodChatKeepAlive:
+		return h.keepAlive(ctx, req)
 	case protocol.MethodChatAutoResume:
 		return h.autoResume(ctx, req)
 	case protocol.MethodChatRewind:
@@ -479,6 +502,7 @@ func (h *Handler) Close() {
 	h.mu.Unlock()
 	h.stopResume()
 	<-h.resumeDone
+	<-h.keepDone
 	h.AllClientsGone()
 	// An automatic message being sent may still use the attaches.
 	h.bg.Wait()
@@ -586,10 +610,12 @@ type session struct {
 	// taken before mu.
 	pushMu sync.Mutex
 
-	mu       sync.Mutex
-	clients  map[string]string // client -> subID
-	rev      int64
-	follower *transcript.Follower
+	mu         sync.Mutex
+	clients    map[string]string // client -> subID
+	rev        int64
+	follower   *transcript.Follower
+	cacheReads int
+	cache      *transcript.Cache
 	// target is the session as claude last reported it.
 	target discovery.Target
 	// screenMode is the permission mode last read from the status line;
@@ -651,6 +677,10 @@ func (s *session) compute() (protocol.ChatStatus, *protocol.Pending) {
 	var pending *protocol.Pending
 	if s.follower != nil {
 		info = s.follower.Info()
+		if reads := s.follower.Reads(); reads != s.cacheReads {
+			s.cache = s.h.readCache(s.sessionID)
+			s.cacheReads = reads
+		}
 		pending = s.follower.Pending(s.target.Blocked())
 	}
 	if pending == nil && s.dialog != nil && s.target.Blocked() {
@@ -663,6 +693,9 @@ func (s *session) compute() (protocol.ChatStatus, *protocol.Pending) {
 	}
 	unknown := s.offInput >= offInputPolls && pending == nil && s.target.Running
 	status := protocol.ChatStatus{State: state, Model: info.Model, PermissionMode: mode, UnknownDialog: unknown}
+	if s.sessionID == s.target.SessionID {
+		status.Cache = s.h.SessionCache(s.id, s.target.SessionID, s.cache)
+	}
 	if info.Limit != nil {
 		reset := time.Time{}
 		if s.limitRead && s.limitFor.Equal(info.Limit.At) {
@@ -884,6 +917,7 @@ func (s *session) switchTranscriptLocked() bool {
 	s.mu.Lock()
 	s.sessionID = targetSID
 	s.follower = nf
+	s.cache, s.cacheReads = nil, 0
 	s.limitRead = false
 	s.limitReset = time.Time{}
 	s.limitFor = time.Time{}

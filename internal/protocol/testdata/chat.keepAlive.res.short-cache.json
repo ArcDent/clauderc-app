@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-072",
+  "method": "chat.keepAlive",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "error": {
+    "code": "invalidParams",
+    "message": "5 分钟缓存的会话不能保活"
+  }
+}

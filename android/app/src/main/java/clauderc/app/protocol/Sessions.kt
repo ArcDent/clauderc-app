@@ -53,6 +53,8 @@ data class Session(
     val worktree: SessionWorktree? = null,
     /** Short id of the session this one was forked from with /fork; null when not a fork. */
     val forkOf: String? = null,
+    /** Prompt cache with Anthropic; null when the transcript shows no cache write. */
+    val cache: SessionCache? = null,
 )
 
 /** The git worktree a session works in; git methods take [path] as cwd. */
@@ -61,6 +63,71 @@ data class SessionWorktree(val name: String, val path: String)
 
 @Serializable
 data class SessionContext(val usedTokens: Int, val windowTokens: Int)
+
+/** Claude Code's promptCacheRequested value. */
+@Serializable
+enum class CacheTtl {
+    @SerialName("1h") OneHour,
+    @SerialName("5m") FiveMinutes,
+}
+
+/** Prompt cache expiry and keep-alive state; the phone counts down to [expiresAt]. */
+@Serializable
+data class SessionCache(
+    /** Later of the last session request and agent keep-alive, plus [ttl]. */
+    @Serializable(with = InstantSerializer::class) val expiresAt: Instant,
+    val ttl: CacheTtl,
+    /** Null when keep-alive has never been enabled. */
+    val keepAlive: KeepAlive? = null,
+)
+
+/** How long keep-alive stays on. */
+@Serializable
+enum class KeepAliveMode {
+    @SerialName("off") Off,
+    @SerialName("1h") OneHour,
+    @SerialName("3h") ThreeHours,
+    @SerialName("8h") EightHours,
+    @SerialName("always") Always,
+}
+
+/** A session's keep-alive setting and latest scheduled attempt. */
+@Serializable
+data class KeepAlive(
+    val mode: KeepAliveMode,
+    /** Minutes before cache expiry to send, 1 to 50. */
+    val leadMinutes: Int,
+    /** Timed modes turn off here; null for always and off. */
+    @Serializable(with = InstantSerializer::class) val until: Instant? = null,
+    /** Null before the first scheduled attempt. */
+    val last: KeepAliveAttempt? = null,
+    /** Why the agent turned it off; only set with off, never when the phone turned it off. */
+    val ended: KeepAliveEnd? = null,
+)
+
+/** The result of a scheduled keep-alive; [skipped] is null when sent. */
+@Serializable
+data class KeepAliveAttempt(
+    @Serializable(with = InstantSerializer::class) val at: Instant,
+    val skipped: KeepAliveSkip? = null,
+)
+
+/** Why a scheduled keep-alive was not sent. */
+@Serializable
+enum class KeepAliveSkip {
+    @SerialName("input") Input,
+    @SerialName("blocked") Blocked,
+    @SerialName("usage") Usage,
+    @SerialName("failed") Failed,
+}
+
+/** Why the agent turned keep-alive off. */
+@Serializable
+enum class KeepAliveEnd {
+    @SerialName("timeUp") TimeUp,
+    @SerialName("stopped") Stopped,
+    @SerialName("limit") Limit,
+}
 
 @Serializable
 data class SessionList(

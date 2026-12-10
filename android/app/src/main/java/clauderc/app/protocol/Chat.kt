@@ -214,6 +214,8 @@ data class ChatOpenResponse(
     val partial: String? = null,
     /** Set while the session waits out a plan usage limit whose reset time is known. */
     val limit: Limit? = null,
+    /** The session's prompt cache; never set for a subagent's chat. */
+    val cache: SessionCache? = null,
     /** The session's Claude Code task list, oldest task first; absent when it has none. */
     val tasks: List<ChatTask>? = null,
     val rev: Long? = null,
@@ -263,6 +265,19 @@ data class ChatAutoResumeRequest(val sessionId: String, val on: Boolean, val tex
 /** The limit as it is after chat.autoResume; null when the session no longer waits on one. */
 @Serializable
 data class ChatAutoResumeResponse(val limit: Limit? = null)
+
+/** chat.keepAlive: turns keep-alive on for [mode] or off; the same mode changes [leadMinutes] but keeps until. */
+@Serializable
+data class ChatKeepAliveRequest(
+    val sessionId: String,
+    val mode: KeepAliveMode,
+    /** 1 to 50; null with off. */
+    val leadMinutes: Int? = null,
+)
+
+/** The session's cache as it is after chat.keepAlive. */
+@Serializable
+data class ChatKeepAliveResponse(val cache: SessionCache? = null)
 
 /** What chat.rewind takes back, as Claude Code's /rewind panel offers it. */
 object RewindRestore {
@@ -399,5 +414,7 @@ data class ChatStateEvent(
     val partial: String? = null,
     /** Set while the session waits out a plan usage limit whose reset time is known. */
     val limit: Limit? = null,
+    /** The session's prompt cache; never set for a subagent's chat. */
+    val cache: SessionCache? = null,
     val rev: Long? = null,
 )

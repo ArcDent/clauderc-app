@@ -42,6 +42,15 @@ const profilesFile = "profiles.json"
 // resumeFile sits beside agent.toml too.
 const resumeFile = "resume.json"
 
+// keepAliveFile sits beside agent.toml too.
+const keepAliveFile = "keepalive.json"
+
+// warmupFile and warmupDir sit beside agent.toml too.
+const (
+	warmupFile = "warmup.json"
+	warmupDir  = "warmup"
+)
+
 const handbacksFile = "handbacks.json"
 
 // launchDir sits beside agent.toml too.
@@ -58,8 +67,8 @@ type Config struct {
 	ClaudePath string `toml:"claude_path"`
 	// EnrollKeyFile holds the enroll key; its mode must be 600 or stricter.
 	EnrollKeyFile string `toml:"enroll_key_file"`
-	// ClaudeDir is Claude Code's data directory, only ever read; defaults
-	// to ~/.claude.
+	// ClaudeDir defaults to ~/.claude. Only the missing idleCompaction
+	// setting is written; all other Claude Code data is read-only.
 	ClaudeDir string `toml:"claude_dir"`
 
 	// EnrollKey comes from EnrollKeyEnv or the trimmed EnrollKeyFile.
@@ -73,6 +82,12 @@ type Config struct {
 	// ResumeFile beside agent.toml keeps the messages waiting for a usage
 	// limit to be lifted (chat.Options.ResumeFile).
 	ResumeFile string `toml:"-"`
+	// KeepAliveFile beside agent.toml keeps the last attempt and settings per session.
+	KeepAliveFile string `toml:"-"`
+	// WarmupFile beside agent.toml keeps the warm-up switches and result.
+	WarmupFile string `toml:"-"`
+	// WarmupDir beside agent.toml holds warm-up settings and its empty cwd.
+	WarmupDir string `toml:"-"`
 	// HandbacksFile beside agent.toml keeps offers and claim results across restarts.
 	HandbacksFile string `toml:"-"`
 	// LaunchDir beside agent.toml holds the files new sessions launch
@@ -128,6 +143,9 @@ func Load(path string) (Config, error) {
 	cfg.ProfilesFile = filepath.Join(filepath.Dir(path), profilesFile)
 	cfg.HandbacksFile = filepath.Join(filepath.Dir(path), handbacksFile)
 	cfg.ResumeFile = filepath.Join(filepath.Dir(path), resumeFile)
+	cfg.KeepAliveFile = filepath.Join(filepath.Dir(path), keepAliveFile)
+	cfg.WarmupFile = filepath.Join(filepath.Dir(path), warmupFile)
+	cfg.WarmupDir = filepath.Join(filepath.Dir(path), warmupDir)
 	cfg.LaunchDir = filepath.Join(filepath.Dir(path), launchDir)
 	return cfg, nil
 }

@@ -1557,3 +1557,21 @@ func TestCreateDedupAndExpiry(t *testing.T) {
 		t.Fatalf("claude launched %d times after 10m expiry, want 2", got)
 	}
 }
+
+func TestAccountSettingsNull(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := lifecycle.AccountSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := json.Marshal(got); string(s) != `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}` {
+		t.Fatalf("null settings copy = %s", s)
+	}
+}

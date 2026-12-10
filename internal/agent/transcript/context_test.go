@@ -1,6 +1,9 @@
 package transcript
 
 import (
+	"fmt"
+	"time"
+
 	"os"
 	"path/filepath"
 	"strconv"
@@ -103,5 +106,56 @@ func TestForkSourceText(t *testing.T) {
 		if got := taskNotificationText(marker(tc.who)); got != tc.want {
 			t.Errorf("%q: got %q, want %q", tc.who, got, tc.want)
 		}
+	}
+}
+
+func TestTailCache(t *testing.T) {
+	at := time.Date(2026, 12, 9, 11, 0, 0, 0, time.UTC)
+	line := func(min int, fields string) string {
+		return fmt.Sprintf(`{"timestamp":%q,%s}`, at.Add(time.Duration(min)*time.Minute).Format(time.RFC3339), fields)
+	}
+	user := line(0, `"type":"user"`)
+	write := line(2, `"type":"assistant","promptCacheRequested":"1h","message":{"id":"a","usage":{"cache_creation_input_tokens":100}}`)
+	hit := line(3, `"type":"assistant","message":{"id":"a","usage":{"cache_read_input_tokens":100}}`)
+	next := line(8, `"type":"assistant","message":{"id":"b","usage":{"cache_read_input_tokens":100}}`)
+	breakdown := line(2, `"type":"assistant","message":{"usage":{"cache_creation_input_tokens":123,"cache_creation":{"ephemeral_1h_input_tokens":123}}}`)
+	summary := line(10, `"type":"system","subtype":"away_summary","message":"recap"`)
+	for _, tc := range []struct {
+		name       string
+		lines      []string
+		requestMin int
+		ttl        protocol.CacheTTL
+	}{
+		{"first record of reply", []string{user, line(1, `"type":"user","isSidechain":true`), write, line(2, `"type":"assistant","message":{"id":"other","usage":{"input_tokens":1}}`), hit}, 0, protocol.CacheTTL1h},
+		{"hit inherits write", []string{user, breakdown, line(7, `"type":"user"`), next}, 7, protocol.CacheTTL1h},
+		{"missing predecessor", []string{write, hit}, 2, protocol.CacheTTL1h},
+		{"old predecessor", []string{line(-4, `"type":"user"`), write, hit}, -4, protocol.CacheTTL1h},
+		{"read only", []string{strings.Replace(write, `"type":`, `"isSidechain":true,"type":`, 1), hit, next}, 0, ""},
+		{"away summary", []string{user, write, hit, summary, line(20, `"type":"system","subtype":"away_summary","isSidechain":true`)}, 10, protocol.CacheTTL1h},
+		{"last reply requests short cache", []string{user, write, strings.Replace(next, `"type":`, `"promptCacheRequested":"5m","type":`, 1)}, 2, protocol.CacheTTL5m},
+		{"api request before metadata", []string{user, line(1, `"type":"api-request"`), `{"type":"permission-mode"}`, `{"type":"custom-title"}`, write}, 1, protocol.CacheTTL1h},
+		{"uncached reply", []string{user, write, line(19, `"type":"user"`), line(20, `"type":"assistant","promptCacheRequested":"5m","message":{"usage":{"input_tokens":42}}`)}, 0, protocol.CacheTTL1h},
+		{"group requested ttl", []string{user, write, line(7, `"type":"user"`), strings.Replace(next, `"type":`, `"promptCacheRequested":"5m","type":`, 1), next}, 7, protocol.CacheTTL5m},
+		{"no timestamp", []string{`{"type":"assistant","message":{"usage":{"cache_creation_input_tokens":1}}}`}, 0, ""},
+		{"synthetic reply sends nothing", []string{user, write, hit, line(30, `"type":"user"`),
+			line(31, `"type":"assistant","message":{"id":"s","model":"<synthetic>","usage":{"input_tokens":0,"cache_read_input_tokens":0}}`)}, 0, protocol.CacheTTL1h},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tail, err := TailOf(writeLines(t, tc.lines...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := tail.Cache
+			if tc.ttl == "" {
+				if c != nil {
+					t.Fatalf("read-only cache = %+v", c)
+				}
+				return
+			}
+			want := at.Add(time.Duration(tc.requestMin) * time.Minute)
+			if c == nil || c.TTL != tc.ttl || !c.RequestAt.Equal(want) {
+				t.Fatalf("cache = %+v, want %v at %v", c, tc.ttl, want)
+			}
+		})
 	}
 }

@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "kind": "evt",
+  "method": "chat.state",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "sessionId": "a1b2c3",
+    "state": "idle",
+    "model": "claude-opus-5-5",
+    "permissionMode": "default",
+    "cache": {
+      "expiresAt": "2026-12-08T12:50:00Z",
+      "ttl": "1h",
+      "keepAlive": {
+        "mode": "off",
+        "leadMinutes": 5,
+        "last": {
+          "at": "2026-12-08T11:50:00Z"
+        },
+        "ended": "timeUp"
+      }
+    }
+  }
+}

@@ -83,6 +83,7 @@ fun PlateSlipPanel(
     onDismiss: () -> Unit,
     tag: String = "plateSlip",
     dismissEnabled: Boolean = true,
+    snack: SnackState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Clauderc.colors
@@ -202,6 +203,9 @@ fun PlateSlipPanel(
                         content()
                     }
                 }
+            }
+            if (snack != null) {
+                SnackHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
         }
     }

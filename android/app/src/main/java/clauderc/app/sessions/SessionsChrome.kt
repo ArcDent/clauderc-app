@@ -537,6 +537,7 @@ internal fun TileSessionsBento(
     onOpenPending: (PendingEntry) -> Unit,
     onCreate: () -> Unit,
     onPair: () -> Unit,
+    onOpenUsage: () -> Unit = {},
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
@@ -718,12 +719,23 @@ internal fun TileSessionsBento(
             }
 
             // Right Bento card: compact usage bars if available, else fleet summary.
+            val usageClickable = usage != null && usage.available
+            val usagePress = remember { MutableInteractionSource() }
             Column(
                 Modifier
                     .weight(1f)
                     .height(142.dp)
+                    .then(if (usageClickable) Modifier.pressShrink(usagePress, PressKind.Card) else Modifier)
                     .tileSurface(c.card, CardCorner)
-                    .padding(14.dp),
+                    .then(
+                        if (usageClickable) {
+                            Modifier.clickable(usagePress, controlPress(PressKind.Card, corner = CardCorner), role = Role.Button, onClickLabel = "额度与用量", onClick = onOpenUsage)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(14.dp)
+                    .testTag("tileUsageCard"),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 if (usage != null && usage.available) {
@@ -777,6 +789,7 @@ internal fun PlateMasthead(
     onOpenPending: (PendingEntry) -> Unit,
     onRefresh: () -> Unit,
     onCreate: () -> Unit,
+    onOpenUsage: () -> Unit = {},
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
@@ -975,7 +988,15 @@ internal fun PlateMasthead(
             HorizontalDivider(thickness = 1.dp, color = c.line)
             val rows = listOfNotNull(usage.fiveHour?.let { "5 小时" to it }, usage.sevenDay?.let { "每周" to it })
             val stale = usage.stale != null
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val usagePress = remember { MutableInteractionSource() }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .pressShrink(usagePress, PressKind.Title)
+                    .clickable(usagePress, controlPress(PressKind.Title), role = Role.Button, onClickLabel = "额度与用量", onClick = onOpenUsage)
+                    .testTag("plateUsageBlock"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 rows.forEach { (label, w) ->
                     val pct = w.utilization.roundToInt().coerceIn(0, 100)
                     val reset = w.resetsAt?.let { TimeText.resets(it) }.orEmpty()
@@ -1050,6 +1071,7 @@ fun ClearGlassTopBar(
 internal fun ClearUsageGrid(
     usage: UsageResponse,
     modifier: Modifier = Modifier,
+    onOpenUsage: () -> Unit = {},
 ) {
     val c = Clauderc.colors
     val rows = listOfNotNull(
@@ -1059,9 +1081,12 @@ internal fun ClearUsageGrid(
     if (rows.isEmpty()) return
     val stale = usage.stale != null
     val fill = if (stale) c.fg3 else c.fg
+    val usagePress = remember { MutableInteractionSource() }
     Column(
         modifier
             .fillMaxWidth()
+            .pressShrink(usagePress, PressKind.Card)
+            .clickable(usagePress, controlPress(PressKind.Card, corner = 12.dp), role = Role.Button, onClickLabel = "额度与用量", onClick = onOpenUsage)
             .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp)
             .testTag("clearUsageGrid"),
         verticalArrangement = Arrangement.spacedBy(6.dp),

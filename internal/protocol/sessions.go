@@ -74,6 +74,9 @@ type Session struct {
 	// ForkOf is the short id of the session this one was forked from with
 	// /fork; absent for a session that is not a fork.
 	ForkOf string `json:"forkOf,omitempty"`
+	// Cache is the session's prompt cache with Anthropic; absent when its
+	// transcript shows no cache write, e.g. on a route that only reads.
+	Cache *SessionCache `json:"cache,omitempty"`
 }
 
 // SessionWorktree is the git worktree a session works in.
@@ -92,6 +95,83 @@ type SessionContext struct {
 	// WindowTokens is the model's context window.
 	WindowTokens int `json:"windowTokens"`
 }
+
+// CacheTTL is Claude Code's promptCacheRequested value.
+type CacheTTL string
+
+const (
+	CacheTTL1h CacheTTL = "1h"
+	CacheTTL5m CacheTTL = "5m"
+)
+
+// SessionCache is the session's prompt cache and keep-alive state.
+type SessionCache struct {
+	// ExpiresAt is the later of the session's last request and the agent's
+	// last keep-alive, plus TTL; the phone counts down to it.
+	ExpiresAt time.Time `json:"expiresAt"`
+	// TTL is the prompt cache's lifetime.
+	TTL CacheTTL `json:"ttl"`
+	// KeepAlive is the agent's keep-alive state for this session; absent
+	// when keep-alive has never been enabled.
+	KeepAlive *KeepAlive `json:"keepAlive,omitempty"`
+}
+
+// KeepAliveMode is how long keep-alive stays on.
+type KeepAliveMode string
+
+const (
+	KeepAliveOff    KeepAliveMode = "off"
+	KeepAlive1h     KeepAliveMode = "1h"
+	KeepAlive3h     KeepAliveMode = "3h"
+	KeepAlive8h     KeepAliveMode = "8h"
+	KeepAliveAlways KeepAliveMode = "always"
+)
+
+// KeepAlive is a session's keep-alive setting and latest attempt.
+type KeepAlive struct {
+	// Mode is how long keep-alive stays on, or off.
+	Mode KeepAliveMode `json:"mode"`
+	// LeadMinutes is how many minutes before ExpiresAt to send, 1 to 50.
+	LeadMinutes int `json:"leadMinutes"`
+	// Until is when a timed mode turns off; absent for always and off.
+	Until *time.Time `json:"until,omitempty"`
+	// Last is the latest scheduled attempt; absent before the first.
+	Last *KeepAliveAttempt `json:"last,omitempty"`
+	// Ended is why the agent turned keep-alive off; only set with off,
+	// and absent when the phone turned it off.
+	Ended KeepAliveEnd `json:"ended,omitempty"`
+}
+
+// KeepAliveAttempt is the result of a scheduled keep-alive.
+type KeepAliveAttempt struct {
+	// At is when the scheduled keep-alive was attempted.
+	At time.Time `json:"at"`
+	// Skipped is why no keep-alive was sent; absent when sent.
+	Skipped KeepAliveSkip `json:"skipped,omitempty"`
+}
+
+// KeepAliveSkip is why a scheduled keep-alive was not sent.
+type KeepAliveSkip string
+
+const (
+	KeepAliveSkipInput   KeepAliveSkip = "input"   // the session's input box on the computer has text
+	KeepAliveSkipBlocked KeepAliveSkip = "blocked" // a pending confirmation or dialog blocks the screen
+	// KeepAliveSkipUsage: 5-hour usage exceeds 90%; keep-alive stays on
+	// and the next attempt is scheduled after a new session reply.
+	KeepAliveSkipUsage KeepAliveSkip = "usage"
+	// KeepAliveSkipFailed: no /btw reply appeared, or closing it did not
+	// return the screen to an empty input box.
+	KeepAliveSkipFailed KeepAliveSkip = "failed"
+)
+
+// KeepAliveEnd is why the agent turned keep-alive off.
+type KeepAliveEnd string
+
+const (
+	KeepAliveEndTimeUp  KeepAliveEnd = "timeUp"  // Until was reached
+	KeepAliveEndStopped KeepAliveEnd = "stopped" // the session stopped
+	KeepAliveEndLimit   KeepAliveEnd = "limit"   // the session is stuck on a usage limit
+)
 
 // SessionList answers sessions.subscribe and is the body of sessions.changed.
 type SessionList struct {

@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "kind": "req",
+  "id": "r-075",
+  "method": "warmup.set",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "weekly": false,
+    "fiveHour": true
+  }
+}

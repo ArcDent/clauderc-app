@@ -143,6 +143,7 @@ fun MorphOverlay(
     dismissEnabled: Boolean = true,
     onClosing: () -> Unit = {},
     showAppNotice: Boolean = false,
+    snack: SnackState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Clauderc.colors
@@ -303,7 +304,9 @@ fun MorphOverlay(
                     }
                 }
             }
-            if (notice != null && notice.panels.lastOrNull() === panel) {
+            if (snack != null) {
+                SnackHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+            } else if (notice != null && notice.panels.lastOrNull() === panel) {
                 SnackHost(notice.snack, Modifier.align(Alignment.BottomCenter), autoDismiss = false)
             }
         }

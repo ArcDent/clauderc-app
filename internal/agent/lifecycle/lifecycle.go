@@ -507,7 +507,7 @@ func (h *Handler) endpointFlags(baseURL, key string) ([]string, error) {
 // is passed instead; project settings still apply. The user's skills,
 // left out with them, come back through userSkillsDir.
 func (h *Handler) accountFlags(ctx context.Context) ([]string, error) {
-	data, err := accountSettings(filepath.Join(h.opts.Source.ClaudeDir, "settings.json"))
+	data, err := AccountSettings(filepath.Join(h.opts.Source.ClaudeDir, "settings.json"))
 	if err != nil {
 		return nil, h.internal("读取目标机的 Claude Code 设置失败，请在目标机上查看日志", err)
 	}
@@ -552,36 +552,26 @@ func (h *Handler) userSkills(ctx context.Context) (dir string, ok bool, err erro
 			}
 		}
 	}
-	config := globalConfig(h.opts.Source.ClaudeDir)
-	if trusted(config, dir) {
+	global := config.GlobalConfig(h.opts.Source.ClaudeDir)
+	if trusted(global, dir) {
 		return dir, true, nil
 	}
 	h.skillsMu.Lock()
 	defer h.skillsMu.Unlock()
 	// A create that held the lock may have trusted it meanwhile.
-	if trusted(config, dir) {
+	if trusted(global, dir) {
 		return dir, true, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, skillsTrustWait)
 	defer cancel()
 	err = attach.Trust(ctx, dir, []string{h.opts.Source.ClaudePath}, nil)
-	if err == nil && !trusted(config, dir) {
-		err = fmt.Errorf("trust of %s not recorded in %s", dir, config)
+	if err == nil && !trusted(global, dir) {
+		err = fmt.Errorf("trust of %s not recorded in %s", dir, global)
 	}
 	if err != nil {
 		return "", false, h.internal("没能在目标机上自动信任个人技能目录，请在目标机上进入 "+dir+" 运行一次 claude，选「Yes, I trust this folder」后再试", err)
 	}
 	return dir, true, nil
-}
-
-// globalConfig is Claude Code's global config file, which records the
-// folders the user trusts: ~/.claude.json beside the default data
-// directory, else inside the data directory, as with CLAUDE_CONFIG_DIR.
-func globalConfig(claudeDir string) string {
-	if home, err := os.UserHomeDir(); err == nil && claudeDir == filepath.Join(home, ".claude") {
-		return filepath.Join(home, ".claude.json")
-	}
-	return filepath.Join(claudeDir, ".claude.json")
 }
 
 // trusted reports whether the global config at config records the trust
@@ -619,12 +609,12 @@ func trusted(config, dir string) bool {
 	return false
 }
 
-// accountSettings returns the user settings at path, {} when there are
+// AccountSettings returns the user settings at path, {} when there are
 // none, without what points claude at a gateway: apiKeyHelper, the API key
 // and token variables and every *_BASE_URL and CLAUDE_CODE_USE_* variable.
 // ANTHROPIC_BASE_URL is then the first-party API, so the session is
 // listed under it.
-func accountSettings(path string) ([]byte, error) {
+func AccountSettings(path string) ([]byte, error) {
 	settings := map[string]any{}
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -636,6 +626,9 @@ func accountSettings(path string) ([]byte, error) {
 		if err := dec.Decode(&settings); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+	}
+	if settings == nil {
+		settings = map[string]any{}
 	}
 	delete(settings, "apiKeyHelper")
 	env, _ := settings["env"].(map[string]any)

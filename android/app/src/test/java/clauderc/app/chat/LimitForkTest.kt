@@ -1,5 +1,8 @@
 package clauderc.app.chat
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import clauderc.app.data.Fleet
 import clauderc.app.protocol.AutoResume
 import clauderc.app.protocol.ChatAutoResumeRequest
@@ -22,10 +25,12 @@ import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
 import java.time.Instant
 import java.time.LocalDateTime
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -63,7 +68,22 @@ class LimitForkTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, background = dispatcher)
+    private fun viewModel(
+        cache: ChatCache = ChatCache(),
+        onNotice: (String) -> Unit = {},
+    ) = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, cache = cache, background = dispatcher, onNotice = onNotice)
+
+    private fun pageIn(
+        store: ViewModelStore,
+        cache: ChatCache = ChatCache(),
+        onNotice: (String) -> Unit = {},
+    ): ChatViewModel = ViewModelProvider(
+        store,
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = viewModel(cache, onNotice) as T
+        },
+    )[ChatViewModel::class.java]
 
     private fun answerAutoResume(text: String?) = relay.respond(
         Method.CHAT_AUTO_RESUME, ChatAutoResumeResponse.serializer(),
@@ -201,5 +221,78 @@ class LimitForkTest {
         gates[2].complete(Unit)
         assertEquals("跑完顺便发报告", vm.state.value.resumeText)
         assertEquals("跑完顺便发报告", vm.state.value.limit?.autoResume?.text)
+    }
+
+    @Test fun autoResumeTimeoutKeepsQueueAliveAndShowsTimeoutMessage() = runTest(dispatcher) {
+        val vm = viewModel()
+        var attempt = 0
+        relay.on(Method.CHAT_AUTO_RESUME) { req ->
+            attempt++
+            if (attempt == 1) {
+                withTimeout(1) { awaitCancellation() }
+            }
+            val decoded = req.decode(ChatAutoResumeRequest.serializer())
+            val out = limit.copy(autoResume = decoded.text?.let { AutoResume(it, resets.plusSeconds(60)) })
+            clauderc.app.protocol.ProtocolJson.encodeToJsonElement(ChatAutoResumeResponse.serializer(), ChatAutoResumeResponse(out))
+        }
+
+        vm.setAutoResume(true)
+        testScheduler.advanceUntilIdle()
+        assertNull(vm.state.value.limit?.autoResume)
+        assertEquals("目标机没有回应，自动发送设置可能没保存", withTimeout(1_000) { vm.messages.first() })
+
+        // Queue stays alive after timeout: a second toggle still goes out and succeeds.
+        vm.setAutoResume(true)
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, relay.sent(Method.CHAT_AUTO_RESUME).size)
+        assertEquals("继续", vm.state.value.limit?.autoResume?.text)
+    }
+
+    @Test fun autoResumeDrainsQueuedOffAfterPageClosedWithoutSuccessNotice() = runTest(dispatcher) {
+        val chatCache = ChatCache()
+        val notices = mutableListOf<String>()
+        val gates = mutableListOf<CompletableDeferred<Unit>>()
+        val sent = mutableListOf<ChatAutoResumeRequest>()
+        relay.on(Method.CHAT_AUTO_RESUME) { req ->
+            val decoded = req.decode(ChatAutoResumeRequest.serializer())
+            sent += decoded
+            val gate = CompletableDeferred<Unit>()
+            gates += gate
+            gate.await()
+            val out = limit.copy(autoResume = decoded.text?.let { AutoResume(it, resets.plusSeconds(60)) })
+            clauderc.app.protocol.ProtocolJson.encodeToJsonElement(ChatAutoResumeResponse.serializer(), ChatAutoResumeResponse(out))
+        }
+
+        val store = ViewModelStore()
+        val vm = pageIn(store, chatCache, onNotice = { notices += it })
+        vm.setAutoResume(true)
+        vm.setAutoResume(false)
+        store.clear()
+
+        assertEquals(listOf(true), sent.map { it.on })
+        gates[0].complete(Unit)
+        assertEquals(listOf(true, false), sent.map { it.on })
+        gates[1].complete(Unit)
+        assertEquals(false, sent.last().on)
+        assertEquals(emptyList<String>(), notices)
+    }
+
+    @Test fun autoResumeFailureAfterPageClosedReportsViaNotice() = runTest(dispatcher) {
+        val chatCache = ChatCache()
+        val notices = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            gate.await()
+            withTimeout(1) { awaitCancellation() }
+        }
+
+        val store = ViewModelStore()
+        val vm = pageIn(store, chatCache, onNotice = { notices += it })
+        vm.setAutoResume(true)
+        store.clear()
+
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("目标机没有回应，自动发送设置可能没保存"), notices)
     }
 }

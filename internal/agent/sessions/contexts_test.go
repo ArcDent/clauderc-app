@@ -1,12 +1,18 @@
 package sessions
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"clauderc/internal/agent/discovery"
+	"clauderc/internal/agent/fakeclaude"
+	"clauderc/internal/agent/transcript"
+	"clauderc/internal/protocol"
 )
 
 func TestContextsFollowTheTranscript(t *testing.T) {
@@ -109,5 +115,37 @@ func TestContextsNoBranchOutsideGit(t *testing.T) {
 	var c contexts
 	if got := c.get(dir, id); got.Branch != "" {
 		t.Errorf("branch %q outside git, want none", got.Branch)
+	}
+}
+
+func TestListCache(t *testing.T) {
+	dir := t.TempDir()
+	const sid = "0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"
+	bin, _ := fakeclaude.Command(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "agents.json"), []byte(`[{"id":"short","kind":"background","pid":7,"sessionId":"`+sid+`"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript(t, dir, "-p", sid, `{"type":"user","timestamp":"2026-12-09T11:00:00Z"}`, `{"type":"assistant","timestamp":"2026-12-09T11:00:05Z","promptCacheRequested":"1h","message":{"usage":{"cache_creation_input_tokens":10}}}`)
+	h := New(Options{Source: discovery.Source{ClaudePath: bin, ClaudeDir: dir}})
+	defer h.Close()
+	read := func() *protocol.SessionCache {
+		t.Helper()
+		list, err := h.list(context.Background())
+		if err != nil || len(list.Sessions) != 1 || list.Sessions[0].Cache == nil {
+			t.Fatalf("list = %+v, %v", list, err)
+		}
+		return list.Sessions[0].Cache
+	}
+	if c := read(); c.ExpiresAt.Format(time.RFC3339) != "2026-12-09T12:00:00Z" || c.KeepAlive != nil {
+		t.Fatalf("default cache = %+v", c)
+	}
+	h.opts.Cache = func(id, sessionID string, c *transcript.Cache) *protocol.SessionCache {
+		if id != "short" || sessionID != sid {
+			t.Fatal(id)
+		}
+		return c.Status(c.RequestAt.Add(time.Minute), &protocol.KeepAlive{Mode: protocol.KeepAliveAlways})
+	}
+	if c := read(); c.ExpiresAt.Format(time.RFC3339) != "2026-12-09T12:01:00Z" || c.KeepAlive == nil || c.KeepAlive.Mode != protocol.KeepAliveAlways {
+		t.Fatalf("callback cache = %+v", c)
 	}
 }

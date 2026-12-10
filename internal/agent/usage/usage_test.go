@@ -27,6 +27,10 @@ const sample = `{
   "extra_usage": null
 }`
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 type fixture struct {
 	h      *Handler
 	now    time.Time
@@ -44,7 +48,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{now: time.Date(2026, 11, 14, 18, 0, 0, 0, time.UTC)}
 	f.status.Store(http.StatusOK)
 	f.cred = Credential{AccessToken: token, ExpiresAt: f.now.Add(time.Hour), Scopes: []string{"user:inference", "user:profile"}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.hits.Add(1)
 		if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("anthropic-beta") != betaHeader {
 			http.Error(w, "bad headers", http.StatusBadRequest)
@@ -65,14 +69,21 @@ func newFixture(t *testing.T) *fixture {
 			// An error body that echoes the token must still stay out of the log.
 			_, _ = w.Write([]byte(`{"error":"` + token + `"}`))
 		}
-	}))
-	t.Cleanup(srv.Close)
+	})
 	f.h = New(Options{
-		Endpoint:   srv.URL,
+		ClaudeDir: t.TempDir(),
+		Endpoint:  "https://usage.test",
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			serve.ServeHTTP(w, r)
+			return w.Result(), nil
+		})},
 		Credential: func(context.Context) (Credential, error) { return f.cred, f.err },
 		Now:        func() time.Time { return f.now },
 		Logger:     slog.New(slog.NewTextHandler(&f.logs, nil)),
 	})
+	writeAccount(t, filepath.Join(f.h.opts.ClaudeDir, ".claude.json"), accountJSON)
+	t.Cleanup(f.h.Close)
 	t.Cleanup(func() {
 		if strings.Contains(f.logs.String(), token) {
 			t.Errorf("the token reached the log:\n%s", f.logs.String())

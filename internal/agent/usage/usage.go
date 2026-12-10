@@ -66,9 +66,23 @@ type Options struct {
 	// TTL defaults to DefaultTTL.
 	TTL    time.Duration
 	Logger *slog.Logger
+	// ClaudePath is the claude executable warm-ups run.
+	ClaudePath string
+	// WarmupFile keeps the warm-up switches and latest result across
+	// restarts; empty keeps them in memory only.
+	WarmupFile string
+	// WarmupDir holds the settings file of a warm-up and the empty folder
+	// it runs in.
+	WarmupDir string
+	// WarmupSettings returns the user settings a session on the account
+	// login gets, without what points claude at a gateway.
+	WarmupSettings func() ([]byte, error)
+	// WarmupInterval is how often due warm-ups are looked for; it defaults
+	// to 30 seconds.
+	WarmupInterval time.Duration
 }
 
-// Handler implements agent.Handler for usage.get.
+// Handler implements agent.Handler for usage.get and warmup.get/set.
 type Handler struct {
 	opts Options
 
@@ -78,10 +92,15 @@ type Handler struct {
 	// last is the latest successful read, kept to show while the login is expired.
 	last *protocol.UsageResponse
 	// reading is closed when the read in progress ends; nil while none runs.
-	reading chan struct{}
+	reading       chan struct{}
+	generation    uint64
+	warmup        warmupState
+	warmupChecked time.Time
+	stopWarmup    context.CancelFunc
+	warmupDone    chan struct{}
 }
 
-// New returns a Handler.
+// New returns a Handler; call Close when done.
 func New(opts Options) *Handler {
 	if opts.Endpoint == "" {
 		opts.Endpoint = Endpoint
@@ -102,18 +121,37 @@ func New(opts Options) *Handler {
 		dir := opts.ClaudeDir
 		opts.Credential = func(ctx context.Context) (Credential, error) { return ReadCredential(ctx, dir, keychain) }
 	}
-	return &Handler{opts: opts}
+	if opts.WarmupInterval <= 0 {
+		opts.WarmupInterval = 30 * time.Second
+	}
+	h := &Handler{opts: opts, warmupDone: make(chan struct{})}
+	h.loadWarmup()
+	ctx, cancel := context.WithCancel(context.Background())
+	h.stopWarmup = cancel
+	go h.warmupLoop(ctx)
+	return h
 }
 
 // Methods implements agent.Handler.
-func (h *Handler) Methods() []protocol.Method { return []protocol.Method{protocol.MethodUsageGet} }
+func (h *Handler) Methods() []protocol.Method {
+	return []protocol.Method{protocol.MethodUsageGet, protocol.MethodWarmupGet, protocol.MethodWarmupSet}
+}
 
 // Handle implements agent.Handler.
 func (h *Handler) Handle(ctx context.Context, req protocol.Envelope) protocol.Envelope {
-	if req.Method != protocol.MethodUsageGet {
+	switch req.Method {
+	case protocol.MethodUsageGet:
+		return agent.Reply(req, h.Get(ctx))
+	case protocol.MethodWarmupGet:
+		h.mu.Lock()
+		warmup := h.warmup.Warmup
+		h.mu.Unlock()
+		return agent.Reply(req, warmup)
+	case protocol.MethodWarmupSet:
+		return h.setWarmup(ctx, req)
+	default:
 		return agent.FailUnknown(req)
 	}
-	return agent.Reply(req, h.Get(ctx))
 }
 
 // Get answers from the last read when it is younger than the TTL, and
@@ -122,11 +160,15 @@ func (h *Handler) Handle(ctx context.Context, req protocol.Envelope) protocol.En
 // A read whose caller's ctx ended is not kept, as the failure may be only
 // that; the next caller reads again.
 func (h *Handler) Get(ctx context.Context) protocol.UsageResponse {
+	return h.get(ctx, false)
+}
+
+func (h *Handler) get(ctx context.Context, force bool) protocol.UsageResponse {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for {
 		now := h.opts.Now()
-		if !h.asked.IsZero() && now.Sub(h.asked) < h.opts.TTL {
+		if !force && !h.asked.IsZero() && now.Sub(h.asked) < h.opts.TTL {
 			return h.answer
 		}
 		reading := h.reading
@@ -139,7 +181,7 @@ func (h *Handler) Get(ctx context.Context) protocol.UsageResponse {
 			h.mu.Lock()
 		case <-ctx.Done():
 			h.mu.Lock()
-			return h.stale(protocol.UsageFailed)
+			return h.stale(protocol.UsageFailed, nil)
 		}
 	}
 }
@@ -148,19 +190,23 @@ func (h *Handler) Get(ctx context.Context) protocol.UsageResponse {
 func (h *Handler) refresh(ctx context.Context, now time.Time) protocol.UsageResponse {
 	done := make(chan struct{})
 	h.reading = done
+	generation := h.generation
 	h.mu.Unlock()
 	answer, why := h.read(ctx, now)
 	h.mu.Lock()
 	h.reading = nil
 	close(done)
 	if why != "" {
-		answer = h.stale(why)
+		answer = h.stale(why, answer.Account)
 	} else if answer.Available {
 		h.last = &answer
 	}
 	// A read whose caller gave up may have failed only for that.
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && generation == h.generation {
 		h.asked, h.answer = now, answer
+		if why == "" && h.rememberWindows(answer) {
+			h.persistWarmup()
+		}
 	}
 	return answer
 }
@@ -176,14 +222,15 @@ func (h *Handler) read(ctx context.Context, now time.Time) (protocol.UsageRespon
 		h.opts.Logger.Warn("usage: reading the Claude login failed", "err", err)
 		return protocol.UsageResponse{}, protocol.UsageFailed
 	}
+	account := h.account()
 	if !cred.ExpiresAt.IsZero() && !now.Before(cred.ExpiresAt) {
-		return protocol.UsageResponse{}, protocol.UsageExpired
+		return protocol.UsageResponse{Account: account}, protocol.UsageExpired
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.opts.Endpoint, nil)
 	if err != nil {
-		return protocol.UsageResponse{}, protocol.UsageFailed
+		return protocol.UsageResponse{Account: account}, protocol.UsageFailed
 	}
 	req.Header.Set("Authorization", "Bearer "+cred.AccessToken)
 	req.Header.Set("anthropic-beta", betaHeader)
@@ -194,30 +241,31 @@ func (h *Handler) read(ctx context.Context, now time.Time) (protocol.UsageRespon
 	res, err := h.opts.HTTPClient.Do(req)
 	if err != nil {
 		h.opts.Logger.Warn("usage: request failed", "err", err)
-		return protocol.UsageResponse{}, protocol.UsageFailed
+		return protocol.UsageResponse{Account: account}, protocol.UsageFailed
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return protocol.UsageResponse{}, protocol.UsageExpired
+		return protocol.UsageResponse{Account: account}, protocol.UsageExpired
 	default:
 		// The body is not logged: it is Anthropic's, and it is never needed to tell what went wrong.
 		h.opts.Logger.Warn("usage: unexpected response", "status", res.StatusCode)
-		return protocol.UsageResponse{}, protocol.UsageFailed
+		return protocol.UsageResponse{Account: account}, protocol.UsageFailed
 	}
 	answer, err := decode(io.LimitReader(res.Body, 1<<20), now)
 	if err != nil {
 		h.opts.Logger.Warn("usage: unreadable response", "err", err)
-		return protocol.UsageResponse{}, protocol.UsageFailed
+		return protocol.UsageResponse{Account: account}, protocol.UsageFailed
 	}
+	answer.Account = account
 	return answer, ""
 }
 
 // stale answers with the last successful read, marked with why it is old.
-func (h *Handler) stale(why protocol.UsageStale) protocol.UsageResponse {
-	answer := protocol.UsageResponse{Available: true, Stale: why}
-	if h.last != nil {
+func (h *Handler) stale(why protocol.UsageStale, account *protocol.Account) protocol.UsageResponse {
+	answer := protocol.UsageResponse{Available: true, Stale: why, Account: account}
+	if account != nil && account.ID != "" && h.last != nil && h.last.Account != nil && h.last.Account.ID == account.ID {
 		answer.FiveHour, answer.SevenDay, answer.FetchedAt = h.last.FiveHour, h.last.SevenDay, h.last.FetchedAt
 	}
 	return answer

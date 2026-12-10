@@ -1,0 +1,329 @@
+package clauderc.app.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import clauderc.app.data.UiStyle
+import clauderc.app.protocol.Account
+import clauderc.app.protocol.Machine
+import clauderc.app.protocol.UsageResponse
+import clauderc.app.protocol.Warmup
+import clauderc.app.protocol.WarmupFailure
+import clauderc.app.protocol.WarmupOutcome
+import clauderc.app.protocol.WarmupResult
+import clauderc.app.ui.TimeText
+import clauderc.app.ui.theme.Clauderc
+import clauderc.app.ui.theme.MonoFamily
+import clauderc.app.ui.theme.Motion
+import java.time.ZoneId
+import kotlin.math.roundToInt
+
+/** Warmup switches and status shown for a machine, accounting for another online machine on the same account. */
+data class WarmupUiState(
+    val local: Warmup? = null,
+    val peerMachineName: String? = null,
+    val peerWarmup: Warmup? = null,
+) {
+    val away: Boolean get() = peerMachineName != null
+    val weekly: Boolean get() = if (away) (peerWarmup?.weekly == true) else (local?.weekly == true)
+    val fiveHour: Boolean get() = if (away) (peerWarmup?.fiveHour == true) else (local?.fiveHour == true)
+    val last: WarmupResult? get() = if (away) peerWarmup?.last else local?.last
+}
+
+/** 「邮箱 · 套餐」, or just 「邮箱」 when plan is absent. */
+fun accountDisplay(account: Account): String =
+    if (!account.plan.isNullOrBlank()) "${account.email} · ${account.plan}" else account.email
+
+/** Status line under the warmup switches; empty when there is neither a peer lock nor a past attempt. */
+fun warmupNote(peerMachineName: String?, last: WarmupResult?, zone: ZoneId = ZoneId.systemDefault()): String {
+    val bits = ArrayList<String>(2)
+    if (!peerMachineName.isNullOrEmpty()) {
+        bits += "在 $peerMachineName 上开着"
+    }
+    if (last != null) {
+        val at = formatHHMM(last.at, zone)
+        val outcome = when (last.outcome) {
+            WarmupOutcome.Sent -> "上次 $at 成功"
+            WarmupOutcome.Skipped -> "上次 $at 没发：新窗口已有用量"
+            WarmupOutcome.Failed -> when (last.failure) {
+                WarmupFailure.Timeout -> "上次 $at 失败：2 分钟没结束"
+                WarmupFailure.Error, null -> "上次 $at 失败：claude 出错"
+            }
+        }
+        bits += outcome
+    }
+    return bits.joinToString(" · ")
+}
+
+/** Account row (demo.html `accountHTML`): 「账号」 + 「邮箱 · 套餐」. */
+@Composable
+fun AccountMetaRow(account: Account, modifier: Modifier = Modifier) {
+    val c = Clauderc.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .testTag("usageAccountRow"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("账号", modifier = Modifier.width(52.dp), fontSize = 12.5.sp, color = c.fg3)
+        Text(
+            accountDisplay(account),
+            modifier = Modifier.weight(1f),
+            fontSize = 13.5.sp,
+            color = c.fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Two warmup toggles and their status line (demo.html `warmHTML`), with no heading or peer list. */
+@Composable
+fun WarmupControls(
+    warmup: WarmupUiState,
+    onToggleWeekly: () -> Unit,
+    onToggleFiveHour: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Clauderc.colors
+    val m = Clauderc.motion
+    val animated = Motion.animationsEnabled()
+    val awayAlpha by animateFloatAsState(
+        targetValue = if (warmup.away) 0.52f else 1f,
+        animationSpec = if (animated) tween(m.durM) else snap(),
+        label = "wuAwayAlpha",
+    )
+    val note = warmupNote(warmup.peerMachineName, warmup.last)
+    var lastNote by remember { mutableStateOf(note) }
+    if (note.isNotEmpty()) lastNote = note
+
+    Column(modifier.fillMaxWidth().testTag("warmupControls")) {
+        WarmupSwitchRow(
+            label = "周额度刷新后预热",
+            checked = warmup.weekly,
+            alpha = awayAlpha,
+            tag = "warmupSwitchWeekly",
+            onClick = onToggleWeekly,
+        )
+        WarmupSwitchRow(
+            label = "5 小时窗口到期就续上",
+            checked = warmup.fiveHour,
+            alpha = awayAlpha,
+            tag = "warmupSwitchFiveHour",
+            onClick = onToggleFiveHour,
+        )
+        AnimatedVisibility(
+            visible = note.isNotEmpty(),
+            enter = if (animated) Motion.growIn + fadeIn(Motion.enter()) else EnterTransition.None,
+            exit = if (animated) Motion.growOut + fadeOut(Motion.exit()) else ExitTransition.None,
+        ) {
+            CacheSwapText(
+                text = lastNote,
+                rise = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 6.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .testTag("warmupNote"),
+                style = TextStyle(
+                    fontSize = 13.sp,
+                    lineHeight = 20.8.sp,
+                    color = c.fg2,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WarmupSwitchRow(
+    label: String,
+    checked: Boolean,
+    alpha: Float,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val c = Clauderc.colors
+    val press = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer { this.alpha = alpha }
+            .toggleable(
+                value = checked,
+                interactionSource = press,
+                indication = null,
+                role = Role.Switch,
+                onValueChange = { onClick() },
+            )
+            .padding(vertical = 6.dp)
+            .testTag(tag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            fontSize = 13.5.sp,
+            color = c.fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Switch(on = checked, press = press)
+    }
+}
+
+/** 「额度与用量」 modal for 素卡, 清玻 and 印版 (demo.html `openUsageModal`). */
+@Composable
+fun UsageSheet(
+    machine: Machine,
+    usage: UsageResponse,
+    warmup: WarmupUiState,
+    onDismiss: () -> Unit,
+    onRefreshUsage: () -> Unit,
+    onToggleWarmupWeekly: () -> Unit,
+    onToggleWarmupFiveHour: () -> Unit,
+    snack: SnackState? = null,
+) {
+    val c = Clauderc.colors
+    val sp = Clauderc.spacing
+    val ui = Clauderc.style
+    val padH = if (ui == UiStyle.Plate) 16.dp else sp.page
+
+    ClaudercSheet(onDismiss = onDismiss, snack = snack) {
+        val close = LocalMorphClose.current
+        val dismiss = { close?.invoke(null) ?: onDismiss() }
+        SheetHead("额度与用量")
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = padH)
+                .padding(bottom = 10.dp)
+                .testTag("usageSheet"),
+        ) {
+            usage.account?.let { AccountMetaRow(it) }
+            usage.fiveHour?.let { w ->
+                val pct = w.utilization.roundToInt().coerceIn(0, 100)
+                val reset = w.resetsAt?.let { TimeText.resets(it) }
+                UsageMetaRow("5 小时") {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Bold, color = c.fg)) {
+                                append("$pct%")
+                            }
+                            if (reset != null) append(" · $reset")
+                        },
+                        fontSize = 13.5.sp,
+                        color = c.fg,
+                    )
+                }
+            }
+            usage.sevenDay?.let { w ->
+                val pct = w.utilization.roundToInt().coerceIn(0, 100)
+                val reset = w.resetsAt?.let { TimeText.resets(it) }
+                UsageMetaRow("每周") {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Bold, color = c.fg)) {
+                                append("$pct%")
+                            }
+                            if (reset != null) append(" · $reset")
+                        },
+                        fontSize = 13.5.sp,
+                        color = c.fg,
+                    )
+                }
+            }
+            UsageMetaRow("目标机") {
+                Text(
+                    if (machine.claudeVersion.isNotEmpty()) "${machine.name} · Claude Code ${machine.claudeVersion}" else machine.name,
+                    fontSize = 13.5.sp,
+                    color = c.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            usage.fetchedAt?.let { t ->
+                UsageMetaRow("更新") {
+                    Text(TimeText.clock(t), fontSize = 13.5.sp, color = c.fg)
+                }
+            }
+            usage.account?.let {
+                WarmupControls(
+                    warmup = warmup,
+                    onToggleWeekly = onToggleWarmupWeekly,
+                    onToggleFiveHour = onToggleWarmupFiveHour,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (ui == UiStyle.Plate) 12.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PillButton(
+                    text = "刷新用量",
+                    onClick = onRefreshUsage,
+                    style = PillStyle.Tonal,
+                    height = 44.dp,
+                    modifier = Modifier.weight(1f).testTag("usageRefreshButton"),
+                )
+                PillButton(
+                    text = "好",
+                    onClick = dismiss,
+                    style = PillStyle.Accent,
+                    height = 44.dp,
+                    modifier = Modifier.weight(1f).testTag("usageDoneButton"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageMetaRow(label: String, value: @Composable () -> Unit) {
+    val c = Clauderc.colors
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, modifier = Modifier.width(52.dp), fontSize = 12.5.sp, color = c.fg3)
+        value()
+    }
+}

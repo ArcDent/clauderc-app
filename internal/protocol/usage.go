@@ -35,4 +35,58 @@ type UsageResponse struct {
 	// Stale is set when the latest read failed; the windows, if any, are
 	// the last ones read successfully.
 	Stale UsageStale `json:"stale,omitempty"`
+	// Account is the Claude login the windows belong to; absent when the
+	// machine has no login to read.
+	Account *Account `json:"account,omitempty"`
+}
+
+// Account is the machine's Claude login. The phone groups machines by ID
+// and displays Email and Plan; the agent keeps it out of logs and URLs.
+type Account struct {
+	ID    string `json:"id"`             // Claude Code's oauthAccount.accountUuid
+	Email string `json:"email"`          // the login's email address
+	Plan  string `json:"plan,omitempty"` // display name, e.g. "Max 5x" or "Pro"; absent when unknown
+}
+
+// Warmup is the machine's switches and latest result, returned by warmup.get
+// and warmup.set. The agent sends a haiku prompt with claude -p to start
+// the next 5-hour window immediately.
+type Warmup struct {
+	Weekly   bool          `json:"weekly"`         // warm up after the weekly limit resets
+	FiveHour bool          `json:"fiveHour"`       // warm up when the 5-hour window expires
+	Last     *WarmupResult `json:"last,omitempty"` // absent before the first attempt
+}
+
+// WarmupSetRequest sets both switches with warmup.set.
+type WarmupSetRequest struct {
+	Weekly   bool `json:"weekly"`   // warm up after the weekly limit resets
+	FiveHour bool `json:"fiveHour"` // warm up when the 5-hour window expires
+}
+
+// WarmupOutcome is the result of a warmup attempt.
+type WarmupOutcome string
+
+const (
+	WarmupSent    WarmupOutcome = "sent"
+	WarmupSkipped WarmupOutcome = "skipped" // the new window already has usage; no prompt was sent
+	WarmupFailed  WarmupOutcome = "failed"
+)
+
+// WarmupFailure is why a warmup attempt failed.
+type WarmupFailure string
+
+const (
+	WarmupTimeout WarmupFailure = "timeout" // claude -p was killed after not finishing in 2 minutes
+	WarmupError   WarmupFailure = "error"   // claude -p could not start or exited with an error
+)
+
+// WarmupResult is the latest warmup attempt and the window it started.
+type WarmupResult struct {
+	At      time.Time     `json:"at"`      // when the warmup was attempted
+	Outcome WarmupOutcome `json:"outcome"` // the attempt's result
+	// Failure is present only with WarmupFailed; absent otherwise.
+	Failure WarmupFailure `json:"failure,omitempty"`
+	// FiveHourResetsAt is when the window started by this warmup resets,
+	// from claude's rate_limit_event or a fresh usage read; absent when unknown.
+	FiveHourResetsAt *time.Time `json:"fiveHourResetsAt,omitempty"`
 }
