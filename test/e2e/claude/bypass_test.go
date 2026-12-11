@@ -15,8 +15,8 @@ import (
 // can switch it to auto and back to bypassPermissions.
 func TestCreateBypassDefault(t *testing.T) {
 	if endpoint.url == "" {
-		// List fills the launch templates the default profile preset reads.
-		if _, err := h(t).src.List(context.Background()); err != nil {
+		// ListTargets fills the launch templates the default profile preset reads.
+		if _, _, err := h(t).src.ListTargets(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		_, ok, err := h(t).src.Template("default")

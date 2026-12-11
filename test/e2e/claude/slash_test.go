@@ -93,6 +93,34 @@ func slashPopup(t *testing.T, s *session) []slashEntry {
 	return entries
 }
 
+// unofferedCommands are the other built-ins of that popup, left out of
+// completion: they open a panel or dialog the phone cannot drive, change
+// only the terminal, or would detach or stop the hidden attach. Tried in
+// a background session of 2.1.328: /btw answers in an overlay that never
+// reaches the transcript, /fast opens a dialog, /branch moves the session
+// to a new session id, and /stop stops it without a transcript record, so
+// chat.send reports it undelivered. The second group first showed in a
+// 2.1.330 session logged in with a claude.ai account: they open account
+// dialogs or the browser, hand work to Chrome, the desktop app, Slack,
+// GitHub or a cloud session, or toggle voice input on the target; /access
+// joined them in 2.1.335. The last group are Claude Code's own skills that
+// its skill listing leaves out; a background session's popup only shows
+// them in --safe-mode.
+var unofferedCommands = []string{
+	"advisor", "auto-mode-setup", "autocompact", "background", "branch", "btw", "bug", "cd", "color",
+	"copy", "design-login", "exit", "export", "fast", "feedback", "focus",
+	"ide", "import", "keybindings", "list-agents", "login", "logout",
+	"memory", "mobile", "output-style", "powerup", "radio",
+	"release-notes", "resume", "sandbox", "scroll-speed", "skill-doctor",
+	"stickers", "stop", "terminal-setup", "theme", "tui", "workflows",
+	"access", "artifacts", "autofix-pr", "chrome", "desktop", "install-github-app",
+	"install-slack-app", "privacy-settings", "rate-limit-options",
+	"remote-control", "remote-env", "send-to-project", "ship", "teleport",
+	"ultrareview", "upgrade", "usage-credits", "voice", "web-setup",
+	"batch", "debug", "deep-research", "design", "design-sync", "doctor", "insights",
+	"run-skill-generator", "slides", "statusline", "team-onboarding", "verify", "whiteboard",
+}
+
 // The popup of a --safe-mode session lists Claude Code's own commands
 // only; each is offered on the phone or deliberately left out, so an
 // upgrade that adds a command fails here. /reload-skills then runs from
@@ -100,7 +128,7 @@ func slashPopup(t *testing.T, s *session) []slashEntry {
 func TestSlashList(t *testing.T) {
 	s := launchIn(t, "slash_list", safe)
 	known := map[string]bool{}
-	for _, name := range transcript.UnofferedCommands {
+	for _, name := range unofferedCommands {
 		known[name] = true
 	}
 	offered := map[string]bool{}
@@ -119,7 +147,7 @@ func TestSlashList(t *testing.T) {
 	for _, e := range slashPopup(t, s) {
 		popup[e.name] = true
 		if !known[e.name] {
-			t.Errorf("新的内置命令 /%s：%s；加进 BuiltinCommands、PanelCommands 或 UnofferedCommands", e.name, e.description)
+			t.Errorf("新的内置命令 /%s：%s；加进 BuiltinCommands、PanelCommands 或 unofferedCommands", e.name, e.description)
 		}
 	}
 	for name := range offered {
@@ -127,9 +155,9 @@ func TestSlashList(t *testing.T) {
 			t.Errorf("BuiltinCommands 或 PanelCommands 里的 /%s 不在弹窗里", name)
 		}
 	}
-	for _, name := range transcript.UnofferedCommands {
+	for _, name := range unofferedCommands {
 		if !popup[name] {
-			t.Logf("UnofferedCommands 里的 /%s 不在弹窗里", name)
+			t.Logf("unofferedCommands 里的 /%s 不在弹窗里", name)
 		}
 	}
 
