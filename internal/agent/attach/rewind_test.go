@@ -86,6 +86,7 @@ func TestParseRewindOptions(t *testing.T) {
 	for name, want := range map[string]string{
 		"rewind-options.txt":        "> 1 Restore code and conversation|2 Restore conversation|3 Restore code|4 Summarize from here|5 Summarize up to here|6 Never mind",
 		"rewind-options-picked.txt": "1 Restore code and conversation|2 Restore conversation|3 Restore code|4 Summarize from here|5 Summarize up to here|6 Never mind",
+		"rewind-options-341.txt":    "> 1 Restore conversation|2 Summarize from here|3 Summarize up to here|4 Never mind",
 		"rewind-options-nocode.txt": "> 1 Restore conversation|2 Summarize from here|3 Summarize up to here|4 Never mind",
 	} {
 		opts, ok := ParseRewindOptions(screenOf(t, name))
@@ -160,5 +161,18 @@ func TestRewindMessageNamedRewind(t *testing.T) {
 	}
 	if RewindShown("  Rewind\n\n  Enter to continue · Esc to cancel\n") {
 		t.Errorf("a line reading Rewind without the panel's rule taken for the panel")
+	}
+}
+
+func TestParseRewind341(t *testing.T) {
+	l, ok := ParseRewindList(screenOf(t, "rewind-list-341.txt"))
+	if !ok || len(l.Rows) != 3 || l.Above != 0 || l.Below != 0 || l.Rows[2] != (RewindRow{RewindCurrent, true}) {
+		t.Fatalf("list = %+v, ok = %v", l, ok)
+	}
+	// With (current) out of sight, a footer at message indentation must not count as a row.
+	s := strings.Replace(screenOf(t, "rewind-long-scrolled.txt"), "  Enter to continue · Esc to cancel", "    ↑/↓ to navigate · enter to continue · esc to cancel", 1)
+	l, ok = ParseRewindList(s)
+	if !ok || len(l.Rows) != 9 || l.Above != 6 || l.Below != 2 {
+		t.Fatalf("scrolled list = %+v, ok = %v", l, ok)
 	}
 }

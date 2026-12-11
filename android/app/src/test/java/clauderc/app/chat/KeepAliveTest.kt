@@ -493,6 +493,82 @@ class KeepAliveTest {
         store2.clear()
     }
 
+    @Test fun reopenedKeepAliveRollsBackToOldPageSuccess() = reopenedKeepAliveFailure(newerPush = false)
+    @Test fun reopenedKeepAliveRollsBackToNewerPush() = reopenedKeepAliveFailure(newerPush = true)
+    @Test fun reopenedKeepAliveIgnoresOldReceiptAfterNewerPush() = reopenedKeepAliveFailure(newerPush = true, pushFirst = true)
+
+    private fun reopenedKeepAliveFailure(newerPush: Boolean, pushFirst: Boolean = false) = runTest(dispatcher) {
+        val shared = ChatCache()
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val saved = baseCache.copy(keepAlive = KeepAlive(KeepAliveMode.OneHour, 5))
+        relay.on(Method.CHAT_KEEP_ALIVE) {
+            first.await()
+            ProtocolJson.encodeToJsonElement(ChatKeepAliveResponse.serializer(), ChatKeepAliveResponse(saved))
+        }
+        val store = ViewModelStore()
+        pageIn(store, shared).setKeepAlive(KeepAliveMode.OneHour)
+        store.clear()
+        val vm = viewModel(shared)
+        relay.on(Method.CHAT_KEEP_ALIVE) {
+            second.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        vm.setKeepAlive(KeepAliveMode.EightHours)
+        val latest = if (newerPush) saved.copy(keepAlive = KeepAlive(KeepAliveMode.OneHour, 8)) else saved
+        val push = { relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", cache = latest, rev = 2)) }
+        if (newerPush && pushFirst) push()
+        first.complete(Unit)
+        if (newerPush && !pushFirst) push()
+        assertEquals(KeepAliveMode.EightHours, vm.state.value.cache?.keepAlive?.mode)
+        second.complete(Unit)
+        assertEquals(latest, vm.state.value.cache)
+    }
+
+    @Test fun rejectedKeepAliveBeforeOpenRollsBackToOpenSnapshot() = runTest(dispatcher) {
+        val listCache = baseCache.copy(keepAlive = KeepAlive(KeepAliveMode.OneHour, 5))
+        relay.respond(
+            Method.SESSIONS_SUBSCRIBE, SessionList.serializer(),
+            sampleSessions.copy(sessions = sampleSessions.sessions.map { if (it.id == "s-need") it.copy(cache = listCache) else it }),
+        )
+        val opened = CompletableDeferred<Unit>()
+        val serverCache = baseCache.copy(keepAlive = KeepAlive(KeepAliveMode.ThreeHours, 8))
+        relay.on(Method.CHAT_OPEN) {
+            opened.await()
+            ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(state = SessionState.Idle, cache = serverCache, rev = 5))
+        }
+        val rejected = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_KEEP_ALIVE) {
+            rejected.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        val vm = viewModel()
+        assertEquals(listCache, vm.state.value.cache)
+        vm.setKeepAlive(KeepAliveMode.EightHours)
+        opened.complete(Unit)
+        assertEquals(KeepAliveMode.EightHours, vm.state.value.cache?.keepAlive?.mode)
+        rejected.complete(Unit)
+        assertEquals(serverCache, vm.state.value.cache)
+    }
+
+    @Test fun rejectedKeepAliveOnReopenedPageRollsBackToItsOwnRead() = runTest(dispatcher) {
+        val cache = ChatCache()
+        val store = ViewModelStore()
+        relay.on(Method.CHAT_KEEP_ALIVE) { withTimeout(10) { awaitCancellation() } }
+        pageIn(store, cache).setKeepAlive(KeepAliveMode.OneHour)
+        store.clear()
+
+        val serverCache = baseCache.copy(keepAlive = KeepAlive(KeepAliveMode.ThreeHours, 8))
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(cache = serverCache))
+        val reopened = viewModel(cache)
+        relay.fail(Method.CHAT_KEEP_ALIVE, ErrorCode.INTERNAL, "保存失败")
+        reopened.setKeepAlive(KeepAliveMode.EightHours)
+        assertEquals(KeepAliveMode.EightHours, reopened.state.value.cache?.keepAlive?.mode)
+        testScheduler.advanceUntilIdle()
+        assertEquals("保存失败", withTimeout(1_000) { reopened.messages.first() })
+        assertEquals(serverCache, reopened.state.value.cache)
+    }
+
     @Test fun keepAliveFailureWhilePausedOnBackStackReportsViaNoticeAndRollsBack() = runTest(dispatcher) {
         val notices = mutableListOf<String>()
         val vm = viewModel(onNotice = { notices += it })

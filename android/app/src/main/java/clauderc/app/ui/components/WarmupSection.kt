@@ -13,11 +13,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -116,14 +118,17 @@ fun AccountMetaRow(account: Account, modifier: Modifier = Modifier) {
             fontWeight = FontWeight.SemiBold,
             color = c.fg,
         )
-        Row(
-            Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AccountTag(account.email, Modifier.weight(1f, fill = false))
-            if (!account.plan.isNullOrBlank()) {
-                AccountTag(account.plan)
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val planMaxWidth = maxWidth / 2
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AccountTag(account.email, Modifier.weight(1f, fill = false))
+                if (!account.plan.isNullOrBlank()) {
+                    AccountTag(account.plan, Modifier.widthIn(max = planMaxWidth))
+                }
             }
         }
     }

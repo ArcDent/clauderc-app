@@ -16,7 +16,7 @@ import (
 type Step struct {
 	Keys        []byte
 	Wait        time.Duration
-	AnswerRow   int // one-based option under the cursor for a question Enter
+	AnswerRow   int // one-based row expected under the cursor before this question key
 	AnswerLabel string
 }
 
@@ -151,7 +151,9 @@ var (
 // answer moves to "Type something", right after the options, types the
 // text cleaned by cleanTyped and presses Enter; in a multi-select question,
 // where it goes along with the options, it presses Up instead. More than one
-// question, or a multi-select one, ends on a review page that Enter submits.
+// question ends on a review page that Enter submits. For a single multi-select
+// in Claude Code 2.1.341 the caller replaces Right and review with the
+// Submit row visible on that screen.
 // The keys come in groups, one per question in turn, then the review page's
 // Enter alone, so the screen can be checked between them.
 func AnswerKeys(questions []protocol.Question, answers []protocol.Answer) ([][]Step, error) {
@@ -159,9 +161,6 @@ func AnswerKeys(questions []protocol.Question, answers []protocol.Answer) ([][]S
 		return nil, fmt.Errorf("%w: %d answers for %d questions", ErrAnswerCount, len(answers), len(questions))
 	}
 	var groups [][]Step
-	key := func(k []byte) {
-		groups[len(groups)-1] = append(groups[len(groups)-1], Step{Keys: k, Wait: keyWait})
-	}
 	review := len(questions) > 1
 	for qi, q := range questions {
 		groups = append(groups, nil)
@@ -179,6 +178,9 @@ func AnswerKeys(questions []protocol.Question, answers []protocol.Answer) ([][]S
 			return nil, fmt.Errorf("%w: question %d", ErrSingleAnswer, qi)
 		}
 		cur := 0
+		key := func(k []byte) {
+			groups[qi] = append(groups[qi], Step{Keys: k, Wait: keyWait, AnswerRow: cur + 1})
+		}
 		enter := func(label string) {
 			groups[qi] = append(groups[qi], Step{Keys: keyEnter, Wait: keyWait, AnswerRow: cur + 1, AnswerLabel: label})
 		}
@@ -205,6 +207,7 @@ func AnswerKeys(questions []protocol.Question, answers []protocol.Answer) ([][]S
 				// while Right only moves the cursor in the text. Up leaves the field, still
 				// ticked, so Right below moves on (Claude Code 2.1.327).
 				key(keyUp)
+				cur--
 			} else {
 				enter(custom)
 			}

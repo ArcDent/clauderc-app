@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  hy-4-flash[1M] with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/wt-341/.local/e2e-ws/qpat_long_single_line-84bdb4
+
+
+❯ 只回复 OK
+
+● OK
+
+✻ Churned for 0s · done 6:05 PM
+
+❯ QPAT:long_single_line
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  长题干 ✔   确认 ✔   Submit
+
+  长题干:  会
+  确认:    不能
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+───────────────────────────────────────────────────────────────────────────────────── e2e-qpat_long_single_line-52e652 ─

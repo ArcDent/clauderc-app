@@ -145,11 +145,12 @@ func TailOf(path string) (Tail, error) {
 func scanTail(buf []byte) (t Tail, branchSeen bool) {
 	type reply struct {
 		request          time.Time
+		cached           bool
 		requested, write protocol.CacheTTL
 	}
-	replies := map[string]reply{}
-	var prev, latest time.Time
-	var written protocol.CacheTTL
+	replies := map[string]int{}
+	var groups []reply
+	var prev, summary time.Time
 	for line := range bytes.SplitSeq(buf, []byte{'\n'}) {
 		var r usageRecord
 		if json.Unmarshal(line, &r) != nil || r.IsSidechain {
@@ -167,35 +168,29 @@ func scanTail(buf []byte) (t Tail, branchSeen bool) {
 				t.Branch = ""
 			}
 		}
-		if r.Type == "system" && r.Subtype == "away_summary" && t.Cache != nil && at.After(t.Cache.RequestAt) {
-			t.Cache.RequestAt = at
-			latest = at
+		if r.Type == "system" && r.Subtype == "away_summary" && at.After(summary) {
+			summary = at
 		}
 		var m usageMessage
 		if r.Type != "assistant" || json.Unmarshal(r.Message, &m) != nil {
 			continue
 		}
-		id := m.ID
-		group, seen := replies[id]
+		i, seen := replies[m.ID]
 		if !seen {
-			group.request = before
-			if before.IsZero() {
-				group.request = at
+			i = len(groups)
+			if m.ID != "" {
+				replies[m.ID] = i
 			}
+			if before.IsZero() {
+				before = at
+			}
+			groups = append(groups, reply{request: before})
 		}
+		group := &groups[i]
 		if r.RequestedTTL != "" {
 			group.requested = r.RequestedTTL
 		}
 		u := m.Usage
-		if u != nil && u.CacheCreationInputTokens > 0 {
-			group.write = protocol.CacheTTL5m
-			if u.Creation.Hour > 0 {
-				group.write = protocol.CacheTTL1h
-			}
-		}
-		if id != "" {
-			replies[id] = group
-		}
 		if u == nil {
 			continue
 		}
@@ -213,27 +208,38 @@ func scanTail(buf []byte) (t Tail, branchSeen bool) {
 		if u.CacheCreationInputTokens <= 0 && u.CacheReadInputTokens <= 0 {
 			continue
 		}
-		if group.request.Before(latest) {
-			continue
-		}
-		latest = group.request
-		if group.write != "" {
-			written = group.write
-			if group.requested != "" {
-				written = group.requested
+		group.cached = true
+		if u.CacheCreationInputTokens > 0 {
+			group.write = protocol.CacheTTL5m
+			if u.Creation.Hour > 0 {
+				group.write = protocol.CacheTTL1h
 			}
 		}
-		if group.request.IsZero() {
-			t.Cache = nil
-			continue
+	}
+	// Compare complete replies in first-seen order: a late fragment cannot win a tie.
+	var latest, written *reply
+	for i := range groups {
+		g := &groups[i]
+		if g.cached && (latest == nil || !g.request.Before(latest.request)) {
+			latest = g
 		}
-		if written != "" {
-			ttl := group.requested
-			if ttl == "" {
-				ttl = written
-			}
-			t.Cache = &Cache{RequestAt: group.request, TTL: ttl}
+		if g.write != "" && (written == nil || !g.request.Before(written.request)) {
+			written = g
 		}
+	}
+	if written != nil && !latest.request.IsZero() {
+		ttl := latest.requested
+		if ttl == "" {
+			ttl = written.requested
+		}
+		if ttl == "" {
+			ttl = written.write
+		}
+		at := latest.request
+		if summary.After(at) {
+			at = summary
+		}
+		t.Cache = &Cache{RequestAt: at, TTL: ttl}
 	}
 	return t, branchSeen
 }

@@ -78,27 +78,28 @@ func TestQuestionAllPatterns(t *testing.T) {
 	}
 	useQuestionEndpoint(t, cases)
 
-	s := launch(t, "qpat")
-
 	run := func(name string, freshAttach bool, as []protocol.Answer, want map[int]string) {
-		p := ask(t, s, "QPAT:"+name)
-		if freshAttach {
-			s.x.must(t, protocol.MethodChatClose, protocol.ChatCloseRequest{SessionID: s.id}, nil)
-			time.Sleep(3 * time.Second)
-			s.x.must(t, protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: s.id}, nil)
-			time.Sleep(2 * time.Second)
-		}
-		s.x.must(t, protocol.MethodChatAnswer, protocol.ChatAnswerRequest{
-			SessionID: s.id, ToolUseID: p.ToolUseID, Answers: as,
-		}, nil)
-		_, tur := s.result(p.ToolUseID)
-		got := answers(tur)
-		for qi, w := range want {
-			if got[p.Questions[qi].Question] != w {
-				t.Errorf("[%s] q%d got %q, want %q (all=%v)", name, qi, got[p.Questions[qi].Question], w, got)
+		t.Run(name, func(t *testing.T) {
+			s := launch(t, "qpat_"+name)
+			p := ask(t, s, "QPAT:"+name)
+			if freshAttach {
+				s.x.must(t, protocol.MethodChatClose, protocol.ChatCloseRequest{SessionID: s.id}, nil)
+				time.Sleep(3 * time.Second)
+				s.x.must(t, protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: s.id}, nil)
+				time.Sleep(2 * time.Second)
 			}
-		}
-		waitFor(t, 20*time.Second, name+" idle", func() bool { return s.state() == protocol.StateIdle })
+			s.x.must(t, protocol.MethodChatAnswer, protocol.ChatAnswerRequest{
+				SessionID: s.id, ToolUseID: p.ToolUseID, Answers: as,
+			}, nil)
+			_, tur := s.result(p.ToolUseID)
+			got := answers(tur)
+			for qi, w := range want {
+				if got[p.Questions[qi].Question] != w {
+					t.Errorf("[%s] q%d got %q, want %q (all=%v)", name, qi, got[p.Questions[qi].Question], w, got)
+				}
+			}
+			waitFor(t, 20*time.Second, name+" idle", func() bool { return s.state() == protocol.StateIdle })
+		})
 	}
 
 	run("single_option", false, []protocol.Answer{{Selected: []int{1}}}, map[int]string{0: "绿"})

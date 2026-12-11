@@ -10,6 +10,7 @@ import clauderc.app.protocol.Method
 import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionList
 import clauderc.app.protocol.UsageResponse
+import clauderc.app.protocol.UsageStale
 import clauderc.app.protocol.UsageWindow
 import clauderc.app.protocol.Warmup
 import clauderc.app.protocol.WarmupFailure
@@ -111,7 +112,7 @@ class WarmupTest {
         assertEquals("已在 工作室 Mac mini 开着", withTimeout(1_000) { vm2.messages.first() })
     }
 
-    @Test fun warmupSwitchSendsBothFlagsAndRollsBackOnError() = runTest(dispatcher) {
+    @Test fun warmupSwitchSendsOnlyWithBothFlagsAndRollsBackOnError() = runTest(dispatcher) {
         relay.respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))))
         relay.respond(
             Method.USAGE_GET,
@@ -130,13 +131,17 @@ class WarmupTest {
         relay.respond(Method.WARMUP_SET, Warmup.serializer(), updated)
         vm.toggleWarmupWeekly()
         assertEquals(
-            WarmupSetRequest(weekly = true, fiveHour = true),
+            WarmupSetRequest(weekly = true, fiveHour = true, only = "weekly"),
             relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()),
         )
         assertEquals(updated, vm.state.value.warmup.local)
 
         relay.fail(Method.WARMUP_SET, ErrorCode.INTERNAL, "无法保存预热设置")
         vm.toggleWarmupFiveHour()
+        assertEquals(
+            WarmupSetRequest(weekly = true, fiveHour = false, only = "fiveHour"),
+            relay.sent(Method.WARMUP_SET).last().decode(WarmupSetRequest.serializer()),
+        )
         assertEquals(updated, vm.state.value.warmup.local)
         assertEquals("无法保存预热设置", withTimeout(1_000) { vm.messages.first() })
     }
@@ -168,6 +173,7 @@ class WarmupTest {
         vm.toggleWarmupWeekly()
         testScheduler.advanceUntilIdle()
         assertEquals(initial, vm.state.value.warmup.local)
+        assertEquals(1, relay.sent(Method.WARMUP_GET).size)
         assertEquals("目标机没有回应，预热设置可能没保存", withTimeout(1_000) { vm.messages.first() })
 
         // Queue stays alive after timeout: second toggle still goes out and succeeds.
@@ -255,10 +261,28 @@ class WarmupTest {
         gates[0].complete(Unit)
         gates[1].complete(Unit)
         assertEquals(
-            WarmupSetRequest(weekly = true, fiveHour = true),
+            WarmupSetRequest(weekly = true, fiveHour = true, only = "fiveHour"),
             relay.sent(Method.WARMUP_SET).last().decode(WarmupSetRequest.serializer()),
         )
         assertEquals(Warmup(weekly = true, fiveHour = true), vm.state.value.warmup.local)
+    }
+
+    @Test fun queuedWarmupEditIsNotReplacedByAnEditToTheOtherSwitch() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse() }, Warmup(false, false))
+        val gate = CompletableDeferred<Unit>()
+        var saved = Warmup(false, true)
+        relay.on(Method.WARMUP_SET) { req ->
+            val edit = req.decode(WarmupSetRequest.serializer())
+            gate.await()
+            saved = if (edit.only == "weekly") saved.copy(weekly = edit.weekly) else saved.copy(fiveHour = edit.fiveHour)
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), saved)
+        }
+        vm.toggleWarmupWeekly()
+        vm.toggleWarmupFiveHour()
+        vm.toggleWarmupWeekly()
+        gate.complete(Unit)
+        assertEquals(listOf("weekly", "fiveHour", "weekly"), relay.sent(Method.WARMUP_SET).map { it.decode(WarmupSetRequest.serializer()).only })
+        assertEquals(Warmup(false, false), vm.state.value.warmup.local)
     }
 
     @Test fun loadingBlocksToggleAndNeverSendsWithUnloadedLocal() = runTest(dispatcher) {
@@ -306,7 +330,7 @@ class WarmupTest {
         vm.toggleWarmupWeekly()
         assertEquals("正在读取预热设置", withTimeout(1_000) { vm.messages.first() })
         vm.toggleWarmupFiveHour()
-        assertEquals(WarmupSetRequest(weekly = false, fiveHour = false), relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()))
+        assertEquals(WarmupSetRequest(weekly = false, fiveHour = false, only = "fiveHour"), relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()))
 
         // When the in-flight load finishes, it must NOT overwrite local with stale own (fiveHour=true),
         // while still updating the peer check result (MacBook Pro active).
@@ -353,9 +377,9 @@ class WarmupTest {
         // Disabling fiveHour is still allowed and sends warmup.set.
         relay.respond(Method.WARMUP_SET, Warmup.serializer(), Warmup(weekly = false, fiveHour = false))
         vm.toggleWarmupFiveHour()
-        assertEquals(WarmupSetRequest(weekly = false, fiveHour = false), relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()))
+        assertEquals(WarmupSetRequest(weekly = false, fiveHour = false, only = "fiveHour"), relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()))
 
-        // Refresh re-sends fresh usage.get to peers (no stale cache); once peers succeed, enabling works.
+        // Retry the peer read on refresh; once it succeeds, enabling works.
         failPeerUsage = false
         relay.respond(Method.WARMUP_GET, Warmup.serializer(), Warmup(weekly = false, fiveHour = false))
         vm.refreshUsage()
@@ -364,7 +388,7 @@ class WarmupTest {
 
         relay.respond(Method.WARMUP_SET, Warmup.serializer(), Warmup(weekly = true, fiveHour = false))
         vm.toggleWarmupWeekly()
-        assertEquals(WarmupSetRequest(weekly = true, fiveHour = false), relay.sent(Method.WARMUP_SET).last().decode(WarmupSetRequest.serializer()))
+        assertEquals(WarmupSetRequest(weekly = true, fiveHour = false, only = "weekly"), relay.sent(Method.WARMUP_SET).last().decode(WarmupSetRequest.serializer()))
     }
 
     @Test fun onlineMachineChangeReloadsWhileOpenAndOfflineMachineBlocksToggle() = runTest(dispatcher) {
@@ -429,6 +453,92 @@ class WarmupTest {
             "在 工作室 Mac mini 上开着 · 上次 22:41 成功",
             warmupNote("工作室 Mac mini", WarmupResult(at, WarmupOutcome.Sent), z),
         )
+    }
+
+    private fun panelWithPeer(
+        peerUsage: () -> UsageResponse, peerWarmup: Warmup, localWarmup: Warmup = Warmup(false, true), localAccount: Account = account1,
+    ): SessionsViewModel {
+        relay.respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mini"), machine("m-2", "pro"))))
+        relay.on(Method.USAGE_GET) { req ->
+            val usage = if (req.machine == "m-1") UsageResponse(available = true, account = localAccount) else peerUsage()
+            ProtocolJson.encodeToJsonElement(UsageResponse.serializer(), usage)
+        }
+        relay.on(Method.WARMUP_GET) { req ->
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), if (req.machine == "m-1") localWarmup else peerWarmup)
+        }
+        return SessionsViewModel("m-1", Fleet(relay, scope), relay, profileNames(tmp.root, scope)).also { it.openUsage() }
+    }
+
+    @Test fun failedWeeklyDisableRollsBackOnlyWeeklyAndReportsBeforeFiveHourSettles() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse() }, Warmup(false, false), localWarmup = Warmup(true, true))
+        val weekly = CompletableDeferred<Unit>()
+        val fiveHour = CompletableDeferred<Unit>()
+        relay.on(Method.WARMUP_SET) { req ->
+            if (req.decode(WarmupSetRequest.serializer()).only == "weekly") {
+                weekly.await()
+                throw RemoteException(ErrorCode.INTERNAL, "保存失败")
+            }
+            fiveHour.await()
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), Warmup(true, false))
+        }
+        vm.toggleWarmupWeekly()
+        vm.toggleWarmupFiveHour()
+        assertEquals(Warmup(false, false), vm.state.value.warmup.local)
+        weekly.complete(Unit)
+        assertEquals(Warmup(true, false), vm.state.value.warmup.local)
+        assertEquals("保存失败", withTimeout(1_000) { vm.messages.first() })
+        fiveHour.complete(Unit)
+        assertEquals(Warmup(true, false), vm.state.value.warmup.local)
+    }
+
+    @Test fun blankPeerIdWithActiveWarmupBlocksEnable() = blankIdBlocksEnable(account1, account2.copy(id = ""))
+    @Test fun blankLocalIdWithActivePeerBlocksEnable() = blankIdBlocksEnable(account1.copy(id = "  "), account2)
+
+    private fun blankIdBlocksEnable(local: Account, peer: Account) = runTest(dispatcher) {
+        var peerUsage = UsageResponse()
+        val vm = panelWithPeer({ peerUsage }, Warmup(true, false), localAccount = local)
+        peerUsage = UsageResponse(available = true, account = peer)
+        vm.toggleWarmupWeekly()
+        assertEquals(1, relay.sent(Method.WARMUP_GET).count { it.machine == "m-2" })
+        assertTrue(relay.sent(Method.WARMUP_SET).isEmpty())
+        assertEquals("没能读到预热设置，稍后再试", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun onlyEnableChecksReadFreshUsageAndAllowLoggedOutPeer() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse() }, Warmup(true, true))
+        vm.refreshUsage()
+        val before = relay.sent(Method.USAGE_GET)
+        assertEquals(setOf("m-1", "m-2"), before.map { it.machine }.toSet())
+        assertTrue(before.all { it.body.toString() == "{}" })
+
+        relay.respond(Method.WARMUP_SET, Warmup.serializer(), Warmup(true, true))
+        vm.toggleWarmupWeekly()
+        val checks = relay.sent(Method.USAGE_GET).drop(before.size)
+        assertEquals(listOf("m-1", "m-2"), checks.map { it.machine })
+        assertTrue(checks.all { it.body == ProtocolJson.parseToJsonElement("""{"fresh":true}""") })
+        assertTrue(relay.sent(Method.WARMUP_GET).none { it.machine == "m-2" })
+        assertEquals(1, relay.sent(Method.WARMUP_SET).size)
+    }
+
+    @Test fun unidentifiedStalePeerWithWarmupBlocksEnableButNotDisable() = runTest(dispatcher) {
+        var peerUsage = UsageResponse()
+        val vm = panelWithPeer({ peerUsage }, Warmup(false, true))
+        peerUsage = UsageResponse(stale = UsageStale.Failed)
+        vm.toggleWarmupWeekly()
+        assertEquals("没能读到预热设置，稍后再试", withTimeout(1_000) { vm.messages.first() })
+        assertEquals(1, relay.sent(Method.WARMUP_GET).count { it.machine == "m-2" })
+        assertTrue(relay.sent(Method.WARMUP_SET).isEmpty())
+        relay.respond(Method.WARMUP_SET, Warmup.serializer(), Warmup(false, false))
+        vm.toggleWarmupFiveHour()
+        assertEquals(WarmupSetRequest(false, false, "fiveHour"), relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()))
+    }
+
+    @Test fun unidentifiedStalePeerWithBothSwitchesOffAllowsEnable() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse(stale = UsageStale.Failed) }, Warmup(false, false))
+        relay.respond(Method.WARMUP_SET, Warmup.serializer(), Warmup(true, true))
+        vm.toggleWarmupWeekly()
+        assertEquals(2, relay.sent(Method.WARMUP_GET).count { it.machine == "m-2" })
+        assertEquals(1, relay.sent(Method.WARMUP_SET).size)
     }
 
     @Test fun peerEnabledAfterOpenBlocksSecondMachineEnable() = runTest(dispatcher) {
@@ -539,6 +649,110 @@ class WarmupTest {
         assertEquals("没能读到预热设置，稍后再试", withTimeout(1_000) { vm2.messages.first() })
     }
 
+    @Test fun timeoutAfterPanelReopensRereadsSavedWarmupOnce() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse() }, Warmup(false, false))
+        val saved = Warmup(true, true)
+        relay.on(Method.WARMUP_SET) {
+            relay.respond(Method.WARMUP_GET, Warmup.serializer(), saved)
+            withTimeout(10) { awaitCancellation() }
+        }
+        vm.toggleWarmupWeekly()
+        vm.closeUsage()
+        vm.openUsage()
+        assertEquals(2, relay.sent(Method.WARMUP_GET).size)
+        val usageReads = relay.sent(Method.USAGE_GET).size
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, relay.sent(Method.WARMUP_GET).size)
+        assertEquals(usageReads, relay.sent(Method.USAGE_GET).size)
+        assertEquals(saved, vm.state.value.warmup.local)
+        assertEquals("目标机没有回应，预热设置可能没保存", withTimeout(1_000) { vm.messages.first() })
+
+        relay.fail(Method.WARMUP_SET, ErrorCode.INTERNAL, "保存失败")
+        vm.toggleWarmupFiveHour()
+        assertEquals(saved, vm.state.value.warmup.local)
+        assertEquals(3, relay.sent(Method.WARMUP_GET).size)
+    }
+
+    @Test fun interruptedWarmupReadRetriesAfterNewWriteFails() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse() }, Warmup(false, false))
+        val saved = Warmup(true, true)
+        relay.on(Method.WARMUP_SET) { withTimeout(10) { awaitCancellation() } }
+        vm.toggleWarmupWeekly()
+        relay.respond(Method.WARMUP_GET, Warmup.serializer(), saved)
+        vm.openUsage()
+        val read = CompletableDeferred<Unit>()
+        relay.on(Method.WARMUP_GET) {
+            read.await()
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), saved)
+        }
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, relay.sent(Method.WARMUP_GET).size)
+        val write = CompletableDeferred<Unit>()
+        relay.on(Method.WARMUP_SET) {
+            write.await()
+            throw RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        vm.toggleWarmupFiveHour()
+        read.complete(Unit)
+        assertEquals(Warmup(false, false), vm.state.value.warmup.local)
+        assertEquals(3, relay.sent(Method.WARMUP_GET).size)
+        write.complete(Unit)
+        assertEquals(4, relay.sent(Method.WARMUP_GET).size)
+        assertEquals(saved, vm.state.value.warmup.local)
+    }
+
+    @Test fun earlierWarmupSuccessKeepsRereadForLaterTimeout() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse() }, Warmup(false, false), localWarmup = Warmup(true, true))
+        var target = Warmup(true, true)
+        relay.on(Method.WARMUP_GET) { req ->
+            ProtocolJson.encodeToJsonElement(Warmup.serializer(), if (req.machine == "m-1") target else Warmup(false, false))
+        }
+        val weekly = CompletableDeferred<Unit>()
+        relay.on(Method.WARMUP_SET) { req ->
+            if (req.decode(WarmupSetRequest.serializer()).only == "weekly") {
+                weekly.await()
+                target = Warmup(false, true)
+                ProtocolJson.encodeToJsonElement(Warmup.serializer(), target)
+            } else {
+                // Saved on the machine, but the reply never arrives.
+                target = Warmup(false, false)
+                withTimeout(10) { awaitCancellation() }
+            }
+        }
+        vm.toggleWarmupWeekly()
+        vm.toggleWarmupFiveHour()
+        vm.closeUsage()
+        vm.openUsage()
+        val localReads = relay.sent(Method.WARMUP_GET).count { it.machine == "m-1" }
+        weekly.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(localReads + 1, relay.sent(Method.WARMUP_GET).count { it.machine == "m-1" })
+        assertEquals(Warmup(false, false), vm.state.value.warmup.local)
+    }
+
+    @Test fun timeoutWithDiscardedReadWaitsForNewerQueuedWrite() = runTest(dispatcher) {
+        val vm = panelWithPeer({ UsageResponse() }, Warmup(false, false))
+        val saved = Warmup(true, true)
+        relay.on(Method.WARMUP_SET) {
+            relay.respond(Method.WARMUP_GET, Warmup.serializer(), saved)
+            withTimeout(10) { awaitCancellation() }
+        }
+        vm.toggleWarmupWeekly()
+        vm.openUsage()
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.WARMUP_SET) {
+            gate.await()
+            throw RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        vm.toggleWarmupFiveHour()
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, relay.sent(Method.WARMUP_SET).size)
+        assertEquals(2, relay.sent(Method.WARMUP_GET).size)
+        gate.complete(Unit)
+        assertEquals(3, relay.sent(Method.WARMUP_GET).size)
+        assertEquals(saved, vm.state.value.warmup.local)
+    }
+
     @Test fun inFlightWarmupSetIsNotOverwrittenByLateReload() = runTest(dispatcher) {
         relay.respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))))
         relay.respond(
@@ -583,7 +797,7 @@ class WarmupTest {
         // Next toggle builds on confirmed weekly=true instead of sending weekly=false back to the agent.
         vm.toggleWarmupFiveHour()
         assertEquals(
-            WarmupSetRequest(weekly = true, fiveHour = true),
+            WarmupSetRequest(weekly = true, fiveHour = true, only = "fiveHour"),
             relay.sent(Method.WARMUP_SET).last().decode(WarmupSetRequest.serializer()),
         )
     }
@@ -657,7 +871,7 @@ class WarmupTest {
         relay.respond(Method.WARMUP_SET, Warmup.serializer(), Warmup(weekly = false, fiveHour = false, last = lastOk))
         vm2.toggleWarmupFiveHour()
         assertEquals(
-            WarmupSetRequest(weekly = false, fiveHour = false),
+            WarmupSetRequest(weekly = false, fiveHour = false, only = "fiveHour"),
             relay.sent(Method.WARMUP_SET).single().decode(WarmupSetRequest.serializer()),
         )
         assertFalse(vm2.state.value.warmup.clash)

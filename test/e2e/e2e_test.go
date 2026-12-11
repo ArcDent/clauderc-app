@@ -235,20 +235,28 @@ func TestPhoneDrivesAgentThroughRelay(t *testing.T) {
 	if res := p.try(protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "端到端测试消息"}); res.Error == nil {
 		t.Fatal("chat.send on the permission prompt succeeded")
 	}
-	if sent, err := os.ReadFile(keys); err != nil || bytes.Contains(sent, []byte("\r")) {
-		t.Fatalf("chat.send on the permission prompt pressed Enter: %q (%v)", sent, err)
+	p.call(protocol.MethodTermOpen, protocol.TermOpenRequest{SessionID: shortID})
+	// Tab does nothing in the fake. Its log entry acknowledges every earlier PTY byte.
+	drain := func(from int) []byte {
+		t.Helper()
+		p.call(protocol.MethodTermKey, protocol.TermKeyRequest{SessionID: shortID, Key: protocol.TermKeyTab})
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			sent, err := os.ReadFile(keys)
+			if err == nil && len(sent) > from && sent[len(sent)-1] == '\t' {
+				return sent[from:]
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("fake attach did not process Tab: %q (%v)", sent, err)
+			}
+		}
 	}
-
+	before := drain(0)
+	if bytes.Contains(before, []byte("\r")) {
+		t.Fatalf("chat.send on the permission prompt pressed Enter: %q", before)
+	}
 	p.call(protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: toolUseID, Decision: protocol.DecisionAllow})
-	// The answer returns before the fake attach records what it read from the PTY.
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		sent, err := os.ReadFile(keys)
-		if err == nil && bytes.HasSuffix(sent, []byte("\r")) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("allow did not press Enter: %q (%v)", sent, err)
-		}
+	if added := drain(len(before)); !bytes.Equal(added, []byte("\r\t")) {
+		t.Fatalf("allow did not press exactly one Enter before Tab: %q", added)
 	}
 
 	// Back on the input box once allowed.

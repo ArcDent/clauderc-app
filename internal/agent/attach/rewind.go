@@ -2,6 +2,7 @@ package attach
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -118,12 +119,22 @@ func rewindTitle(lines []string) int {
 func ParseRewindList(screen string) (RewindList, bool) {
 	var l RewindList
 	lines := rewindPanel(screen)
-	if !strings.Contains(strings.Join(lines, "\n"), "Enter to continue") {
+	// Claude Code 2.1.341 lowercases the hints. Exclude the footer from rows
+	// even when (current) has scrolled off the bottom.
+	footer := -1
+	for i, line := range slices.Backward(lines) {
+		hint := strings.TrimPrefix(strings.TrimSpace(line), "↑/↓ to navigate · ")
+		if strings.EqualFold(hint, "Enter to continue · Esc to cancel") {
+			footer = i
+			break
+		}
+	}
+	if footer < 0 {
 		return l, false
 	}
-	for i := 0; i < len(lines); i++ {
+	for i := 0; i < footer; i++ {
 		m := rewindRow.FindStringSubmatch(lines[i])
-		if m == nil || strings.HasPrefix(m[2], "Restore the code") || strings.HasPrefix(m[2], "Enter to continue") {
+		if m == nil || strings.HasPrefix(m[2], "Restore the code") {
 			continue
 		}
 		if more := rewindMore.FindStringSubmatch(m[2]); more != nil && m[1] != "❯ " {

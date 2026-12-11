@@ -23,8 +23,10 @@ type Dialog struct {
 // not read.
 var mcpDialogTitle = regexp.MustCompile(`^New MCP server found in this project: \S`)
 
-// dialogFooter starts the hint line under the options.
-const dialogFooter = "Enter to confirm"
+// Claude Code 2.1.341 lowercases the hints and uses Esc to reject for MCP.
+func dialogFooter(line string) bool {
+	return strings.EqualFold(line, "Enter to confirm · Esc to cancel") || strings.EqualFold(line, "Enter to confirm · Esc to reject") || strings.EqualFold(line, "Enter to confirm")
+}
 
 // dialogSpan is how many lines below its title the footer may be.
 const dialogSpan = 12
@@ -47,7 +49,7 @@ func ParseDialog(screen string) (Dialog, bool) {
 			switch {
 			case text == "":
 				continue
-			case strings.HasPrefix(text, dialogFooter):
+			case dialogFooter(text):
 				if len(d.Options) >= 2 && d.Cursor >= 0 {
 					return d, true
 				}

@@ -22,6 +22,12 @@ const (
 	UsageFailed UsageStale = "failed"
 )
 
+// UsageGetRequest asks for the machine's current usage.
+type UsageGetRequest struct {
+	// Fresh bypasses the one-minute cache and reads usage again.
+	Fresh bool `json:"fresh,omitempty"`
+}
+
 // UsageResponse answers usage.get: the 5-hour and weekly limits of the
 // Claude subscription the machine is logged in with.
 type UsageResponse struct {
@@ -57,10 +63,12 @@ type Warmup struct {
 	Last     *WarmupResult `json:"last,omitempty"` // absent before the first attempt
 }
 
-// WarmupSetRequest sets both switches with warmup.set.
+// WarmupSetRequest changes the warmup switches with warmup.set.
 type WarmupSetRequest struct {
 	Weekly   bool `json:"weekly"`   // warm up after the weekly limit resets
 	FiveHour bool `json:"fiveHour"` // warm up when the 5-hour window expires
+	// Only selects "weekly" or "fiveHour"; omit it to set both switches.
+	Only string `json:"only,omitempty"`
 }
 
 // WarmupOutcome is the result of a warmup attempt.

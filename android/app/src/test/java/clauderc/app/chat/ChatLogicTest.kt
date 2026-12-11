@@ -523,6 +523,16 @@ class ChatLogicTest {
         assertTrue(withTimeout(1_000) { vm.messages.first() }.contains("已经变了"))
     }
 
+    @Test fun unrecognizedScreenShowsTerminalHintAndKeepsPendingQuestion() = runTest(dispatcher) {
+        val vm = viewModel()
+        val question = Pending("toolu_01C", PendingKind.QUESTION, questions = listOf(Question("颜色", options = listOf(Option("红"), Option("绿")))))
+        relay.event(Method.CHAT_PENDING, "m-1", ChatPendingEvent.serializer(), ChatPendingEvent("s-need", question))
+        relay.fail(Method.CHAT_ANSWER, ErrorCode.SCREEN_UNRECOGNIZED, "")
+        vm.answerQuestions(question.toolUseId, listOf(Answer(selected = listOf(0))))
+        assertEquals("认不出电脑上的界面，请在终端视图里处理", withTimeout(1_000) { vm.messages.first() })
+        assertEquals(question, vm.state.value.pending)
+    }
+
     @Test fun cutAnswerPreservesAgentReason() = runTest(dispatcher) {
         val reason = "回答到一半，电脑上的题目变了，已按 Esc 退出这次提问"
         relay.fail(Method.CHAT_ANSWER, ErrorCode.PENDING_CHANGED, reason)

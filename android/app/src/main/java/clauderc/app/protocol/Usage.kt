@@ -18,6 +18,9 @@ enum class UsageStale {
     @SerialName("failed") Failed,
 }
 
+@Serializable
+data class UsageGetRequest(val fresh: Boolean? = null)
+
 /** The 5-hour and weekly limits of the machine's Claude login; nothing to show unless [available]. */
 @Serializable
 data class UsageResponse(
@@ -52,9 +55,9 @@ data class Warmup(
     val last: WarmupResult? = null,
 )
 
-/** warmup.set: sets both warmup switches together. */
+/** Older agents ignore [only] and apply both switches. */
 @Serializable
-data class WarmupSetRequest(val weekly: Boolean, val fiveHour: Boolean)
+data class WarmupSetRequest(val weekly: Boolean, val fiveHour: Boolean, val only: String? = null)
 
 /** Result of a warmup attempt; skipped means the new window already has usage. */
 @Serializable

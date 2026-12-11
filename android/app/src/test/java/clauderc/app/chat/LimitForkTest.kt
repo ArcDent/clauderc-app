@@ -15,6 +15,7 @@ import clauderc.app.protocol.ErrorCode
 import clauderc.app.protocol.Limit
 import clauderc.app.protocol.MachinesListResponse
 import clauderc.app.protocol.Method
+import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionCreateRequest
 import clauderc.app.protocol.SessionCreateResponse
 import clauderc.app.protocol.SessionList
@@ -364,6 +365,156 @@ class LimitForkTest {
         // Neither save reached the agent: the switch goes back to off.
         assertNull(vm.state.value.limit?.autoResume)
         assertEquals("保存失败", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun reopenedAutoResumeRollsBackToOldPageSuccess() = reopenedResumeFailure(newerPush = false)
+    @Test fun reopenedAutoResumeRollsBackToNewerPush() = reopenedResumeFailure(newerPush = true)
+    @Test fun reopenedAutoResumeIgnoresOldReceiptAfterNewerPush() = reopenedResumeFailure(newerPush = true, pushFirst = true)
+
+    private fun reopenedResumeFailure(newerPush: Boolean, pushFirst: Boolean = false) = runTest(dispatcher) {
+        val shared = ChatCache()
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val saved = limit.copy(autoResume = AutoResume("继续", resets.plusSeconds(60)))
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            first.await()
+            ProtocolJson.encodeToJsonElement(ChatAutoResumeResponse.serializer(), ChatAutoResumeResponse(saved))
+        }
+        val store = ViewModelStore()
+        pageIn(store, shared).setAutoResume(true)
+        store.clear()
+        val vm = viewModel(shared)
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            second.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        vm.typedResume("新文字")
+        vm.setAutoResume(true)
+        val latest = if (newerPush) saved.copy(autoResume = AutoResume("另一台设备的文字", resets.plusSeconds(60))) else saved
+        val push = { relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", limit = latest, rev = 2)) }
+        if (newerPush && pushFirst) push()
+        first.complete(Unit)
+        if (newerPush && !pushFirst) push()
+        assertEquals("新文字", vm.state.value.limit?.autoResume?.text)
+        second.complete(Unit)
+        assertEquals(latest, vm.state.value.limit)
+    }
+
+    @Test fun rejectedAutoResumeOnReopenedPageRollsBackToItsOwnRead() = runTest(dispatcher) {
+        val cache = ChatCache()
+        val store = ViewModelStore()
+        relay.on(Method.CHAT_AUTO_RESUME) { withTimeout(10) { awaitCancellation() } }
+        pageIn(store, cache).setAutoResume(true)
+        store.clear()
+
+        val read = limit.copy(autoResume = AutoResume("接着改测试", resets.plusSeconds(60)))
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(limit = read))
+        val reopened = viewModel(cache)
+        relay.fail(Method.CHAT_AUTO_RESUME, ErrorCode.INTERNAL, "保存失败")
+        reopened.setAutoResume(false)
+        assertNull(reopened.state.value.limit?.autoResume)
+        testScheduler.advanceUntilIdle()
+        assertEquals("保存失败", withTimeout(1_000) { reopened.messages.first() })
+        assertEquals(read, reopened.state.value.limit)
+    }
+
+    @Test fun clearingDraftAfterDeferredFailureRestoresSwitchAndReportsOriginalReason() = runTest(dispatcher) {
+        val vm = viewModel()
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "会话没有停在用量限额上")
+        }
+        vm.setAutoResume(true)
+        vm.typedResume("接着改测试")
+        gate.complete(Unit)
+        assertEquals("继续", vm.state.value.limit?.autoResume?.text)
+        vm.typedResume("")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, relay.sent(Method.CHAT_AUTO_RESUME).size)
+        assertNull(vm.state.value.limit?.autoResume)
+        assertEquals("", vm.state.value.resumeText)
+        assertEquals("会话没有停在用量限额上", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun failedAutoResumeOffShowsTheTextTheAgentWillSend() = failedAutoResumeOff(edited = false)
+    @Test fun failedAutoResumeOffKeepsTheUsersEdit() = failedAutoResumeOff(edited = true)
+
+    private fun failedAutoResumeOff(edited: Boolean) = runTest(dispatcher) {
+        val on = limit.copy(autoResume = AutoResume("继续测试", resets.plusSeconds(60)))
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(state = SessionState.Idle, limit = on))
+        val vm = viewModel()
+        assertEquals("继续测试", vm.state.value.resumeText)
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        if (edited) vm.typedResume("改过的文字")
+        vm.setAutoResume(false)
+        val changed = limit.copy(autoResume = AutoResume("只生成报告", resets.plusSeconds(60)))
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", limit = changed, rev = 2))
+        assertNull(vm.state.value.limit?.autoResume)
+        gate.complete(Unit)
+        assertEquals(changed, vm.state.value.limit)
+        assertEquals(if (edited) "改过的文字" else "只生成报告", vm.state.value.resumeText)
+    }
+
+    @Test fun clearingDraftAfterDeferredFailureUsesLatestConfirmedPush() = runTest(dispatcher) {
+        val vm = viewModel()
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        vm.setAutoResume(true)
+        vm.typedResume("接着改测试")
+        gate.complete(Unit)
+        val saved = limit.copy(autoResume = AutoResume("另一台设备的文字", resets.plusSeconds(60)))
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", limit = saved, rev = 2))
+        assertEquals("接着改测试", vm.state.value.resumeText)
+        vm.typedResume("")
+        assertEquals(saved, vm.state.value.limit)
+        assertEquals("", vm.state.value.resumeText)
+        assertEquals("保存失败", withTimeout(1_000) { vm.messages.first() })
+    }
+
+    @Test fun savedEditDiscardsDeferredFailureBeforeDraftIsCleared() = runTest(dispatcher) {
+        val notices = mutableListOf<String>()
+        val vm = viewModel(onNotice = { notices += it })
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            gate.await()
+            throw clauderc.app.net.RemoteException(ErrorCode.INTERNAL, "保存失败")
+        }
+        vm.setAutoResume(true)
+        vm.typedResume("接着改测试")
+        gate.complete(Unit)
+        answerAutoResume("接着改测试")
+        advanceTimeBy(DRAFT_SAVE_MILLIS + 1)
+        vm.setForeground(false)
+        vm.typedResume("")
+        assertEquals("接着改测试", vm.state.value.limit?.autoResume?.text)
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test fun oldLimitSuccessCannotChangeRollbackForNewResetTime() = runTest(dispatcher) {
+        val vm = viewModel()
+        val gate = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_AUTO_RESUME) {
+            gate.await()
+            val saved = limit.copy(autoResume = AutoResume("继续", resets.plusSeconds(60)))
+            ProtocolJson.encodeToJsonElement(ChatAutoResumeResponse.serializer(), ChatAutoResumeResponse(saved))
+        }
+        vm.setAutoResume(true)
+        val later = limit.copy(resetsAt = resets.plusSeconds(86400))
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", SessionState.Idle, limit = later))
+        relay.fail(Method.CHAT_AUTO_RESUME, ErrorCode.INTERNAL, "保存失败")
+        vm.setAutoResume(true)
+        assertEquals("继续", vm.state.value.limit?.autoResume?.text)
+        gate.complete(Unit)
+        assertEquals("保存失败", withTimeout(1_000) { vm.messages.first() })
+        assertEquals(later, vm.state.value.limit)
     }
 
     @Test fun autoResumeFailureWhilePausedOnBackStackReportsViaNoticeAndRollsBack() = runTest(dispatcher) {

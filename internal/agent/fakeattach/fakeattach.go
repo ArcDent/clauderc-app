@@ -217,11 +217,13 @@ func run() error {
 	for {
 		n, err := os.Stdin.Read(buf)
 		if n > 0 {
+			// A logged delimiter confirms that all preceding keys have been handled.
+			feedErr, done := in.feed(buf[:n])
 			if _, werr := log.Write(buf[:n]); werr != nil {
 				return werr
 			}
-			if err, done := in.feed(buf[:n]); err != nil || done {
-				return err
+			if feedErr != nil || done {
+				return feedErr
 			}
 		}
 		if err != nil {

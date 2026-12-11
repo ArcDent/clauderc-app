@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "kind": "res",
+  "id": "r-017",
+  "method": "chat.answer",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "error": {"code": "screenUnrecognized", "message": "认不出电脑上的界面，请在终端视图里处理"}
+}

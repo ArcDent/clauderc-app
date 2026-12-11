@@ -141,6 +141,13 @@ func (h *Handler) Methods() []protocol.Method {
 func (h *Handler) Handle(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	switch req.Method {
 	case protocol.MethodUsageGet:
+		var body protocol.UsageGetRequest
+		if len(req.Body) != 0 && json.Unmarshal(req.Body, &body) != nil {
+			return agent.Fail(req, protocol.CodeInvalidParams, agent.BadRequestMessage)
+		}
+		if body.Fresh {
+			return agent.Reply(req, h.get(ctx, true))
+		}
 		return agent.Reply(req, h.Get(ctx))
 	case protocol.MethodWarmupGet:
 		h.mu.Lock()

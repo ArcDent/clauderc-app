@@ -141,7 +141,7 @@ var bodyCases = []bodyCase{
 	{protocol.MethodDirsRecent, "dirs.recent", protocol.KindResponse, func() any { return &protocol.DirsRecentResponse{} }, `{"dirs":["/p/x","/p/y"]}`},
 
 	// Plan usage.
-	{protocol.MethodUsageGet, "usage.get", protocol.KindRequest, func() any { return &protocol.Empty{} }, `{}`},
+	{protocol.MethodUsageGet, "usage.get", protocol.KindRequest, func() any { return &protocol.UsageGetRequest{} }, `{}`},
 	{protocol.MethodUsageGet, "usage.get", protocol.KindResponse, func() any { return &protocol.UsageResponse{} },
 		`{"available":true,"fiveHour":{"utilization":12.5,"resetsAt":"2026-11-14T22:00:00Z"},"sevenDay":{"utilization":30},"fetchedAt":"2026-11-14T18:00:00Z","stale":"expired","account":{"id":"e2c7394a-8e6f-4fb2-9b73-fba621c057ab","email":"lin@example.com","plan":"Max 5x"}}`},
 
@@ -304,6 +304,7 @@ var errorCodes = map[protocol.ErrorCode]string{
 	protocol.CodeNotFound:              "notFound",
 	protocol.CodeSessionRunning:        "sessionRunning",
 	protocol.CodePendingChanged:        "pendingChanged",
+	protocol.CodeScreenUnrecognized:    "screenUnrecognized",
 	protocol.CodeNotDelivered:          "notDelivered",
 	protocol.CodeDirNotFound:           "dirNotFound",
 	protocol.CodeNotTrusted:            "notTrusted",

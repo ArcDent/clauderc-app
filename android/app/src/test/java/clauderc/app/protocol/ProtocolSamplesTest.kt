@@ -77,7 +77,7 @@ class ProtocolSamplesTest {
         "profile.forget.res" to Empty.serializer(),
         "dirs.recent.req" to Empty.serializer(),
         "dirs.recent.res" to DirsRecentResponse.serializer(),
-        "usage.get.req" to Empty.serializer(),
+        "usage.get.req" to UsageGetRequest.serializer(),
         "usage.get.res" to UsageResponse.serializer(),
         "warmup.get.req" to Empty.serializer(),
         "warmup.get.res" to Warmup.serializer(),

@@ -22,6 +22,11 @@ import (
 
 var warmupTimeout = 2 * time.Minute
 
+// Tests use warmupDeadline to expire the timeout after the child process is ready.
+var warmupDeadline = func(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, warmupTimeout)
+}
+
 const warmupRefreshInterval = 15 * time.Minute
 
 type warmupTrigger struct {
@@ -70,7 +75,18 @@ func (h *Handler) setWarmup(ctx context.Context, req protocol.Envelope) protocol
 	if json.Unmarshal(req.Body, &body) != nil {
 		return agent.Fail(req, protocol.CodeInvalidParams, agent.BadRequestMessage)
 	}
-	if body.Weekly || body.FiveHour {
+	var weekly, fiveHour bool
+	switch body.Only {
+	case "":
+		weekly, fiveHour = true, true
+	case "weekly":
+		weekly = true
+	case "fiveHour":
+		fiveHour = true
+	default:
+		return agent.Fail(req, protocol.CodeInvalidParams, agent.BadRequestMessage)
+	}
+	if weekly && body.Weekly || fiveHour && body.FiveHour {
 		cred, err := h.opts.Credential(ctx)
 		if err != nil || (len(cred.Scopes) > 0 && !slices.Contains(cred.Scopes, "user:profile")) {
 			return agent.Fail(req, protocol.CodeInvalidParams, "目标机没有登录 Claude 账号，不能预热")
@@ -79,7 +95,12 @@ func (h *Handler) setWarmup(ctx context.Context, req protocol.Envelope) protocol
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	next := h.warmup
-	next.Weekly, next.FiveHour = body.Weekly, body.FiveHour
+	if weekly {
+		next.Weekly = body.Weekly
+	}
+	if fiveHour {
+		next.FiveHour = body.FiveHour
+	}
 	if err := h.saveWarmup(next); err != nil {
 		h.opts.Logger.Warn("warm-up settings could not be saved")
 		return agent.Fail(req, protocol.CodeInternal, "保存设定失败，请在目标机上查看日志")
@@ -315,7 +336,7 @@ func (h *Handler) sendWarmup(ctx context.Context, trigger warmupTrigger) ([]byte
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		return nil, protocol.WarmupError, false
 	}
-	runCtx, cancel := context.WithTimeout(ctx, warmupTimeout)
+	runCtx, cancel := warmupDeadline(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, h.opts.ClaudePath, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
 		"--setting-sources", "project,local", "--settings", path, "--output-format", "stream-json", "--verbose", "--", "你好")

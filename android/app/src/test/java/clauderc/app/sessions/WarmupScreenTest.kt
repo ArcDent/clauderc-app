@@ -1,10 +1,13 @@
 package clauderc.app.sessions
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -12,10 +15,12 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.UiStyle
 import clauderc.app.protocol.Account
@@ -26,6 +31,7 @@ import clauderc.app.protocol.WarmupOutcome
 import clauderc.app.protocol.WarmupResult
 import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
+import clauderc.app.ui.components.AccountMetaRow
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.WarmupUiState
 import clauderc.app.ui.theme.Clauderc
@@ -33,6 +39,7 @@ import clauderc.app.ui.theme.ClaudercTheme
 import java.time.Instant
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -86,11 +93,31 @@ class WarmupScreenTest {
         compose.onNodeWithTag("warmupSwitchFiveHour").performClick()
         assertEquals(listOf("weekly", "fiveHour"), toggled)
 
+        usage = usage.copy(account = account.copy(plan = null))
+        compose.onNodeWithText(account.email).assertIsDisplayed()
+        compose.onNodeWithText("Max 5x").assertDoesNotExist()
+        compose.onNodeWithTag("usageAccountRow").onChildren().assertCountEquals(2)
+        compose.onNodeWithTag("warmupSwitchWeekly").assertIsDisplayed()
+        compose.onNodeWithTag("warmupSwitchFiveHour").assertIsDisplayed()
+
         // When account is absent, neither the account row nor warmup controls are shown.
         usage = usage.copy(account = null)
         compose.waitForIdle()
         compose.onNodeWithTag("usageAccountRow").assertDoesNotExist()
         compose.onNodeWithTag("warmupControls").assertDoesNotExist()
+    }
+
+    @Test fun narrowAccountRowKeepsBothEmailAndLongPlanVisible() {
+        val plan = "Very long plan name ".repeat(8)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+                AccountMetaRow(account.copy(plan = plan), Modifier.width(210.dp))
+            }
+        }
+        for (text in listOf(account.email, plan)) {
+            val tag = compose.onNodeWithText(text).assertIsDisplayed()
+            assertTrue(tag.fetchSemanticsNode().boundsInRoot.width > 0f)
+        }
     }
 
     @Test fun inkStatusPanelShowsPeerLockWithoutBorrowingLocalLast() {
