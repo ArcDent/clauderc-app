@@ -83,6 +83,10 @@ const (
 	// CodePendingChanged: chat.answer named a tool_use id that is no longer
 	// the session's current pending prompt; no keys were sent.
 	CodePendingChanged ErrorCode = "pendingChanged"
+	// CodeScreenUnrecognized: the pending id is unchanged but the target could
+	// not recognize the question or dialog on screen. No further keys are sent;
+	// earlier keys in the same answer may already have taken effect.
+	CodeScreenUnrecognized ErrorCode = "screenUnrecognized"
 	// CodeNotDelivered: the message did not show up in the transcript in time.
 	CodeNotDelivered ErrorCode = "notDelivered"
 	// CodeDirNotFound: the given directory does not exist.

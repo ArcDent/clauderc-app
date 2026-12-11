@@ -74,6 +74,7 @@ object ErrorCode {
     const val NOT_FOUND = "notFound"
     const val SESSION_RUNNING = "sessionRunning"
     const val PENDING_CHANGED = "pendingChanged"
+    const val SCREEN_UNRECOGNIZED = "screenUnrecognized"
     const val NOT_DELIVERED = "notDelivered"
     const val DIR_NOT_FOUND = "dirNotFound"
     const val NOT_TRUSTED = "notTrusted"
