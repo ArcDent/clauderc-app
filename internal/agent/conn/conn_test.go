@@ -335,11 +335,19 @@ func TestReconnectAfterDrop(t *testing.T) {
 	r := startRelay(t)
 	e := runConn(t, r, nil)
 	eventually(t, "machine online", func() bool { return r.online("m-1") })
+	eventually(t, "initial connection cleanup", func() bool {
+		_, n := e.snapshot()
+		return n >= 1
+	})
 	_, before := e.snapshot()
 
 	r.cut()
 	eventually(t, "the agent to dial again", func() bool { return len(r.dialTimes()) >= 2 })
 	eventually(t, "machine online again", func() bool { return r.online("m-1") })
+	eventually(t, "drop and reconnect cleanup", func() bool {
+		_, after := e.snapshot()
+		return after >= before+2
+	})
 	if _, after := e.snapshot(); after < before+2 {
 		t.Errorf("AllClientsGone ran %d more times, want at least 2 (drop and reconnect)", after-before)
 	}

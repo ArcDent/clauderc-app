@@ -252,7 +252,8 @@ class SettingsTest {
         waitFor("主题色")
         pick("深色")
         compose.onNodeWithContentDescription("绿色").performClick()
-        compose.waitForIdle()
+        waitForSelection(hasContentDescription("绿色"))
+        assertEquals(AccentChoice.Green, runBlocking { theme.appearance.first().accent })
 
         compose.activityRule.scenario.recreate()
         waitFor("深浅色")

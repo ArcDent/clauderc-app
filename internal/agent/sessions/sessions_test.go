@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -79,6 +80,9 @@ func (f *fixture) nextEvents(t *testing.T, clients ...string) map[string]protoco
 		case e := <-f.events:
 			if e.Kind != protocol.KindEvent || e.Method != protocol.EventSessionsChanged {
 				t.Fatalf("unexpected push %+v", e)
+			}
+			if !slices.Contains(clients, e.Client) {
+				t.Fatalf("unexpected event for %q, want %v", e.Client, clients)
 			}
 			var list protocol.SessionList
 			if err := json.Unmarshal(e.Body, &list); err != nil {
@@ -706,29 +710,27 @@ func TestResubscribeBeforeChangeStillPushesWithRev(t *testing.T) {
 	writeAgents("idle", "blocked")
 
 	events := make(chan protocol.Envelope, 64)
-	var gateMu sync.Mutex
-	var holdOnce bool
+	type secondSubscribe struct{}
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
 	h := sessions.New(sessions.Options{
 		Source:   discovery.Source{ClaudePath: fakeclaude.Path(), ClaudeDir: sample},
 		Push:     agent.PusherFunc(func(e protocol.Envelope) { events <- e }),
 		Interval: 200 * time.Millisecond,
-		Dialog: func(_ context.Context, id string) bool {
-			gateMu.Lock()
-			hold := holdOnce
-			if hold {
-				holdOnce = false
-			}
-			gateMu.Unlock()
-			if hold {
+		Dialog: func(ctx context.Context, id string) bool {
+			if ctx.Value(secondSubscribe{}) == true {
 				close(entered)
-				<-release
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
 			}
 			return false
 		},
 	})
 	t.Cleanup(h.Close)
+	t.Cleanup(resume)
 
 	res1 := h.Handle(context.Background(), request("r1", "c1", protocol.MethodSessionsSubscribe))
 	if res1.Error != nil {
@@ -743,12 +745,10 @@ func TestResubscribeBeforeChangeStillPushesWithRev(t *testing.T) {
 	}
 
 	// Pause c2's subscribe after it read the old idle state.
-	gateMu.Lock()
-	holdOnce = true
-	gateMu.Unlock()
+	ctx := context.WithValue(t.Context(), secondSubscribe{}, true)
 	sub2Ch := make(chan protocol.Envelope, 1)
 	go func() {
-		sub2Ch <- h.Handle(context.Background(), request("r2", "c2", protocol.MethodSessionsSubscribe))
+		sub2Ch <- h.Handle(ctx, request("r2", "c2", protocol.MethodSessionsSubscribe))
 	}()
 	select {
 	case <-entered:
@@ -778,7 +778,7 @@ func TestResubscribeBeforeChangeStillPushesWithRev(t *testing.T) {
 
 	// Release c2's stale subscribe: its reply carries a rev older than pushed.Rev,
 	// and because it differed from h.last, the next poll still pushes working to c2.
-	close(release)
+	resume()
 	res2 := <-sub2Ch
 	if res2.Error != nil {
 		t.Fatalf("c2 subscribe: %+v", res2.Error)

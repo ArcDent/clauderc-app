@@ -76,6 +76,9 @@ func TestMachineStatusBroadcast(t *testing.T) {
 	r.pairDevice(t, "d-1", "tok-1")
 	r.pairDevice(t, "d-2", "tok-2")
 	phones := []*wsClient{r.phone(t, "tok-1"), r.phone(t, "tok-2")}
+	for _, p := range phones {
+		listMachines(t, p) // The upgrade alone does not confirm registration.
+	}
 
 	c, status := r.dial(t, agentQuery, enrollKey)
 	if status != http.StatusSwitchingProtocols {
