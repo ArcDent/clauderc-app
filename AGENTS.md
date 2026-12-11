@@ -70,7 +70,7 @@ APK=release scripts/build.sh 1.0.0   # 签名的正式版 APK，签名配置放�
 
 - 中转服务器镜像推到 `ghcr.io/<仓库所有者>/clauderc-relay`，带 amd64 和 arm64，正式版另打 `1.2` 和 `latest` 标签
 - 8 个二进制、APK、`compose.yaml` 和 `SHA256SUMS` 上传到同名的 GitHub Release，预发布版标成预发布
-- npm 包按先平台包、后主包的顺序发布，预发布版用 `next` 标签，已发布过的版本跳过
+- npm 包按先平台包、后主包的顺序发布，每个包等到 registry 上查得到、内容和本次构建一致才发下一个，预发布版用 `next` 标签；已发布过且内容一致的版本跳过，内容不同就停止
 
 `scripts/publish-release.sh` 上传附件。新发版先建草稿，草稿重跑时重新上传本次构建的附件，核对齐全且摘要一致后才公开。已公开的 Release 重跑只补缺少的附件，发现任何同名附件内容不同时停止，不上传或删除任何附件。
 
@@ -100,6 +100,7 @@ Android 单元测试跑在 JVM 和 Robolectric 上，不需要模拟器。协议
 ```sh
 gofmt -l .        # 必须没有输出
 go vet ./...
+go vet -tags e2e ./...   # 真实回归只编译不运行
 go test ./...
 (cd android && ./gradlew testDebugUnitTest assembleDebug)
 ```
