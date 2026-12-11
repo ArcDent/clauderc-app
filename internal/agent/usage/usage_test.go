@@ -3,6 +3,7 @@ package usage
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"clauderc/internal/agent"
 	"clauderc/internal/protocol"
 )
 
@@ -293,5 +295,27 @@ func TestReadCredential(t *testing.T) {
 	}
 	if _, err := ReadCredential(context.Background(), dir, noKeychain); err == nil || strings.Contains(err.Error(), token) {
 		t.Errorf("broken file: err = %v", err)
+	}
+}
+
+func TestUsageGetFresh(t *testing.T) {
+	f := newWarmupFixture(t)
+	for _, tc := range []struct {
+		body  string
+		used  float64
+		reads int32
+	}{
+		{"", 10, 1}, {`{}`, 10, 1}, {`{"fresh":false}`, 10, 1}, {`{"fresh":true}`, 20, 2}, {`{}`, 20, 2},
+	} {
+		res := f.h.Handle(t.Context(), warmupRequest(protocol.MethodUsageGet, tc.body))
+		var got protocol.UsageResponse
+		if res.Error != nil || json.Unmarshal(res.Body, &got) != nil || got.FiveHour == nil || got.FiveHour.Utilization != tc.used || f.hits.Load() != tc.reads {
+			t.Fatalf("usage.get %q: %s, %v, %d reads", tc.body, res.Body, res.Error, f.hits.Load())
+		}
+		f.usage(20, f.reset, f.next)
+	}
+	res := f.h.Handle(t.Context(), warmupRequest(protocol.MethodUsageGet, `{"fresh":`))
+	if res.Error == nil || res.Error.Code != protocol.CodeInvalidParams || res.Error.Message != agent.BadRequestMessage {
+		t.Fatalf("malformed usage.get: %v", res.Error)
 	}
 }

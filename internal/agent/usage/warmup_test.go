@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"clauderc/internal/agent"
 	"clauderc/internal/agent/config"
 	"clauderc/internal/protocol"
 )
@@ -57,6 +58,7 @@ func TestWarmupClaudeProcess(t *testing.T) {
 		return
 	}
 	if os.Getenv("CLAUDERC_WARMUP_CHILD") == "1" {
+		_ = os.WriteFile(filepath.Join(dir, "child.group"), []byte(strconv.Itoa(syscall.Getpgrp())), 0o600)
 		_ = os.WriteFile(filepath.Join(dir, "child.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 		for {
 			_ = os.WriteFile(filepath.Join(dir, "heartbeat"), []byte(strconv.FormatInt(time.Now().UnixNano(), 10)), 0o600)
@@ -421,34 +423,62 @@ func TestWarmupLearnsUnknownReset(t *testing.T) {
 	}
 }
 
+type manualWarmupDeadline struct{ context.Context }
+
+// A deadline reports DeadlineExceeded through Err, not just through Cause.
+func (d manualWarmupDeadline) Err() error { return context.Cause(d.Context) }
+
 func TestWarmupTimeoutKillsProcessGroup(t *testing.T) {
-	was := warmupTimeout
-	// Both fake processes must start and write a heartbeat before the timeout.
-	warmupTimeout = 3 * time.Second
-	t.Cleanup(func() { warmupTimeout = was })
+	was := warmupDeadline
+	expire := make(chan context.CancelCauseFunc, 1)
+	warmupDeadline = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		run, cancel := context.WithCancelCause(ctx)
+		expire <- cancel
+		return manualWarmupDeadline{run}, func() { cancel(nil) }
+	}
+	t.Cleanup(func() { warmupDeadline = was })
 	f := newWarmupFixture(t)
 	writeAccount(t, filepath.Join(f.fakeDir, "mode"), "hang")
 	f.h.Get(context.Background())
 	f.set(t, false, true)
 	f.usage(0, f.next, f.next.Add(7*24*time.Hour))
-	last := f.due(t)
+	f.now.Store(f.reset.Add(time.Minute + time.Second).UnixNano())
+	var pid int
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		child, _ := os.ReadFile(filepath.Join(f.fakeDir, "child.pid"))
+		beat, _ := os.ReadFile(filepath.Join(f.fakeDir, "heartbeat"))
+		pid, _ = strconv.Atoi(string(child))
+		if pid > 0 && len(beat) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("fake child did not publish its pid and first heartbeat")
+		}
+	}
+	select {
+	case cancel := <-expire:
+		cancel(context.DeadlineExceeded)
+	default:
+		t.Fatal("child started without a controllable deadline")
+	}
+	last := f.waitLast(t)
 	if last.Outcome != protocol.WarmupFailed || last.Failure != protocol.WarmupTimeout {
 		t.Fatalf("last = %+v", last)
 	}
-	pidBytes, err := os.ReadFile(filepath.Join(f.fakeDir, "child.pid"))
-	if err != nil {
-		t.Fatal("fake child never started:", err)
-	}
-	pid, _ := strconv.Atoi(string(pidBytes))
-	heartbeat, err := os.ReadFile(filepath.Join(f.fakeDir, "heartbeat"))
+	// Read the saved group ID even if the OS has already reaped the child.
+	groupBytes, err := os.ReadFile(filepath.Join(f.fakeDir, "child.group"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(60 * time.Millisecond)
-	after, _ := os.ReadFile(filepath.Join(f.fakeDir, "heartbeat"))
-	if string(heartbeat) != string(after) {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-		t.Fatal("timeout left a child in the process group running")
+	group, err := strconv.Atoi(string(groupBytes))
+	if err != nil || group <= 0 {
+		t.Fatalf("invalid child process group %q", groupBytes)
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(-group, 0) != syscall.ESRCH; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatal("timeout left a child in the process group running")
+		}
 	}
 	if !strings.Contains(f.logs.text(), "warm-up failed") || !strings.Contains(f.logs.text(), "failure=timeout") {
 		t.Fatal("timeout log missing")
@@ -562,7 +592,7 @@ func TestWarmupRequiresLoginOnlyWhenEnabling(t *testing.T) {
 	f := newWarmupFixture(t)
 	f.set(t, true, true)
 	f.loggedOut.Store(true)
-	for _, body := range []string{`{"weekly":true}`, `{"fiveHour":true}`} {
+	for _, body := range []string{`{"weekly":true}`, `{"fiveHour":true}`, `{"weekly":true,"only":"weekly"}`, `{"fiveHour":true,"only":"fiveHour"}`} {
 		res := f.h.Handle(context.Background(), warmupRequest(protocol.MethodWarmupSet, body))
 		if res.Error == nil || res.Error.Code != protocol.CodeInvalidParams || res.Error.Message != "目标机没有登录 Claude 账号，不能预热" {
 			t.Fatalf("set without login = %+v", res.Error)
@@ -582,5 +612,29 @@ func TestWarmupSetSaveFailureKeepsPreviousSwitches(t *testing.T) {
 	}
 	if got := f.get(t); got.Weekly || got.FiveHour {
 		t.Fatalf("unsaved switches took effect: %+v", got)
+	}
+}
+
+func TestWarmupSetOnly(t *testing.T) {
+	f := newWarmupFixture(t)
+	for _, tc := range []struct {
+		body      string
+		want      protocol.Warmup
+		loggedOut bool
+	}{
+		{`{"weekly":true,"fiveHour":true,"only":""}`, protocol.Warmup{Weekly: true, FiveHour: true}, false},
+		{`{"weekly":false,"fiveHour":false,"only":"fiveHour"}`, protocol.Warmup{Weekly: true}, true},
+		{`{"weekly":false,"fiveHour":true,"only":"weekly"}`, protocol.Warmup{}, true},
+	} {
+		f.loggedOut.Store(tc.loggedOut)
+		res := f.h.Handle(t.Context(), warmupRequest(protocol.MethodWarmupSet, tc.body))
+		var got protocol.Warmup
+		if res.Error != nil || json.Unmarshal(res.Body, &got) != nil || got != tc.want || f.get(t) != tc.want {
+			t.Fatalf("set %s: %s, %v; want %+v", tc.body, res.Body, res.Error, tc.want)
+		}
+	}
+	res := f.h.Handle(t.Context(), warmupRequest(protocol.MethodWarmupSet, `{"only":"daily"}`))
+	if res.Error == nil || res.Error.Code != protocol.CodeInvalidParams || res.Error.Message != agent.BadRequestMessage {
+		t.Fatalf("invalid selector: %v", res.Error)
 	}
 }

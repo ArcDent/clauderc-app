@@ -31,6 +31,7 @@ import clauderc.app.protocol.Session
 import clauderc.app.protocol.SessionIdRequest
 import clauderc.app.protocol.SessionList
 import clauderc.app.protocol.SessionState
+import clauderc.app.protocol.UsageGetRequest
 import clauderc.app.protocol.UsageResponse
 import clauderc.app.protocol.Warmup
 import clauderc.app.protocol.WarmupSetRequest
@@ -341,12 +342,15 @@ class SessionsViewModel(
         data object Failed : PeerWarmupCheck
     }
 
-    private data class WarmupOp(val seq: Long, val weekly: Boolean, val fiveHour: Boolean)
+    private data class WarmupOp(val seq: Long, val weekly: Boolean, val fiveHour: Boolean, val only: String)
     private val warmupOps = Channel<WarmupOp>(Channel.UNLIMITED)
+    private val latestWarmupSeqBySwitch = mutableMapOf<String, Long>()
     private var warmupSeq = 0L
     private var warmupSettled = 0L
     /** Last local Warmup confirmed by the agent (from warmup.get or any succeeded warmup.set). */
     private var confirmedWarmup: Warmup? = null
+    private var warmupReadDiscarded = false
+    private var warmupWriteUnknown = false
     private var warmupLoadState = WarmupLoadState.Idle
     private var warmupLoadGen = 0L
     private var warmupLoadJob: Job? = null
@@ -423,23 +427,35 @@ class SessionsViewModel(
         loadUsage()
         viewModelScope.launch {
             for (op in warmupOps) {
-                if (op.seq != warmupSeq) continue
+                // A newer edit to the other switch no longer replaces this write.
+                if (op.seq != latestWarmupSeqBySwitch[op.only]) continue
                 try {
                     val res = relay.call(
-                        Method.WARMUP_SET, machineId, WarmupSetRequest(op.weekly, op.fiveHour),
+                        Method.WARMUP_SET, machineId, WarmupSetRequest(op.weekly, op.fiveHour, only = op.only),
                         WarmupSetRequest.serializer(), Warmup.serializer(),
                     )
+                    warmupWriteUnknown = false
                     confirmedWarmup = res
                     if (op.seq == warmupSeq) {
+                        // A queued write may still time out, so only the last one ends the reread.
+                        warmupReadDiscarded = false
                         warmupSettled = op.seq
                         warmup.update { it.copy(local = res) }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                    if (op.seq == warmupSeq) {
-                        warmupSettled = op.seq
+                    if (e is TimeoutCancellationException) warmupWriteUnknown = true
+                    if (op.seq == warmupSeq) warmupSettled = op.seq
+                    if (op.seq == latestWarmupSeqBySwitch[op.only]) {
                         val rollback = confirmedWarmup
-                        warmup.update { it.copy(local = rollback) }
+                        warmup.update { cur ->
+                            val local = when {
+                                op.seq == warmupSeq || rollback == null -> rollback
+                                op.only == "weekly" -> cur.local?.copy(weekly = rollback.weekly)
+                                else -> cur.local?.copy(fiveHour = rollback.fiveHour)
+                            }
+                            cur.copy(local = local)
+                        }
                         _messages.send(
                             when {
                                 e is TimeoutCancellationException -> "目标机没有回应，预热设置可能没保存"
@@ -450,6 +466,7 @@ class SessionsViewModel(
                         )
                     }
                 }
+                reconcileDiscardedWarmup()
             }
         }
         viewModelScope.launch {
@@ -616,7 +633,7 @@ class SessionsViewModel(
 
     /**
      * Marks the usage panel open and reads warmup state for this machine and every other online machine,
-     * issuing fresh usage.get requests to identify same-account peers.
+     * using usage.get to identify same-account peers.
      */
     fun openUsage() {
         usageOpen.value = true
@@ -634,31 +651,40 @@ class SessionsViewModel(
         if (warmupLoadState == WarmupLoadState.Loading) warmupLoadState = WarmupLoadState.Idle
     }
 
-    private suspend fun checkPeerWarmups(accountId: String): List<PeerWarmupCheck> = coroutineScope {
+    private suspend fun checkPeerWarmups(accountId: String, request: UsageGetRequest = UsageGetRequest()): List<PeerWarmupCheck> = coroutineScope {
+        val localId = accountId.takeIf { it.isNotBlank() }
         val peers = fleet.machines.value.orEmpty().filter { it.online && it.id != machineId }
         peers.map { peer ->
             async {
                 val peerUsage = try {
-                    relay.call(Method.USAGE_GET, peer.id, Empty(), Empty.serializer(), UsageResponse.serializer())
+                    relay.call(Method.USAGE_GET, peer.id, request, UsageGetRequest.serializer(), UsageResponse.serializer())
                 } catch (e: Exception) {
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
                     return@async PeerWarmupCheck.Failed
                 }
-                if (peerUsage.account?.id != accountId) return@async PeerWarmupCheck.NotActive
+                val peerId = peerUsage.account?.id?.takeIf { it.isNotBlank() }
+                if (peerId != null && localId != null && peerId != localId) return@async PeerWarmupCheck.NotActive
+                if (peerUsage.account == null && !peerUsage.available && peerUsage.stale == null) return@async PeerWarmupCheck.NotActive
                 val w = try {
                     relay.call(Method.WARMUP_GET, peer.id, Empty(), Empty.serializer(), Warmup.serializer())
                 } catch (e: Exception) {
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
                     return@async PeerWarmupCheck.Failed
                 }
-                if (w.weekly || w.fiveHour) PeerWarmupCheck.Active(peer.name, w) else PeerWarmupCheck.NotActive
+                when {
+                    !w.weekly && !w.fiveHour -> PeerWarmupCheck.NotActive
+                    peerId == null || localId == null -> PeerWarmupCheck.Failed
+                    else -> PeerWarmupCheck.Active(peer.name, w)
+                }
             }
         }.awaitAll()
     }
 
-    private suspend fun readWarmupAccount(gen: Long, preloaded: UsageResponse? = null, onFailure: () -> Unit = {}): String? {
+    private suspend fun readWarmupAccount(
+        gen: Long, preloaded: UsageResponse? = null, request: UsageGetRequest = UsageGetRequest(), onFailure: () -> Unit = {},
+    ): String? {
         val freshUsage = preloaded ?: try {
-            relay.call(Method.USAGE_GET, machineId, Empty(), Empty.serializer(), UsageResponse.serializer())
+            relay.call(Method.USAGE_GET, machineId, request, UsageGetRequest.serializer(), UsageResponse.serializer())
         } catch (e: Exception) {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             if (gen == warmupLoadGen) {
@@ -698,16 +724,9 @@ class SessionsViewModel(
         warmupLoadJob = viewModelScope.launch {
             // Re-read this machine's account on every check so an account switch on the host cannot reuse a stale id.
             val accountId = readWarmupAccount(gen, preloadedUsage) ?: return@launch
-            val ownJob = async {
-                try {
-                    Result.success(relay.call(Method.WARMUP_GET, machineId, Empty(), Empty.serializer(), Warmup.serializer()))
-                } catch (e: Exception) {
-                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                    Result.failure(e)
-                }
-            }
+            val ownJob = async { readLocalWarmup() }
             val peerJob = async { checkPeerWarmups(accountId) }
-            val own = ownJob.await().getOrNull()
+            val own = ownJob.await()
             val peerResults = peerJob.await()
             if (gen != warmupLoadGen) return@launch
             val (activePeer, anyPeerFailed) = summarizePeers(peerResults)
@@ -716,6 +735,8 @@ class SessionsViewModel(
             val overlappedWrite = writeInFlightAtStart || warmupSeq != seqAtStart
             if (!overlappedWrite && own != null) {
                 confirmedWarmup = own
+                warmupReadDiscarded = false
+                warmupWriteUnknown = false
             }
             warmup.update { cur ->
                 val nextLocal = if (overlappedWrite) cur.local else (own ?: cur.local)
@@ -725,6 +746,36 @@ class SessionsViewModel(
                     peerWarmup = activePeer?.warmup,
                 )
             }
+            if (overlappedWrite && own != null) {
+                warmupReadDiscarded = true
+                reconcileDiscardedWarmup()
+            }
+        }
+    }
+
+    private suspend fun readLocalWarmup(): Warmup? = try {
+        relay.call(Method.WARMUP_GET, machineId, Empty(), Empty.serializer(), Warmup.serializer())
+    } catch (e: Exception) {
+        if (e is CancellationException && e !is TimeoutCancellationException) throw e
+        null
+    }
+
+    private fun reconcileDiscardedWarmup() {
+        if (warmupSeq != warmupSettled || !warmupReadDiscarded) return
+        if (!warmupWriteUnknown) {
+            warmupReadDiscarded = false
+            return
+        }
+        // Another write can invalidate this read, so keep the flags until the result is applied.
+        val seq = warmupSeq
+        val gen = warmupLoadGen
+        viewModelScope.launch {
+            val own = readLocalWarmup() ?: return@launch
+            if (seq != warmupSeq || gen != warmupLoadGen) return@launch
+            warmupReadDiscarded = false
+            warmupWriteUnknown = false
+            confirmedWarmup = own
+            warmup.update { it.copy(local = own) }
         }
     }
 
@@ -775,8 +826,9 @@ class SessionsViewModel(
         // Re-check same-account online peers right before enabling so sequential enables from two phones cannot both pass.
         val gen = warmupLoadGen
         warmupCheckJob = viewModelScope.launch {
-            val accountId = readWarmupAccount(gen) { _messages.trySend("没能读到预热设置，稍后再试") } ?: return@launch
-            val peerResults = checkPeerWarmups(accountId)
+            val request = UsageGetRequest(fresh = true)
+            val accountId = readWarmupAccount(gen, request = request) { _messages.trySend("没能读到预热设置，稍后再试") } ?: return@launch
+            val peerResults = checkPeerWarmups(accountId, request)
             if (gen != warmupLoadGen) return@launch
             if (!isMachineOnline()) {
                 _messages.trySend("目标机不在线")
@@ -810,7 +862,9 @@ class SessionsViewModel(
         val seq = ++warmupSeq
         val next = base.copy(weekly = nextWeekly, fiveHour = nextFiveHour)
         warmup.update { it.copy(local = next) }
-        warmupOps.trySend(WarmupOp(seq, nextWeekly, nextFiveHour))
+        val only = if (weeklySwitch) "weekly" else "fiveHour"
+        latestWarmupSeqBySwitch[only] = seq
+        warmupOps.trySend(WarmupOp(seq, nextWeekly, nextFiveHour, only))
     }
 
     /** Refreshes plan usage and warmup state from inside the usage sheet. */
