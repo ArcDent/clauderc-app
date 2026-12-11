@@ -275,11 +275,21 @@ class ChatCache(private val capacity: Int = 8) {
         internal var returnedImages = emptyList<Attachment>()
         internal var reservedHandbackBytes = 0L
 
+        // Queued edits share a rollback value only with edits from the same page and limit window.
+        internal class Confirmed<T>(var value: T)
+
+        /**
+         * Counts newer chat state a page applied from a push or chat.open. The agent pushes a setting
+         * before replying, so a reply that arrives after one of these may be older than what the page has.
+         */
+        internal var statePushes = 0L
+
         internal data class AutoResumeOp(
             val seq: Long,
             val on: Boolean,
             val text: String,
             val resetsAt: Instant,
+            val confirmed: Confirmed<AutoResume?>,
             val onNotice: (String) -> Unit,
         )
 
@@ -287,14 +297,13 @@ class ChatCache(private val capacity: Int = 8) {
         internal val resumeOps = Channel<AutoResumeOp>(Channel.UNLIMITED)
         internal var resumeSeq = 0L
         internal var resumeSettled = 0L
-        internal var confirmedAutoResume: AutoResume? = null
-        internal var confirmedLimitResetsAt: Instant? = null
         private var resumeRunner: Job? = null
 
         internal data class KeepAliveOp(
             val seq: Long,
             val mode: KeepAliveMode,
             val leadMinutes: Int?,
+            val confirmed: Confirmed<KeepAlive?>,
             val onNotice: (String) -> Unit,
         )
 
@@ -302,7 +311,6 @@ class ChatCache(private val capacity: Int = 8) {
         internal val keepAliveOps = Channel<KeepAliveOp>(Channel.UNLIMITED)
         internal var keepAliveSeq = 0L
         internal var keepAliveSettled = 0L
-        internal var confirmedKeepAlive: KeepAlive? = null
         private var keepAliveRunner: Job? = null
 
         internal fun ensureResumeRunner(appScope: CoroutineScope, relay: Relay, machineId: String, sessionId: String) {
@@ -311,16 +319,16 @@ class ChatCache(private val capacity: Int = 8) {
                 for (op in resumeOps) {
                     if (op.seq != resumeSeq) continue
                     try {
+                        val pushesAtSend = statePushes
                         val res = relay.call(
                             Method.CHAT_AUTO_RESUME, machineId, ChatAutoResumeRequest(sessionId, op.on, op.text.takeIf { op.on }),
                             ChatAutoResumeRequest.serializer(), ChatAutoResumeResponse.serializer(),
                         )
-                        confirmedAutoResume = res.limit?.autoResume
-                        confirmedLimitResetsAt = res.limit?.resetsAt
-                        if (op.seq == resumeSeq) {
-                            resumeSettled = op.seq
-                            livePage?.takeUnless { it.cleared }?.onAutoResumeSuccess(res.limit)
-                        }
+                        val fresh = statePushes == pushesAtSend
+                        if (fresh) op.confirmed.value = res.limit?.takeIf { it.resetsAt == op.resetsAt }?.autoResume
+                        val latest = op.seq == resumeSeq
+                        if (latest) resumeSettled = op.seq
+                        livePage?.takeUnless { it.cleared }?.onAutoResumeSuccess(op.resetsAt, res.limit, latest, fresh)
                     } catch (e: Exception) {
                         if (e is CancellationException && e !is TimeoutCancellationException) throw e
                         if (op.seq == resumeSeq) {
@@ -332,7 +340,7 @@ class ChatCache(private val capacity: Int = 8) {
                                 else -> "设置自动发送失败：${e.message}"
                             }
                             val live = livePage?.takeUnless { it.cleared }
-                            val suppressed = live?.rollbackAutoResume(op.seq, op.resetsAt, confirmedAutoResume) == false
+                            val suppressed = live?.rollbackAutoResume(op.seq, op.resetsAt, reason) == false
                             if (!suppressed) {
                                 val page = activePage?.takeUnless { it.cleared }
                                 if (page == null) op.onNotice(reason) else page.showSettingFailure(reason)
@@ -349,15 +357,16 @@ class ChatCache(private val capacity: Int = 8) {
                 for (op in keepAliveOps) {
                     if (op.seq != keepAliveSeq) continue
                     try {
+                        val pushesAtSend = statePushes
                         val res = relay.call(
                             Method.CHAT_KEEP_ALIVE, machineId, ChatKeepAliveRequest(sessionId, op.mode, op.leadMinutes),
                             ChatKeepAliveRequest.serializer(), ChatKeepAliveResponse.serializer(),
                         )
-                        confirmedKeepAlive = res.cache?.keepAlive
-                        if (op.seq == keepAliveSeq) {
-                            keepAliveSettled = op.seq
-                            livePage?.takeUnless { it.cleared }?.onKeepAliveSuccess(res.cache)
-                        }
+                        val fresh = statePushes == pushesAtSend
+                        if (fresh) op.confirmed.value = res.cache?.keepAlive
+                        val latest = op.seq == keepAliveSeq
+                        if (latest) keepAliveSettled = op.seq
+                        livePage?.takeUnless { it.cleared }?.onKeepAliveSuccess(res.cache, latest, fresh)
                     } catch (e: Exception) {
                         if (e is CancellationException && e !is TimeoutCancellationException) throw e
                         if (op.seq == keepAliveSeq) {
@@ -368,7 +377,7 @@ class ChatCache(private val capacity: Int = 8) {
                                 e is RemoteException -> e.message?.ifEmpty { null } ?: "设置缓存自动续期失败"
                                 else -> "设置缓存自动续期失败：${e.message}"
                             }
-                            livePage?.takeUnless { it.cleared }?.rollbackKeepAlive(op.seq, confirmedKeepAlive)
+                            livePage?.takeUnless { it.cleared }?.rollbackKeepAlive(op.seq, op.confirmed.value)
                             val page = activePage?.takeUnless { it.cleared }
                             if (page == null) op.onNotice(reason) else page.showSettingFailure(reason)
                         }
@@ -613,6 +622,12 @@ class ChatViewModel(
     private var resuming: Job? = null
     private var resumePageSeq = 0L
     private var keepAlivePageSeq = 0L
+    private var confirmedAutoResume = ChatCache.Outbox.Confirmed<AutoResume?>(null)
+    private val confirmedKeepAlive = ChatCache.Outbox.Confirmed<KeepAlive?>(null)
+    private data class ResumeFailure(val resetsAt: Instant, val reason: String)
+    private var deferredResumeFailure: ResumeFailure? = null
+    /** The composer text of the last auto-send change when the user had not edited it; null when they had. */
+    private var untouchedResumeText: String? = null
     private var lastSessionCache: SessionCache? = null
 
     /** The tool_use id this phone just answered, so its own answer is not reported as handled elsewhere. */
@@ -746,13 +761,17 @@ class ChatViewModel(
                         is ChatStateEvent -> {
                             val rev = e.rev ?: 0L
                             if (rev > 0L && rev < stateRev) return@collect
-                            if (rev > 0L) stateRev = rev
+                            val newerPush = rev > stateRev
+                            if (newerPush) {
+                                stateRev = rev
+                                outbox.statePushes++
+                            }
                             _state.update {
                                 applyStatus(it, e.state, e.model, e.permissionMode)
                                     .copy(unknownDialog = e.unknownDialog == true)
                                     .withScreen(e.state, e.activity, e.partial)
-                                    .withLimit(e.limit)
-                                    .withCache(e.cache)
+                                    .withLimit(e.limit, newerPush)
+                                    .withCache(e.cache, newerPush)
                             }
                         }
                     }
@@ -844,14 +863,15 @@ class ChatViewModel(
     }
 
     /** The agent's [limit]; a text the agent is newly set to send replaces what was typed unless the user has unsent edits or a toggle in flight. */
-    private fun ChatUiState.withLimit(limit: Limit?): ChatUiState {
-        val outboxPending = outbox.resumeSeq > outbox.resumeSettled
-        if (!outboxPending || limit == null || limit.resetsAt != outbox.confirmedLimitResetsAt) {
-            outbox.confirmedAutoResume = limit?.autoResume
-            outbox.confirmedLimitResetsAt = limit?.resetsAt
+    private fun ChatUiState.withLimit(limit: Limit?, newerPush: Boolean = false): ChatUiState {
+        if (this.limit?.resetsAt != limit?.resetsAt) {
+            confirmedAutoResume = ChatCache.Outbox.Confirmed(limit?.autoResume)
+            resumePageSeq = 0L
+            deferredResumeFailure = null
         }
-        val pending = resumePageSeq > outbox.resumeSettled || resuming?.isActive == true
-        val keepPending = pending && limit != null && this.limit?.resetsAt == limit.resetsAt
+        val pagePending = resumePageSeq > outbox.resumeSettled
+        if (!pagePending || newerPush) confirmedAutoResume.value = limit?.autoResume
+        val keepPending = (pagePending || resuming?.isActive == true) && limit != null && this.limit?.resetsAt == limit.resetsAt
         val effective = if (keepPending) limit.copy(autoResume = this.limit.autoResume) else limit
         val set = effective?.autoResume?.text
         return copy(
@@ -861,13 +881,10 @@ class ChatViewModel(
     }
 
     /** The agent's [cache]; preserves an optimistic keep-alive setting while a chat.keepAlive call is in flight. */
-    private fun ChatUiState.withCache(cache: SessionCache?): ChatUiState {
+    private fun ChatUiState.withCache(cache: SessionCache?, newerPush: Boolean = false): ChatUiState {
         if (agentId != null) return this
-        val outboxPending = outbox.keepAliveSeq > outbox.keepAliveSettled
-        if (!outboxPending || cache == null || cache.ttl == CacheTtl.FiveMinutes) {
-            outbox.confirmedKeepAlive = cache?.keepAlive
-        }
         val pagePending = keepAlivePageSeq > outbox.keepAliveSettled
+        if (!pagePending || newerPush || cache == null || cache.ttl == CacheTtl.FiveMinutes) confirmedKeepAlive.value = cache?.keepAlive
         val effective = if (pagePending && cache != null && cache.ttl != CacheTtl.FiveMinutes && this.cache != null) {
             cache.copy(keepAlive = this.cache.keepAlive)
         } else {
@@ -917,7 +934,10 @@ class ChatViewModel(
                 val tasksFresh = rev == 0L || rev >= tasksRev
                 if (rev > 0L) {
                     if (itemsFresh) itemsRev = rev
-                    if (stateFresh) stateRev = rev
+                    if (stateFresh) {
+                        stateRev = rev
+                        outbox.statePushes++
+                    }
                     if (pendingFresh) pendingRev = rev
                     if (tasksFresh) tasksRev = rev
                 }
@@ -981,8 +1001,9 @@ class ChatViewModel(
                         applyStatus(current, res.state, res.model, res.permissionMode)
                             .copy(unknownDialog = res.unknownDialog == true)
                             .withScreen(res.state, res.activity, res.partial)
-                            .withLimit(res.limit)
-                            .withCache(res.cache)
+                            // The snapshot is newer than the session list a pending edit started from.
+                            .withLimit(res.limit, newerPush = true)
+                            .withCache(res.cache, newerPush = true)
                     } else {
                         current
                     }
@@ -1246,6 +1267,7 @@ class ChatViewModel(
                 val text = when {
                     e.code == ErrorCode.PENDING_CHANGED && e.message?.contains("回答到一半") == true -> e.message!!
                     e.code == ErrorCode.PENDING_CHANGED -> "这个请求已经变了，看一下新的内容"
+                    e.code == ErrorCode.SCREEN_UNRECOGNIZED -> e.message.orEmpty().ifBlank { "认不出电脑上的界面，请在终端视图里处理" }
                     else -> e.message ?: "回答失败"
                 }
                 _messages.send(text)
@@ -1701,28 +1723,39 @@ class ChatViewModel(
         val text = s.resumeText.trim()
         if (!s.online || (on && text.isEmpty())) return
         resuming?.cancel()
-        // The confirmed value comes only from the agent: a failure hidden while typing leaves the switch unconfirmed.
+        deferredResumeFailure = null
         val seq = ++outbox.resumeSeq
         resumePageSeq = seq
+        untouchedResumeText = text.takeIf { it == limit.autoResume?.text }
         _state.update { it.copy(limit = limit.copy(autoResume = if (on) AutoResume(text, limit.resetsAt.plusSeconds(RESUME_DELAY_SECONDS)) else null)) }
-        outbox.resumeOps.trySend(ChatCache.Outbox.AutoResumeOp(seq, on, text, limit.resetsAt, onNotice))
+        outbox.resumeOps.trySend(ChatCache.Outbox.AutoResumeOp(seq, on, text, limit.resetsAt, confirmedAutoResume, onNotice))
         outbox.ensureResumeRunner(appScope, relay, machineId, sessionId)
     }
 
-    internal fun onAutoResumeSuccess(limit: Limit?) {
-        if (resuming?.isActive != true) {
-            _state.update { it.withLimit(limit) }
+    internal fun onAutoResumeSuccess(resetsAt: Instant, limit: Limit?, latest: Boolean, fresh: Boolean) {
+        if (_state.value.limit?.resetsAt != resetsAt || (!latest && resumePageSeq <= outbox.resumeSettled)) return
+        if (fresh && (limit == null || limit.resetsAt == resetsAt)) confirmedAutoResume.value = limit?.autoResume
+        if (latest && resuming?.isActive != true) {
+            // A stale reply is replaced by what the newer state confirmed.
+            _state.update { it.withLimit(if (fresh) limit else it.limit?.copy(autoResume = confirmedAutoResume.value)) }
         }
     }
 
-    internal fun rollbackAutoResume(seq: Long, resetsAt: Instant, rollback: AutoResume?): Boolean {
-        if (resuming?.isActive == true) return false
+    internal fun rollbackAutoResume(seq: Long, resetsAt: Instant, reason: String): Boolean {
         // Only undo optimistic state that this page instance itself displayed.
-        if (resumePageSeq != seq) return true
-        _state.update { cur ->
-            val shown = cur.limit ?: return@update cur
-            if (shown.resetsAt != resetsAt) cur
-            else cur.copy(limit = shown.copy(autoResume = rollback))
+        if (resumePageSeq != seq || _state.value.limit?.resetsAt != resetsAt) return true
+        if (resuming?.isActive == true) {
+            deferredResumeFailure = ResumeFailure(resetsAt, reason)
+            return false
+        }
+        val confirmed = confirmedAutoResume.value
+        _state.update {
+            // Only the switch failed: show the text the agent will send instead of the one kept during the request.
+            val keptText = untouchedResumeText != null && it.resumeText.trim() == untouchedResumeText
+            it.copy(
+                limit = it.limit?.copy(autoResume = confirmed),
+                resumeText = if (keptText && confirmed != null) confirmed.text else it.resumeText,
+            )
         }
         return true
     }
@@ -1735,7 +1768,16 @@ class ChatViewModel(
     fun typedResume(text: String) {
         _state.update { it.copy(resumeText = text) }
         resuming?.cancel()
-        if (_state.value.limit?.autoResume == null || text.isBlank()) return
+        if (text.isBlank()) {
+            deferredResumeFailure?.takeIf { it.resetsAt == _state.value.limit?.resetsAt }?.let { failure ->
+                deferredResumeFailure = null
+                _state.update { it.copy(limit = it.limit?.copy(autoResume = confirmedAutoResume.value)) }
+                if (outbox.activePage === this) viewModelScope.launch { showSettingFailure(failure.reason) }
+                else onNotice(failure.reason)
+            }
+            return
+        }
+        if (_state.value.limit?.autoResume == null) return
         resuming = viewModelScope.launch {
             delay(DRAFT_SAVE_MILLIS)
             setAutoResume(true)
@@ -1755,7 +1797,6 @@ class ChatViewModel(
         val curLead = curKeep?.leadMinutes?.takeIf { it in 1..50 } ?: DEFAULT_KEEP_ALIVE_LEAD_MINUTES
         val lead = (leadMinutes ?: curLead).coerceIn(1, 50)
         if (curMode == mode && (mode == KeepAliveMode.Off || curLead == lead)) return
-        if (outbox.keepAliveSeq == outbox.keepAliveSettled) outbox.confirmedKeepAlive = curKeep
         val seq = ++outbox.keepAliveSeq
         keepAlivePageSeq = seq
         val until = when {
@@ -1771,16 +1812,16 @@ class ChatViewModel(
             ended = null,
         )
         _state.update { it.copy(cache = current.copy(keepAlive = nextKeep)) }
-        outbox.keepAliveOps.trySend(ChatCache.Outbox.KeepAliveOp(seq, mode, if (mode == KeepAliveMode.Off) null else lead, onNotice))
+        outbox.keepAliveOps.trySend(ChatCache.Outbox.KeepAliveOp(seq, mode, if (mode == KeepAliveMode.Off) null else lead, confirmedKeepAlive, onNotice))
         outbox.ensureKeepAliveRunner(appScope, relay, machineId, sessionId)
     }
 
-    internal fun onKeepAliveSuccess(cache: SessionCache?) {
-        _state.update { cur ->
-            val shown = cur.cache
-            if (shown == null || shown.ttl == CacheTtl.FiveMinutes) cur
-            else cur.copy(cache = cache)
-        }
+    internal fun onKeepAliveSuccess(cache: SessionCache?, latest: Boolean, fresh: Boolean) {
+        val shown = _state.value.cache ?: return
+        if (shown.ttl == CacheTtl.FiveMinutes || (!latest && keepAlivePageSeq <= outbox.keepAliveSettled)) return
+        if (fresh) confirmedKeepAlive.value = cache?.keepAlive
+        // A stale reply is replaced by what the newer state confirmed.
+        if (latest) _state.update { it.withCache(if (fresh) cache else it.cache?.copy(keepAlive = confirmedKeepAlive.value)) }
     }
 
     internal fun rollbackKeepAlive(seq: Long, rollback: KeepAlive?) {
