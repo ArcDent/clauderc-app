@@ -17,6 +17,10 @@ import (
 )
 
 func TestQuestionOtherSize(t *testing.T) {
+	t.Run("127x43", questionOtherSize)
+}
+
+func questionOtherSize(t *testing.T) {
 	const name = "other_size"
 	questions := []protocol.Question{
 		{Header: "活动", Question: "如果周末有整整两天可以和朋友一起出门，你最想安排哪些活动，请考虑路上的时间和天气变化，也可以推荐一个不在选项里但适合大家一起参加的活动？", MultiSelect: true, Options: []protocol.Option{

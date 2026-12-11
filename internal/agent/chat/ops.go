@@ -119,14 +119,7 @@ func (h *Handler) driven(id string) bool {
 	return h.driving[id] > 0
 }
 
-// currentPending reads the session's pending prompt from its transcript.
-func (h *Handler) currentPending(target discovery.Target) *protocol.Pending {
-	f := openFollower(h.opts.Source.ClaudeDir, target.SessionID)
-	if f == nil {
-		return nil
-	}
-	return f.Pending(target.Blocked())
-}
+var errScreenUnrecognized = &opError{protocol.CodeScreenUnrecognized, "认不出电脑上的界面，请在终端视图里处理"}
 
 var errPendingChanged = &opError{protocol.CodePendingChanged, "待确认的内容已变化，请看最新的请求再回答"}
 
@@ -209,9 +202,22 @@ func (h *Handler) answer(ctx context.Context, req protocol.Envelope) protocol.En
 	if err != nil {
 		return failWith(req, err)
 	}
-	p := h.currentPending(target)
+	// This request must not advance the chat push reader's file offset.
+	var f *transcript.Follower
+	currentPending := func() *protocol.Pending {
+		if f == nil {
+			f = openFollower(h.opts.Source.ClaudeDir, target.SessionID)
+			if f == nil {
+				return nil
+			}
+		} else if _, err := f.Poll(); err != nil {
+			return nil
+		}
+		return f.Pending(target.Blocked())
+	}
+	p := currentPending()
 	if p == nil && strings.HasPrefix(body.ToolUseID, dialogPrefix) && target.Blocked() {
-		return h.answerDialog(ctx, req, target, body)
+		return h.answerDialog(ctx, req, target, body, currentPending)
 	}
 	if p == nil || p.ToolUseID != body.ToolUseID {
 		return failWith(req, errPendingChanged)
@@ -222,7 +228,7 @@ func (h *Handler) answer(ctx context.Context, req protocol.Envelope) protocol.En
 	}
 	err = h.withTerm(ctx, target, func(t *attach.Term) error {
 		// The prompt may have been answered on the computer meanwhile.
-		if p := h.currentPending(target); p == nil || p.ToolUseID != body.ToolUseID {
+		if p := currentPending(); p == nil || p.ToolUseID != body.ToolUseID {
 			return errPendingChanged
 		}
 		v := t.View()
@@ -250,7 +256,7 @@ func (h *Handler) answer(ctx context.Context, req protocol.Envelope) protocol.En
 			return errPendingChanged
 		}
 		return typeAnswer(ctx, t, p.Questions, groups, func() bool {
-			current := h.currentPending(target)
+			current := currentPending()
 			return current != nil && current.ToolUseID == p.ToolUseID
 		})
 	})
@@ -277,20 +283,37 @@ const questionWait = 3 * time.Second
 // treats the prompt as closed rather than a mid-redraw clear frame.
 const tabGoneWait = 400 * time.Millisecond
 
+// typeAnswer waits for page transitions, but never retries a key. Each question key is
+// conditional on the layout and cursor in the frame used for the write.
 func typeAnswer(ctx context.Context, t *attach.Term, questions []protocol.Question, groups [][]attach.Step, pending func() bool) error {
+	if len(questions) == 0 { // Permission prompts have no question rows.
+		return t.Send(groups[0])
+	}
+	mismatch := func(screen string) error {
+		if hasInputBox(screen) || !pending() {
+			return errPendingChanged
+		}
+		return errScreenUnrecognized
+	}
+	var summaries []string
+	var layout questionLayout
 	for i, g := range groups {
-		if len(groups) > 1 && !questionShown(t.Screen(), questions, i) {
-			if i == 0 {
-				if screen := t.Screen(); hasInputBox(screen) || questionTabs(strings.Split(screen, "\n")) >= 0 {
-					return errPendingChanged
-				}
+		read := func(s string) (questionPage, bool) {
+			p, ok := readQuestion(s, questions, i, summaries)
+			return p, ok && (i == 0 || p.layout == layout)
+		}
+		screen := t.Screen()
+		page, ok := read(screen)
+		if !ok && len(groups) > 1 {
+			if _, tabs := questionTabs(strings.Split(screen, "\n"), questions); i == 0 && (hasInputBox(screen) || tabs >= 0) {
+				return mismatch(screen)
 			}
 			var goneSince time.Time
 			t.WaitFor(func(s string) bool {
-				if questionShown(s, questions, i) || hasInputBox(s) {
+				if _, ok := read(s); ok || hasInputBox(s) {
 					return true
 				}
-				if questionTabs(strings.Split(s, "\n")) < 0 {
+				if _, tabs := questionTabs(strings.Split(s, "\n"), questions); tabs < 0 {
 					if goneSince.IsZero() {
 						goneSince = time.Now()
 					}
@@ -302,41 +325,80 @@ func typeAnswer(ctx context.Context, t *attach.Term, questions []protocol.Questi
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			screen := t.Screen()
+			screen = t.Screen()
 			if strings.TrimSpace(screen) == "" {
 				return attach.ErrUnreliableScreen
 			}
-			if !questionShown(screen, questions, i) {
-				return errPendingChanged
-			}
+			page, ok = read(screen)
 		}
-		for j, step := range g {
-			// AnswerKeys ends each multi-select group with Right.
-			leaveMulti := i < len(questions) && questions[i].MultiSelect && j == len(g)-1
-			if step.AnswerRow == 0 && !leaveMulti {
-				if err := t.Send([]attach.Step{step}); err != nil {
-					return err
-				}
-				continue
-			}
+		if !ok {
+			return mismatch(screen)
+		}
+		layout = page.layout
+		send := func(step attach.Step, check func(questionPage) bool) error {
 			if !pending() {
 				return errPendingChanged
 			}
 			sent, err := t.SendIf(func(v attach.View) bool {
-				if leaveMulti {
-					return answerChecksShown(v.Text(), questions, i, g)
-				}
-				return answerRowShown(v.Text(), questions, i, step)
+				screen = v.Text()
+				p, ok := read(screen)
+				return ok && p.layout == layout && check(p)
 			}, step)
 			if err != nil {
 				return err
 			}
 			if !sent {
-				return errPendingChanged
+				return mismatch(screen)
 			}
+			return nil
 		}
+		if i == len(questions) {
+			return send(g[0], func(p questionPage) bool { return p.number == g[0].AnswerRow && p.label == g[0].AnswerLabel })
+		}
+		q := questions[i]
+		chosen := make([]string, len(q.Options)+1) // indexed by option; the last row is free text
+		for j, step := range g {
+			row := step.AnswerRow
+			direct := q.MultiSelect && layout == askSingle
+			// Up leaves the text editor for a subsequent Right. When Submit is
+			// below the editor, go straight down from the checked text row.
+			leave := q.MultiSelect && j == len(g)-1 || direct && row == len(chosen) && chosen[row-1] != ""
+			check := func(p questionPage) bool {
+				checkBoxes := leave || q.MultiSelect && (p.layout == askTabs || p.layout == askSingle)
+				return p.atRow(q, row, chosen) && (!checkBoxes || p.checksShown(q, chosen))
+			}
+			if leave && direct {
+				// In Claude Code 2.1.341 the unnumbered Submit row sends the
+				// answer directly. Right and a review Enter belong to the tabbed UI.
+				for ; row <= len(chosen); row++ {
+					step.Keys = attach.DownKeys()[0].Keys
+					if err := send(step, check); err != nil {
+						return err
+					}
+				}
+				return send(attach.EnterKeys()[0], func(p questionPage) bool { return p.number == 0 && p.label == "Submit" && p.checksShown(q, chosen) })
+			}
+			if err := send(step, check); err != nil {
+				return err
+			}
+			recordAnswer(chosen, step)
+		}
+		summaries = append(summaries, strings.Join(slices.DeleteFunc(chosen, func(s string) bool { return s == "" }), ", "))
 	}
 	return nil
+}
+
+// Keep the value sent for each row. Navigation has no label; Enter after
+// typing a custom answer leaves the typed value unchanged.
+func recordAnswer(chosen []string, step attach.Step) {
+	if step.AnswerLabel == "" {
+		return
+	}
+	if step.AnswerRow < len(chosen) {
+		chosen[step.AnswerRow-1] = step.AnswerLabel
+	} else if string(step.Keys) != "\r" {
+		chosen[step.AnswerRow-1] = string(step.Keys)
+	}
 }
 
 var answerOption = regexp.MustCompile(`^(❯\s*)?(\d+)\.\s*(.*)$`)
@@ -345,38 +407,20 @@ func questionLine(s string) string {
 	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "│"))
 }
 
-// answerChecksShown checks every numbered checkbox, including the custom row.
-// Only steps that select an option or type a custom answer have an AnswerRow.
-func answerChecksShown(screen string, questions []protocol.Question, i int, steps []attach.Step) bool {
-	lines, ok := questionOptions(screen, questions, i)
-	if !ok || !promptShown(screen) {
-		return false
-	}
-	want := make([]bool, len(questions[i].Options)+1)
-	for _, step := range steps {
-		if step.AnswerRow > 0 {
-			want[step.AnswerRow-1] = true
-		}
-	}
-	seen := 0
-	for n, line := range lines {
-		row := answerOption.FindStringSubmatch(questionLine(line))
-		if row == nil {
-			continue
-		}
-		label, checked, ok := answerCheckbox(row[3])
-		if !ok {
-			continue
-		}
-		if seen == len(want) || row[2] != strconv.Itoa(seen+1) || checked != want[seen] {
-			return false
-		}
-		if seen < len(questions[i].Options) && !answerLabelShown(label, questions[i].Options[seen].Label, lines[n+1:], false) {
-			return false
-		}
-		seen++
-	}
-	return seen == len(want)
+type questionLayout uint8
+
+const (
+	plainQuestion questionLayout = iota
+	legacyTabs
+	askSingle
+	askTabs
+)
+
+type questionPage struct {
+	layout         questionLayout
+	lines          []string
+	cursor, number int // line index and one-based option number; Submit/Next are unnumbered
+	label          string
 }
 
 func answerCheckbox(label string) (string, bool, bool) {
@@ -388,47 +432,17 @@ func answerCheckbox(label string) (string, bool, bool) {
 	return label, false, false
 }
 
-func answerRowShown(screen string, questions []protocol.Question, i int, step attach.Step) bool {
-	if !promptShown(screen) {
-		return false
-	}
-	lines, _ := questionOptions(screen, questions, i)
-	for n, line := range lines {
-		m := answerOption.FindStringSubmatch(questionLine(line))
-		if m == nil || m[1] == "" {
-			continue
-		}
-		if m[2] != strconv.Itoa(step.AnswerRow) {
-			return false
-		}
-		label := m[3]
-		if i == len(questions) {
-			return label == step.AnswerLabel
-		}
-		if questions[i].MultiSelect {
-			var checked, ok bool
-			label, checked, ok = answerCheckbox(label)
-			if !ok || checked {
-				return false
-			}
-		}
-		custom := step.AnswerRow > len(questions[i].Options)
-		return answerLabelShown(label, step.AnswerLabel, lines[n+1:], custom)
-	}
-	return false
-}
-
-func answerLabelShown(label, expected string, rest []string, custom bool) bool {
+// matchAnswerLabel also returns the number of continuation lines it consumed.
+func matchAnswerLabel(label, expected string, rest []string, custom bool) (int, bool) {
 	normalize := squash
 	if custom {
-		// A multi-select question draws "[ ] Type something" without the
-		// period of a single-select one (Claude Code 2.1.336).
-		normalize = func(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".") }
+		normalize = strings.TrimSpace
 	} else {
 		label, _, _ = strings.Cut(strings.TrimSpace(label), "  ")
 	}
 	want := normalize(expected)
 	shown := normalize(label)
+	wrapped := 0
 	for _, next := range rest {
 		if shown == want || strings.HasSuffix(shown, "…") {
 			break
@@ -438,12 +452,75 @@ func answerLabelShown(label, expected string, rest []string, custom bool) bool {
 			break
 		}
 		shown += normalize(part)
+		wrapped++
 	}
 	if custom {
-		return shown == want
+		return wrapped, shown == want
 	}
 	shown = strings.TrimSuffix(shown, "…")
-	return shown != "" && strings.HasPrefix(want, shown)
+	return wrapped, shown != "" && strings.HasPrefix(want, shown)
+}
+
+func matchQuestionRow(q protocol.Question, row int, label string, rest []string, chosen []string) (int, bool) {
+	if q.MultiSelect {
+		text, checked, ok := answerCheckbox(label)
+		if !ok || checked != (chosen[row-1] != "") {
+			return 0, false
+		}
+		label = text
+	}
+	if row <= len(q.Options) {
+		return matchAnswerLabel(label, q.Options[row-1].Label, rest, false)
+	}
+	if chosen[row-1] != "" {
+		return matchAnswerLabel(label, chosen[row-1], rest, true)
+	}
+	switch strings.TrimSpace(label) {
+	case "Type something.", "Type something", "Type something else":
+		return 0, true
+	}
+	return 0, false
+}
+
+func (p questionPage) atRow(q protocol.Question, row int, chosen []string) bool {
+	if row != p.number {
+		return false
+	}
+	_, ok := matchQuestionRow(q, row, p.label, p.lines[p.cursor+1:], chosen)
+	return ok
+}
+
+func (p questionPage) checksShown(q protocol.Question, chosen []string) bool {
+	seen := 0
+	for n, line := range p.lines {
+		m := answerOption.FindStringSubmatch(questionLine(line))
+		if m == nil {
+			continue
+		}
+		if _, _, ok := answerCheckbox(m[3]); !ok {
+			continue
+		}
+		seen++
+		if seen > len(chosen) || m[2] != strconv.Itoa(seen) {
+			return false
+		}
+		wrapped, ok := matchQuestionRow(q, seen, m[3], p.lines[n+1:], chosen)
+		if !ok {
+			return false
+		}
+		if seen == len(chosen) && (p.layout == askSingle || p.layout == askTabs) {
+			// In 2.1.341 the button follows the last line of the free-text answer.
+			button := n + 1 + wrapped
+			if button >= len(p.lines) || p.number == 0 && p.cursor != button {
+				return false
+			}
+			leave := strings.TrimSpace(strings.TrimPrefix(questionLine(p.lines[button]), "❯"))
+			if leave != "Submit" && !(p.layout == askTabs && leave == "Next") {
+				return false
+			}
+		}
+	}
+	return seen == len(chosen)
 }
 
 // reviewTitle heads the page that submits the answers (RESULTS.md).
@@ -453,34 +530,72 @@ const reviewTitle = "Review your answers"
 // can span below the "←" line when 3-4 long headers exceed the screen width.
 const questionTabMaxWrap = 3
 
-// questionTabs is the index of the lowest line of the tab bar of a question
-// prompt answered in more than one step, "← ☐ 颜色 ☐ 动物 ✔ Submit →"
-// (RESULTS.md), or -1. When long headers wrap the tab bar across lines so
-// Submit lands below "←", the index of the Submit line is returned.
-func questionTabs(lines []string) int {
+// questionTabs returns the last line of the tab bar. Long legacy tabs can
+// wrap Submit onto a continuation line. Claude Code 2.1.341 puts Ask under
+// the panel rule and uses a middle dot instead of tabs for one question.
+func questionTabs(lines []string, qs []protocol.Question) (questionLayout, int) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := questionLine(lines[i])
-		if !strings.HasPrefix(l, "←") {
+		if strings.HasPrefix(l, "Ask ") && i > 0 && strings.HasPrefix(lines[i-1], "─") && strings.Trim(lines[i-1], "─ ") == "" {
+			if len(qs) == 1 && l == "Ask · "+qs[0].Header {
+				return askSingle, i
+			}
+			if len(qs) > 1 && strings.HasPrefix(l, "Ask  ") {
+				for j := i; j < min(i+1+questionTabMaxWrap, len(lines)); j++ {
+					line := questionLine(lines[j])
+					if line == "" {
+						break
+					}
+					if !strings.HasSuffix(line, "Submit") {
+						continue
+					}
+					if matchAskHeaders(strings.TrimPrefix(strings.TrimSpace(strings.Join(lines[i:j+1], " ")), "Ask"), qs) {
+						return askTabs, j
+					}
+					break
+				}
+			}
+			// Do not treat an unfamiliar Ask panel as an untabbed single-select.
+			return plainQuestion, i
+		}
+		if !strings.HasPrefix(l, "←") || !strings.ContainsAny(l, "☐☒✔→") {
 			continue
 		}
-		if strings.Contains(l, "Submit") {
-			return i
-		}
-		if !strings.ContainsAny(l, "☐☒✔→") {
-			continue
-		}
-		end := min(i+1+questionTabMaxWrap, len(lines))
-		for j := i + 1; j < end; j++ {
-			cont := questionLine(lines[j])
-			if cont == "" || strings.HasPrefix(cont, "─") || strings.HasPrefix(cont, "❯") {
+		hasArrow, hasSubmit := false, false
+		for j := i; j < min(i+1+questionTabMaxWrap, len(lines)); j++ {
+			line := questionLine(lines[j])
+			if line == "" || strings.HasPrefix(line, "─") || strings.HasPrefix(line, "❯") {
 				break
 			}
-			if strings.Contains(cont, "Submit") {
-				return j
+			hasArrow = hasArrow || strings.HasSuffix(line, "→")
+			hasSubmit = hasSubmit || slices.Contains(strings.Fields(line), "Submit")
+			if hasArrow && hasSubmit {
+				return legacyTabs, j
 			}
 		}
 	}
-	return -1
+	return plainQuestion, -1
+}
+
+// Claude Code 2.1.341 shortens long headers with a trailing ellipsis.
+// Match the full header first: the header itself may contain spaces or colons.
+func cutAskHeader(line, header, sep string) (string, bool) {
+	if rest, ok := strings.CutPrefix(line, header+sep); ok && header != "…" {
+		return rest, true
+	}
+	prefix, rest, ok := strings.Cut(line, "…"+sep)
+	return rest, ok && prefix != "" && strings.HasPrefix(header, prefix)
+}
+
+func matchAskHeaders(tabs string, qs []protocol.Question) bool {
+	for _, q := range qs {
+		rest, ok := cutAskHeader(strings.TrimSpace(tabs), q.Header, " ")
+		if !ok {
+			return false
+		}
+		tabs = strings.TrimPrefix(rest, "✔")
+	}
+	return strings.TrimSpace(tabs) == "Submit"
 }
 
 // stripQuestionLines joins lines while removing the leading "│" rail Claude
@@ -493,25 +608,7 @@ func stripQuestionLines(lines []string) string {
 	return b.String()
 }
 
-// questionShown reports whether the screen shows, under the prompt's tab
-// bar, question i of questions, or past the last one the review page.
-// Spaces and leading "│" rails on wrapped lines are left out.
-func questionShown(screen string, questions []protocol.Question, i int) bool {
-	_, ok := questionOptions(screen, questions, i)
-	return ok
-}
-
-func questionOptions(screen string, questions []protocol.Question, i int) ([]string, bool) {
-	lines := strings.Split(screen, "\n")
-	tabs := questionTabs(lines)
-	if tabs < 0 && (len(questions) != 1 || questions[0].MultiSelect || i != 0) {
-		return nil, false
-	}
-	want := reviewTitle
-	if i < len(questions) {
-		want = questions[i].Question
-	}
-	lines = lines[tabs+1:]
+func afterQuestion(lines []string, want string) ([]string, bool) {
 	want = squash(stripQuestionLines(strings.Split(want, "\n")))
 	for start := range lines {
 		line := squash(questionLine(lines[start]))
@@ -533,6 +630,86 @@ func questionOptions(screen string, questions []protocol.Question, i int) ([]str
 		}
 	}
 	return nil, false
+}
+
+// The 2.1.341 review pads short headers and wraps long answers. Consume
+// exactly the expected answers before checking the two numbered actions.
+func reviewLines(lines []string, qs []protocol.Question, answers []string) ([]string, bool) {
+	lines = slices.DeleteFunc(lines, func(s string) bool { return strings.TrimSpace(s) == "" })
+	if len(qs) != len(answers) {
+		return nil, false
+	}
+	for i, q := range qs {
+		if len(lines) == 0 {
+			return nil, false
+		}
+		part, ok := cutAskHeader(strings.TrimSpace(lines[0]), q.Header, ": ")
+		if !ok {
+			return nil, false
+		}
+		want := squash(answers[i])
+		for {
+			want, ok = strings.CutPrefix(want, squash(part))
+			if !ok {
+				return nil, false
+			}
+			lines = lines[1:]
+			if want == "" {
+				break
+			}
+			if len(lines) == 0 {
+				return nil, false
+			}
+			part = lines[0]
+		}
+	}
+	return lines, len(lines) >= 2 && questionLine(lines[0]) == "❯ 1. Submit answers" && questionLine(lines[1]) == "2. Cancel"
+}
+
+func readQuestion(screen string, qs []protocol.Question, i int, summaries []string) (questionPage, bool) {
+	var p questionPage
+	if !promptShown(screen) {
+		return p, false
+	}
+	lines := strings.Split(screen, "\n")
+	layout, tabs := questionTabs(lines, qs)
+	if layout == plainQuestion && (tabs >= 0 || len(qs) != 1 || qs[0].MultiSelect || i != 0) {
+		return p, false
+	}
+	lines = lines[tabs+1:]
+	var ok bool
+	switch {
+	case i < len(qs):
+		lines, ok = afterQuestion(lines, qs[i].Question)
+	case layout == legacyTabs:
+		lines, ok = afterQuestion(lines, reviewTitle)
+	case layout == askTabs:
+		lines, ok = reviewLines(lines, qs, summaries)
+	}
+	if !ok {
+		return p, false
+	}
+	p = questionPage{layout: layout, lines: lines, cursor: -1}
+	for n, line := range lines {
+		text := questionLine(line)
+		label := strings.TrimSpace(strings.TrimPrefix(text, "❯"))
+		if !strings.HasPrefix(text, "❯") {
+			continue
+		}
+		if m := answerOption.FindStringSubmatch(text); m != nil {
+			p.number, _ = strconv.Atoi(m[2])
+			p.label = m[3]
+		} else if label == "Submit" || label == "Next" {
+			p.label = label
+		} else {
+			continue // A description can quote a shell prompt.
+		}
+		if p.cursor >= 0 {
+			return p, false
+		}
+		p.cursor = n
+	}
+	return p, p.cursor >= 0
 }
 
 // answerErrors words the reasons attach.AnswerKeys refuses answers.

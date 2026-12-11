@@ -137,8 +137,17 @@ func TestParseDialog(t *testing.T) {
 	if d.Title != want.Title || strings.Join(d.Options, "|") != strings.Join(want.Options, "|") || d.Cursor != want.Cursor {
 		t.Errorf("got %+v, want %+v", d, want)
 	}
+	raw341, err := os.ReadFile("testdata/mcp-dialog-341.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok = attach.ParseDialog(string(raw341))
+	if !ok || d.Title != "New MCP server found in this project: cap-dummy" || strings.Join(d.Options, "|") != strings.Join(want.Options, "|") || d.Cursor != 2 {
+		t.Errorf("2.1.341 dialog = %+v, ok = %v", d, ok)
+	}
 	noFooter := strings.Replace(string(raw), "Enter to confirm · Esc to cancel", "", 1)
 	for name, screen := range map[string]string{
+		"hints in a message":  "● Ask · 水果\n    Submit\n  enter to confirm · esc to reject",
 		"title in a message":  "❯ 屏幕上写着 New MCP server found in this project: probe 是什么意思\n  ⏸ manual mode on",
 		"title line only":     "⏺ 它会显示\n  New MCP server found in this project: probe\n\n❯ \n  ⏸ manual mode on",
 		"no footer":           noFooter,
@@ -160,6 +169,7 @@ func TestConfirmOpen(t *testing.T) {
 		t.Error("dialog not detected")
 	}
 	for name, screen := range map[string]string{
+		"hints in a message":    "● Ask · 水果\n    Submit\n  enter to confirm · esc to reject",
 		"title in a message":    "❯ 要不要 Switch model? 我拿不准\n\n  ⏸ manual mode on",
 		"title line only":       "⏺ 问题是\n  Switch model?\n\n❯ \n  ⏸ manual mode on",
 		"option line only":      "⏺ 屏幕上会写\n  1. Yes, switch to Opus 5.5\n❯ \n",

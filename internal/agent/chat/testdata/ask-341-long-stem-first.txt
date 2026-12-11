@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  hy-4-flash[1M] with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/wt-341/.local/e2e-ws/qpat_long_single_line-84bdb4
+
+
+❯ 只回复 OK
+
+● OK
+
+✻ Churned for 0s · done 6:05 PM
+
+❯ QPAT:long_single_line
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  长题干   确认   Submit
+
+  │ 这是一个完全不包含换行符但是故意写得非常非常长超过一百二十列终端宽度的中文问题用来测试自动折行的时候是不是也会加上
+  │ 竖线或者出现匹配失败的情况你觉得会怎样呢？
+  ❯ 1. 会
+    2. 不会
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+───────────────────────────────────────────────────────────────────────────────────── e2e-qpat_long_single_line-52e652 ─

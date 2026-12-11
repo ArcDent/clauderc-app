@@ -78,7 +78,11 @@ func TestAnswerChecksHighlightedRow(t *testing.T) {
 			if tc.ok {
 				want += "\r"
 			}
-			if (r.Error == nil) != tc.ok || r.Error != nil && r.Error.Code != protocol.CodePendingChanged || f.keyLog() != want {
+			wantCode := protocol.CodeScreenUnrecognized
+			if tc.name == "wrong pending" {
+				wantCode = protocol.CodePendingChanged
+			}
+			if (r.Error == nil) != tc.ok || r.Error != nil && r.Error.Code != wantCode || f.keyLog() != want {
 				t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
 			}
 		})
@@ -97,7 +101,7 @@ func TestAnswerChecksHighlightedRow(t *testing.T) {
 		f := newFixture(t, setup{screen: questionScreen("你喜欢哪些水果？", "❯ 1. [✔] 苹果")})
 		f.blockedOn(t, "ask", "AskUserQuestion", multiSelectInput)
 		r := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{0}}}})
-		if r.Error == nil || r.Error.Code != protocol.CodePendingChanged || f.keyLog() != "" {
+		if r.Error == nil || r.Error.Code != protocol.CodeScreenUnrecognized || f.keyLog() != "" {
 			t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
 		}
 	})
@@ -107,7 +111,7 @@ func TestAnswerChecksHighlightedRow(t *testing.T) {
 		f := newFixture(t, setup{opts: stepAttach(t, q1, q2, questionScreen("Review your answers", "  1. Submit answers", "❯ 2. Cancel"))})
 		f.blockedOn(t, "ask", "AskUserQuestion", twoQuestionInput)
 		r := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{1}}, {Selected: []int{1}}}})
-		if r.Error == nil || r.Error.Code != protocol.CodePendingChanged || f.keyLog() != down+"\r"+down+"\r" {
+		if r.Error == nil || r.Error.Code != protocol.CodeScreenUnrecognized || f.keyLog() != down+"\r"+down+"\r" {
 			t.Fatalf("response = %+v, keys = %q", r, f.keyLog())
 		}
 	})
@@ -169,7 +173,11 @@ func TestAnswerCustomBeforeTyping(t *testing.T) {
 			if tc.name == "spaces removed" {
 				want += "a  b"
 			}
-			if (r.Error == nil) != tc.ok || r.Error != nil && r.Error.Code != protocol.CodePendingChanged || f.keyLog() != want {
+			wantCode := protocol.CodeScreenUnrecognized
+			if tc.name == "wrong pending" {
+				wantCode = protocol.CodePendingChanged
+			}
+			if (r.Error == nil) != tc.ok || r.Error != nil && r.Error.Code != wantCode || f.keyLog() != want {
 				t.Fatalf("response=%+v keys=%q", r, f.keyLog())
 			}
 		})
@@ -185,7 +193,7 @@ func TestAnswerChecksAllSelectionsBeforeRight(t *testing.T) {
 				return questionScreen("你喜欢哪些水果？", "1. "+apple+" 苹果", "       苹果", "❯ 2. "+row+" 香蕉", "       香蕉", "3. [ ] 樱桃", "4. [ ] 葡萄", "5. [ ] Type something")
 			}
 			_, _, review := answerScreens()
-			f := newFixture(t, setup{opts: keyScreens(t, fruit("[ ]"), `"$(printf '\r')") cat "$d/1" ;; C) cat "$d/2" ;;`, fruit("☑"), review)})
+			f := newFixture(t, setup{opts: keyScreens(t, questionScreen("你喜欢哪些水果？", "❯ 1. [ ] 苹果"), `B) cat "$d/3" ;; "$(printf '\r')") cat "$d/1" ;; C) cat "$d/2" ;;`, fruit("☑"), review, fruit("[ ]"))})
 			f.blockedOn(t, "ask", "AskUserQuestion", multiSelectInput)
 			res := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{1}}}})
 			want := down + "\r"
@@ -194,7 +202,7 @@ func TestAnswerChecksAllSelectionsBeforeRight(t *testing.T) {
 				if res.Error != nil {
 					t.Fatal(res.Error)
 				}
-			} else if res.Error == nil || res.Error.Code != protocol.CodePendingChanged {
+			} else if res.Error == nil || res.Error.Code != protocol.CodeScreenUnrecognized {
 				t.Fatalf("error = %+v", res.Error)
 			}
 			if got := f.keyLog(); got != want {
@@ -943,6 +951,7 @@ func TestAnswerLooksForEachQuestion(t *testing.T) {
 	t.Parallel()
 	q1, q2, review := answerScreens()
 	const changed = "待确认的内容已变化，请看最新的请求再回答"
+	const unknown = "认不出电脑上的界面，请在终端视图里处理"
 	cases := []struct {
 		name    string
 		screens []string
@@ -950,13 +959,13 @@ func TestAnswerLooksForEachQuestion(t *testing.T) {
 		err     string
 	}{
 		{"each question shows", []string{q1, q2, review}, "\x1b[B\r\x1b[B\r\r", ""},
-		{"second question missing", []string{q1}, "\x1b[B\r", changed},
+		{"second question missing", []string{q1}, "\x1b[B\r", unknown},
 		// Answered on the computer meanwhile: the input box gets no key.
 		{"prompt closed", []string{q1, inputScreen}, "\x1b[B\r", changed},
 		// A permission prompt that came up gets no key, not even Esc.
-		{"another prompt", []string{q1, promptScreen}, "\x1b[B\r", changed},
+		{"another prompt", []string{q1, promptScreen}, "\x1b[B\r", unknown},
 		// Moved on to the second question on the computer: nothing typed.
-		{"first question gone", []string{q2}, "", changed},
+		{"first question gone", []string{q2}, "", unknown},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -984,9 +993,8 @@ func answerScreens() (q1, q2, review string) {
 }
 
 // A slow terminal draws the next question a while after the keys of the
-// one before: it is waited for while the prompt stays up, and only a
-// prompt that keeps showing the question answered is left with Esc, some
-// 3 seconds on. A prompt that closes meanwhile ends the wait at once.
+// one before. Wait for that redraw without pressing a key. Returning to
+// the input box ends the wait immediately.
 func TestAnswerWaitsForTheNextQuestion(t *testing.T) {
 	t.Parallel()
 	q1, q2, review := answerScreens()
@@ -1001,7 +1009,7 @@ func TestAnswerWaitsForTheNextQuestion(t *testing.T) {
 		{"drawn late", 1500 * time.Millisecond, []string{q1, q2, review},
 			"\x1b[B\r\x1b[B\r\r", "", 3 * time.Second, 0},
 		{"never drawn", 0, []string{q1},
-			"\x1b[B\r", "待确认的内容已变化，请看最新的请求再回答", 3 * time.Second, 0},
+			"\x1b[B\r", "认不出电脑上的界面，请在终端视图里处理", 3 * time.Second, 0},
 		{"unreliable redraw", 0, []string{q1, "\x1b[?1049h\x1b[201;1H"},
 			"\x1b[B\r", "暂时无法确认电脑上的画面，操作没有完成", 3 * time.Second, 0},
 		// The keys of the first question take a second: waiting out the
@@ -1153,5 +1161,28 @@ func TestSetModelPickerIsNoPanelLeftOpen(t *testing.T) {
 		if ev.UnknownDialog {
 			t.Fatalf("chat.state told of a panel left open: %s", e.Body)
 		}
+	}
+}
+
+func TestAnswerReadsTranscriptFromStartOnce(t *testing.T) {
+	t.Parallel()
+	// After the first read, change the old id in place without moving the
+	// append offset. A second full read would now reject this answer.
+	const script = `p="$FAKE_ATTACH_TRANSCRIPT"; sed 's/"id":"ask"/"id":"old"/' "$p" > "$p.test" && cat "$p.test" > "$p" || exit 1
+n=1
+while :; do
+  printf '\033[2J\033[HNumber?\r\n❯ %s. %s' "$n" "$n"
+  c=$(dd bs=1 count=1 2>/dev/null); [ -n "$c" ] || exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"
+  if [ "$c" = B ]; then n=$((n+1)); printf '{}\n' >> "$p"; fi
+done`
+	f := newFixture(t, setup{opts: shellAttach(script)})
+	f.blockedOn(t, "ask", "AskUserQuestion", `{"questions":[{"question":"Number?","options":[{"label":"1"},{"label":"2"},{"label":"3"}]}]}`)
+	f.ok(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "ask", Answers: []protocol.Answer{{Selected: []int{2}}}})
+	b, err := os.ReadFile(f.transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"id":"old"`) || !strings.HasSuffix(string(b), "{}\n{}\n") || f.keyLog() != down+down+"\r" {
+		t.Fatalf("prefix marker, appended records or key log missing; keys = %q", f.keyLog())
 	}
 }

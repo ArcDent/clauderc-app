@@ -66,7 +66,7 @@ var errDialogAnswer = &opError{protocol.CodeInvalidParams, "对话框要选一�
 
 // answerDialog picks one option of the dialog the session shows; the
 // dialog must still be the one the phone saw.
-func (h *Handler) answerDialog(ctx context.Context, req protocol.Envelope, target discovery.Target, body protocol.ChatAnswerRequest) protocol.Envelope {
+func (h *Handler) answerDialog(ctx context.Context, req protocol.Envelope, target discovery.Target, body protocol.ChatAnswerRequest, currentPending func() *protocol.Pending) protocol.Envelope {
 	if body.Decision != "" || len(body.Answers) != 1 || len(body.Answers[0].Selected) != 1 || body.Answers[0].Custom != "" {
 		return failWith(req, errDialogAnswer)
 	}
@@ -76,8 +76,15 @@ func (h *Handler) answerDialog(ctx context.Context, req protocol.Envelope, targe
 		if v.Unreliable {
 			return attach.ErrUnreliableScreen
 		}
-		d, ok := attach.ParseDialog(strings.Join(v.Lines, "\n"))
-		if !ok || dialogID(d) != body.ToolUseID {
+		screen := v.Text()
+		if hasInputBox(screen) || currentPending() != nil {
+			return errPendingChanged
+		}
+		d, ok := attach.ParseDialog(screen)
+		if !ok {
+			return errScreenUnrecognized
+		}
+		if dialogID(d) != body.ToolUseID {
 			return errPendingChanged
 		}
 		if pick < 0 || pick >= len(d.Options) {

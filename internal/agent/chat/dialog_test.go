@@ -255,3 +255,22 @@ func TestUnknownDialogNeedsTwoScreens(t *testing.T) {
 		t.Errorf("flagged after one screen off the input")
 	}
 }
+
+func TestAnswerUnknownDialogScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name, screen string
+		code         protocol.ErrorCode
+	}{
+		{"unknown panel", "  Changed startup dialog\n  ❯ Continue\n  enter to confirm · esc to reject", protocol.CodeScreenUnrecognized},
+		{"answered on computer", inputScreen, protocol.CodePendingChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, setup{status: "waiting", state: "blocked", screen: tc.screen})
+			r := f.call(t, "one", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: "dialog-test", Answers: []protocol.Answer{{Selected: []int{0}}}})
+			if r.Error == nil || r.Error.Code != tc.code || f.keyLog() != "" {
+				t.Fatalf("error = %+v, keys = %q", r.Error, f.keyLog())
+			}
+		})
+	}
+}

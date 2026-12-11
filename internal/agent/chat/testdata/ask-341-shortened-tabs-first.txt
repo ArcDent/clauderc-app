@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  hy-4-flash[1M] with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/wt-341/.local/e2e-ws/qpat_ultra_long_headers-a9d42e
+
+
+❯ 只回复 OK
+
+● OK
+
+✻ Brewed for 0s · done 6:05 PM
+
+❯ QPAT:ultra_long_headers
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  非常长的数据库迁移与历…   非常长的手机端离线缓存…   非常长的权限确认等待超…   非常长的日志脱敏终端快…   Submit
+
+  第一题选什么？
+  ❯ 1. A
+    2. B
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+─────────────────────────────────────────────────────────────────────────────────── e2e-qpat_ultra_long_headers-5e9a23 ─

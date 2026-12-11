@@ -71,7 +71,7 @@ func rewindLong(t *testing.T) {
 		if err := term.Send([]attach.Step{{Keys: []byte("/rewind"), Wait: time.Second}, {Keys: []byte("\r"), Wait: 0}}); err != nil {
 			t.Fatal(err)
 		}
-		if !term.WaitFor(func(sc string) bool { return strings.Contains(sc, "Enter to continue") }, 10*time.Second) {
+		if !term.WaitFor(listShown, 10*time.Second) {
 			t.Fatalf("没有出现回溯面板：\n%s", term.Screen())
 		}
 		term.WaitQuiet(time.Second, 5*time.Second)
@@ -132,7 +132,7 @@ func rewindNoCode(t *testing.T) {
 		if err := term.Send([]attach.Step{{Keys: []byte("/rewind"), Wait: time.Second}, {Keys: []byte("\r"), Wait: 0}}); err != nil {
 			t.Fatal(err)
 		}
-		if !term.WaitFor(func(sc string) bool { return strings.Contains(sc, "Enter to continue") }, 10*time.Second) {
+		if !term.WaitFor(listShown, 10*time.Second) {
 			t.Fatalf("没有出现回溯面板：\n%s", term.Screen())
 		}
 		term.WaitQuiet(time.Second, 5*time.Second)
@@ -143,7 +143,7 @@ func rewindNoCode(t *testing.T) {
 			t.Fatalf("按三次上键后光标在 %q，want 只回复 ONE", cur)
 		}
 		_ = term.Send([]attach.Step{{Keys: []byte("\r"), Wait: 0}})
-		if !term.WaitFor(func(sc string) bool { return strings.Contains(sc, "Never mind") }, 10*time.Second) {
+		if !term.WaitFor(func(sc string) bool { _, ok := attach.ParseRewindOptions(sc); return ok }, 10*time.Second) {
 			t.Fatalf("没有出现恢复方式：\n%s", term.Screen())
 		}
 		term.WaitQuiet(time.Second, 5*time.Second)
@@ -325,7 +325,7 @@ func rewind(t *testing.T, mode, label string) {
 		if err := term.Send([]attach.Step{{Keys: []byte("/rewind"), Wait: time.Second}, {Keys: []byte("\r"), Wait: 0}}); err != nil {
 			t.Fatal(err)
 		}
-		if !term.WaitFor(func(sc string) bool { return strings.Contains(sc, "Enter to continue") }, 10*time.Second) {
+		if !term.WaitFor(listShown, 10*time.Second) {
 			t.Fatalf("没有出现回溯面板：\n%s", term.Screen())
 		}
 		// The panel takes keys only once it has worked out each message's
@@ -348,7 +348,7 @@ func rewind(t *testing.T, mode, label string) {
 			t.Fatalf("按两次上键后光标在 %q，want %q", cur, rewindTarget)
 		}
 		_ = term.Send([]attach.Step{{Keys: []byte("\r"), Wait: 0}})
-		if !term.WaitFor(func(sc string) bool { return strings.Contains(sc, "Never mind") }, 10*time.Second) {
+		if !term.WaitFor(func(sc string) bool { _, ok := attach.ParseRewindOptions(sc); return ok }, 10*time.Second) {
 			t.Fatalf("没有出现恢复方式：\n%s", term.Screen())
 		}
 		term.WaitQuiet(time.Second, 5*time.Second)
@@ -371,7 +371,7 @@ func rewind(t *testing.T, mode, label string) {
 		}
 		_ = term.Send([]attach.Step{{Keys: []byte("\r"), Wait: 0}})
 		if !term.WaitFor(func(sc string) bool {
-			return !strings.Contains(sc, "Never mind") && !strings.Contains(sc, "Enter to continue")
+			return !attach.RewindShown(sc)
 		}, 20*time.Second) {
 			t.Fatalf("回溯面板没有关上：\n%s", term.Screen())
 		}
@@ -476,22 +476,16 @@ func panelLines(screen string) []string {
 	return nil
 }
 
-var panelRow = regexp.MustCompile(`^  (?:❯ |  )(\S.*?)\s*$`)
+func listShown(screen string) bool {
+	_, ok := attach.ParseRewindList(screen)
+	return ok
+}
 
-// panelRows are the messages the panel lists, without the line under
-// each that tells its code changes, then "(current)".
 func panelRows(screen string) []string {
+	list, _ := attach.ParseRewindList(screen)
 	var rows []string
-	lines := panelLines(screen)
-	for i := 0; i < len(lines); i++ {
-		m := panelRow.FindStringSubmatch(lines[i])
-		if m == nil || strings.HasPrefix(m[1], "Enter to continue") || strings.HasPrefix(m[1], "Restore the code") {
-			continue
-		}
-		rows = append(rows, m[1])
-		if m[1] != "(current)" {
-			i++ // the code changes line
-		}
+	for _, row := range list.Rows {
+		rows = append(rows, row.Text)
 	}
 	return rows
 }
