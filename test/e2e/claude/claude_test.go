@@ -721,7 +721,7 @@ func TestCreateAuth(t *testing.T) {
 		t.Log("启动参数没有 --add-dir：个人技能目录不存在或没被信任，跳过技能检查")
 	}
 	// 新会话是官方档位最近的一条，档位列出的模型就是这次填的，手机下次选它看到的也是这些
-	list, err := s.x.src.List(context.Background())
+	list, _, err := s.x.src.ListTargets(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
