@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -275,7 +276,9 @@ func TestKeepAliveClearWaitsForLatePaste(t *testing.T) {
 				base.view = btwTestView("")
 				return true, nil
 			}
-			clearBtw(btwLateTerm{base, btwTestView(tc.late)}, time.Now().Add(time.Second))
+			clearBtw(func(time.Duration) (btwLateTerm, context.CancelFunc) {
+				return btwLateTerm{base, btwTestView(tc.late)}, func() {}
+			})
 			want := []string{}
 			if tc.cleared {
 				want = append(want, string(attach.ClearLineKeys()[0].Keys))
@@ -321,5 +324,90 @@ func TestKeepAliveAnswerHintCase(t *testing.T) {
 	}
 	if btwAnswer("esc to interrupt") {
 		t.Error("status line taken as an answer")
+	}
+}
+
+func TestKeepAliveCanceledPasteCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name, shown  string
+		allow, clear bool
+		echoDelay    string
+	}{
+		{"our paste", btwCommand, true, true, ""}, {"another draft", "another draft", true, false, ""}, {"guard refused", btwCommand, false, false, ""},
+		{"echo near timeout", btwCommand, true, true, "sleep 1.7; "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			gate, keys := filepath.Join(dir, "draw"), filepath.Join(dir, "keys")
+			const draw = `printf '\033[2J\033[H────────\r\n❯\302\240%s\r\n────────\033[2;3H' `
+			script := `stty raw -echo; ` + draw + `''; ` + fmt.Sprintf(`while [ ! -f %q ]; do sleep .01; done; `, gate) + tc.echoDelay + draw + fmt.Sprintf(`'%s'; exec cat >%q`, tc.shown, keys)
+			pool := attach.NewPool(attach.Options{Command: func(string) []string { return []string{"/bin/sh", "-c", script} }})
+			defer pool.Close()
+			conn, err := pool.Acquire(t.Context(), "session")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Release("session")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h := Handler{opts: Options{Now: time.Now}}
+			err = conn.Do(ctx, func(term *attach.Term) error {
+				_, step, err := h.sendBtw(ctx, term, func() bool {
+					cancel() // The write returns canceled after the screen was checked.
+					if err := os.WriteFile(gate, nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+					return tc.allow
+				})
+				if tc.allow && (!errors.Is(err, context.Canceled) || step != "enter") || !tc.allow && (err != nil || step != "paste") {
+					t.Fatalf("step %q, err %v", step, err)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// This byte follows any cleanup and makes the absence of a clear observable.
+			if err := conn.Send(t.Context(), []attach.Step{{Keys: []byte{'\t'}}}); err != nil {
+				t.Fatal(err)
+			}
+			want := "\t"
+			if tc.clear {
+				want = string(attach.ClearLineKeys()[0].Keys) + want
+			}
+			for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				b, _ := os.ReadFile(keys)
+				if strings.HasSuffix(string(b), "\t") || time.Now().After(deadline) {
+					if string(b) != want {
+						t.Fatalf("keys %q, want %q", b, want)
+					}
+					break
+				}
+			}
+		})
+	}
+}
+
+type btwSmallTerm struct{ *btwTestTerm }
+
+func (t btwSmallTerm) SendIf(ok func(attach.View) bool, s attach.Step) (bool, error) {
+	if t.view.Width < attach.MinCols {
+		return false, attach.ErrScreenTooSmall
+	}
+	return t.btwTestTerm.SendIf(ok, s)
+}
+
+func TestKeepAliveCloseOnSmallScreen(t *testing.T) {
+	for _, input := range []string{"", "draft"} {
+		view := btwTestView(input)
+		view.Width = attach.MinCols - 1
+		term := btwSmallTerm{&btwTestTerm{view: view, write: func(attach.Step) (bool, error) {
+			t.Fatal("wrote a key on a small terminal")
+			return false, nil
+		}}}
+		err := closeBtw(term, time.Now().Add(time.Second))
+		if input == "" && err != nil || input != "" && !errors.Is(err, attach.ErrScreenTooSmall) {
+			t.Fatalf("input %q: %v", input, err)
+		}
 	}
 }

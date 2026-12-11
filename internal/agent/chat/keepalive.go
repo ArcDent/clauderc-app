@@ -520,9 +520,7 @@ func (h *Handler) sendBtw(ctx context.Context, t *attach.Term, due func() bool) 
 	r, step, possible, err := h.submitBtw(t, due)
 	if !possible {
 		if step == "enter" {
-			clean, cancel := t.Detached(panelLeave)
-			defer cancel()
-			clearBtw(clean, time.Now().Add(panelLeave))
+			clearBtw(t.Detached)
 			// The lead time may also have moved back while clearing.
 			if err != nil && !due() {
 				return protocol.KeepAliveAttempt{}, step, nil
@@ -555,6 +553,7 @@ func (h *Handler) sendBtw(ctx context.Context, t *attach.Term, due func() bool) 
 func (h *Handler) submitBtw(t btwTerminal, due func() bool) (r protocol.KeepAliveAttempt, step string, possible bool, err error) {
 	r = protocol.KeepAliveAttempt{At: h.opts.Now().UTC(), Skipped: protocol.KeepAliveSkipBlocked}
 	keys := attach.SendKeys(btwCommand, nil, 0)
+	pasteAllowed := false
 	sent, err := t.SendIf(func(v attach.View) bool {
 		sc := v.Text()
 		if btwPanel(sc) {
@@ -572,13 +571,15 @@ func (h *Handler) submitBtw(t btwTerminal, due func() bool) (r protocol.KeepAliv
 			r.Skipped = protocol.KeepAliveSkipInput
 			return false
 		}
+		pasteAllowed = true
 		return true
 	}, keys[0])
+	// A failed write after the guard may still leave the paste in the input.
+	if pasteAllowed && err != nil {
+		return r, "enter", false, err
+	}
 	if !sent {
 		return r, "paste", false, err
-	}
-	if err != nil {
-		return r, "enter", false, err
 	}
 	// Enter was not written; a lead time moved back meanwhile withdraws the round.
 	notSent := func(err error) (protocol.KeepAliveAttempt, string, bool, error) {
@@ -615,10 +616,17 @@ func (h *Handler) submitBtw(t btwTerminal, due func() bool) (r protocol.KeepAliv
 	return r, "", true, nil
 }
 
-// clearBtw removes our command once it shows: Claude may draw the paste late.
-func clearBtw(t btwTerminal, deadline time.Time) {
-	t.WaitFor(func(s string) bool { return inInput(s, btwCommand) }, time.Until(deadline))
-	_, _ = sendBtwKey(t, btwTyped, attach.ClearLineKeys()[0], deadline)
+// A late echo must leave the clear key its own quiet period after a canceled paste.
+func clearBtw[T btwTerminal](detach func(time.Duration) (T, context.CancelFunc)) {
+	echo, stopEcho := detach(panelLeave)
+	shown := echo.WaitFor(func(s string) bool { return inInput(s, btwCommand) }, panelLeave)
+	stopEcho()
+	if !shown {
+		return
+	}
+	key, stopKey := detach(panelLeave)
+	defer stopKey()
+	_, _ = sendBtwKey(key, btwTyped, attach.ClearLineKeys()[0], time.Now().Add(panelLeave))
 }
 
 func sendBtwKey(t btwTerminal, guard func(attach.View) bool, key attach.Step, deadline time.Time) (bool, error) {
@@ -634,12 +642,15 @@ func sendBtwKey(t btwTerminal, guard func(attach.View) bool, key attach.Step, de
 
 func closeBtw(t btwTerminal, deadline time.Time) error {
 	_, err := sendBtwKey(t, func(v attach.View) bool { return btwAnswer(v.Text()) }, attach.CancelKeys()[0], deadline)
-	if err != nil {
+	if err != nil && !errors.Is(err, attach.ErrScreenTooSmall) {
 		return err
 	}
 	// With no Esc sent, someone closed the answer first; an empty input still confirms it.
 	if t.WaitFor(func(s string) bool { return !btwPanel(s) && inputEmpty(s) }, time.Until(deadline)) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	return errors.New("answer did not close onto empty input")
 }
