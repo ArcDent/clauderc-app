@@ -243,16 +243,34 @@ jobs:
               echo "@arcdent/$name@$VERSION 已发布，跳过"
               continue
             fi
+            tgz="dist/npm/arcdent-$name-$VERSION.tgz"
             # The registry read cache can lag behind a publish for a few
             # minutes, so on a re-run npm view may miss the version and the
-            # publish then fails with E403. Treat that as already published.
-            if ! output=$(npm publish --access public --tag "$tag" "dist/npm/arcdent-$name-$VERSION.tgz" 2>&1); then
+            # publish then fails with E403 (previously published) or E409
+            # (previously staged). Skip only once the registry shows this
+            # very tarball; a missing or different one fails the job.
+            if ! output=$(npm publish --access public --tag "$tag" "$tgz" 2>&1); then
               printf '%s\n' "$output"
-              if printf '%s\n' "$output" | grep -q 'previously published versions'; then
-                echo "@arcdent/$name@$VERSION 已由上次运行发布，跳过"
-                continue
+              if ! printf '%s\n' "$output" | grep -Eq 'previously (published|staged) version'; then
+                exit 1
               fi
-              exit 1
+              want="sha512-$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
+              got=
+              for pause in 0 30 60 90 120; do
+                sleep "$pause"
+                got=$(npm view "@arcdent/$name@$VERSION" dist.integrity 2>/dev/null) || got=
+                [ -n "$got" ] && break
+              done
+              if [ -z "$got" ]; then
+                echo "::error::@arcdent/$name@$VERSION 之前发布过，但等了 5 分钟 registry 上仍查不到这个版本，稍后重跑"
+                exit 1
+              fi
+              if [ "$got" != "$want" ]; then
+                echo "::error::@arcdent/$name@$VERSION 在 registry 上的内容和这次构建的包不一致：registry $got，本地 $want"
+                exit 1
+              fi
+              echo "@arcdent/$name@$VERSION 已由上次运行发布，内容一致，跳过"
+              continue
             fi
             printf '%s\n' "$output"
           done

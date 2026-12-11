@@ -664,24 +664,23 @@ func TestRefreshPushesAtOnce(t *testing.T) {
 // may still show a session that was just removed.
 func TestRefreshDropsStaleRead(t *testing.T) {
 	f := newSlowFixture(t)
-	// The read Refresh starts sees the session working, then takes 1s.
+	// Hold the working snapshot until the second Refresh has made it stale.
 	f.setAgents(t, "busy")
-	f.writeSample(t, "agents.delay", "1")
-	before := f.calls(t)
+	f.writeSample(t, "agents.hold", "")
 	f.h.Refresh()
-	deadline := time.Now().Add(2 * time.Second)
-	for f.calls(t) == before {
-		if time.Now().After(deadline) {
-			t.Fatal("the poller did not start a read")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(f.sample, "agents.read")); err == nil {
+			break
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	// Meanwhile the session is removed.
-	if err := os.Remove(filepath.Join(f.sample, "agents.delay")); err != nil {
-		t.Fatal(err)
+		if time.Now().After(deadline) {
+			t.Fatal("the poller did not read the working session")
+		}
 	}
 	f.writeSample(t, "agents.json", "[]")
 	f.h.Refresh()
+	if err := os.Remove(filepath.Join(f.sample, "agents.hold")); err != nil {
+		t.Fatal(err)
+	}
 	list := f.nextEvents(t, "c1")["c1"]
 	if len(list.Sessions) != 0 {
 		t.Fatalf("first push = %+v, want the list without the removed session", list)

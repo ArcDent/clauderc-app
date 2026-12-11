@@ -176,15 +176,6 @@ func RewindShown(screen string) bool {
 	return rewindTitle(strings.Split(screen, "\n")) >= 0
 }
 
-// RewindOpen reports whether either screen of the panel is showing.
-func RewindOpen(screen string) bool {
-	if _, ok := ParseRewindList(screen); ok {
-		return true
-	}
-	_, ok := ParseRewindOptions(screen)
-	return ok
-}
-
 // RewindRowMatches reports whether a list row, or the quote on the second
 // screen, shows the message text: a row cut short with "…" starts the
 // message, any other is the whole message or its whole first line. Line

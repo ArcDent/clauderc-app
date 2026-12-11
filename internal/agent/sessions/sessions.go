@@ -202,11 +202,7 @@ func (h *Handler) subscribe(ctx context.Context, req protocol.Envelope) protocol
 	h.mu.Unlock()
 
 	list.Rev = replyRev
-	data, err := json.Marshal(list)
-	if err != nil {
-		return agent.Fail(req, protocol.CodeInternal, agent.InternalMessage)
-	}
-	return agent.Reply(req, json.RawMessage(data))
+	return agent.Reply(req, list)
 }
 
 // ClientGone implements agent.ClientTracker.
@@ -217,22 +213,20 @@ func (h *Handler) ClientGone(client string) {
 // AllClientsGone implements agent.ClientTracker: it drops every
 // subscription and stops polling; later subscribes work as usual.
 func (h *Handler) AllClientsGone() {
-	h.mu.Lock()
-	for a := range h.opening {
-		a.canceled = true
-		a.cancel()
-	}
-	h.subs = map[string]bool{}
-	cancel, done := h.takePoller()
-	h.mu.Unlock()
-	halt(cancel, done)
+	h.stopAll(false)
 }
 
 // Close stops polling and drops all subscriptions for good: later
 // subscribes get an error response.
 func (h *Handler) Close() {
+	h.stopAll(true)
+}
+
+func (h *Handler) stopAll(closing bool) {
 	h.mu.Lock()
-	h.closed = true
+	if closing {
+		h.closed = true
+	}
 	for a := range h.opening {
 		a.canceled = true
 		a.cancel()

@@ -229,7 +229,11 @@ fun dirGroups(
 }
 
 /** Groups sessions by profile in the agent's order, pending first, then most recent first. */
-fun groupSessions(list: SessionList, names: Map<String, String>): List<SessionGroup> {
+fun groupSessions(
+    list: SessionList, names: Map<String, String>, folded: Set<String> = emptySet(),
+    foldedDirs: Map<String, Set<String>> = emptyMap(), foldedForks: Set<String> = emptySet(),
+    branchFilters: Map<String, Map<String, String>> = emptyMap(), branches: Map<String, GitBranchesResponse> = emptyMap(),
+): List<SessionGroup> {
     val profiles = list.profiles.toMutableList()
     val known = profiles.map { it.id }.toSet()
     // Sessions that point at an unknown profile still need a home: the 「其他」 group.
@@ -251,6 +255,11 @@ fun groupSessions(list: SessionList, names: Map<String, String>): List<SessionGr
             sessions = members.sortedWith(
                 compareByDescending<Session> { it.state == SessionState.Pending }.thenByDescending { it.lastActiveAt },
             ),
+            collapsed = p.id in folded,
+            foldedDirs = foldedDirs[p.id].orEmpty(),
+            foldedForks = foldedForks,
+            branchFilters = branchFilters[p.id].orEmpty(),
+            branches = branches,
         )
     }
 }
@@ -383,15 +392,9 @@ class SessionsViewModel(
         SessionsUiState(
             machine = machines?.firstOrNull { it.id == machineId },
             groups = sessions[machineId]?.let { list ->
-                groupSessions(list.withActs(act.acts), settings.names).filterNot { it.profile.id in forget.ids }.map {
-                    it.copy(
-                        collapsed = it.profile.id in settings.folded,
-                        foldedDirs = settings.foldedDirs[it.profile.id].orEmpty(),
-                        foldedForks = settings.foldedForks,
-                        branchFilters = filters[it.profile.id].orEmpty(),
-                        branches = cached,
-                    )
-                }
+                groupSessions(
+                    list.withActs(act.acts), settings.names, settings.folded, settings.foldedDirs, settings.foldedForks, filters, cached,
+                ).filterNot { it.profile.id in forget.ids }
             },
             refreshing = act.refreshing,
             usage = act.usage,
@@ -653,6 +656,32 @@ class SessionsViewModel(
         }.awaitAll()
     }
 
+    private suspend fun readWarmupAccount(gen: Long, preloaded: UsageResponse? = null, onFailure: () -> Unit = {}): String? {
+        val freshUsage = preloaded ?: try {
+            relay.call(Method.USAGE_GET, machineId, Empty(), Empty.serializer(), UsageResponse.serializer())
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            if (gen == warmupLoadGen) {
+                warmupLoadState = WarmupLoadState.Failed
+                onFailure()
+            }
+            return null
+        }
+        if (gen != warmupLoadGen) return null
+        usageGen++
+        usage.value = freshUsage
+        val accountId = freshUsage.account?.id
+        if (accountId == null) {
+            warmupLoadState = WarmupLoadState.Idle
+            confirmedWarmup = null
+            warmup.value = WarmupUiState()
+        }
+        return accountId
+    }
+
+    private fun summarizePeers(results: List<PeerWarmupCheck>) =
+        results.filterIsInstance<PeerWarmupCheck.Active>().firstOrNull() to results.any { it is PeerWarmupCheck.Failed }
+
     private fun reloadWarmup(preloadedUsage: UsageResponse? = null) {
         warmupLoadJob?.cancel()
         warmupCheckJob?.cancel()
@@ -668,23 +697,7 @@ class SessionsViewModel(
         warmupLoadState = WarmupLoadState.Loading
         warmupLoadJob = viewModelScope.launch {
             // Re-read this machine's account on every check so an account switch on the host cannot reuse a stale id.
-            val freshUsage = preloadedUsage ?: try {
-                relay.call(Method.USAGE_GET, machineId, Empty(), Empty.serializer(), UsageResponse.serializer())
-            } catch (e: Exception) {
-                if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                if (gen == warmupLoadGen) warmupLoadState = WarmupLoadState.Failed
-                return@launch
-            }
-            if (gen != warmupLoadGen) return@launch
-            usageGen++
-            usage.value = freshUsage
-            val accountId = freshUsage.account?.id
-            if (accountId == null) {
-                warmupLoadState = WarmupLoadState.Idle
-                confirmedWarmup = null
-                warmup.value = WarmupUiState()
-                return@launch
-            }
+            val accountId = readWarmupAccount(gen, preloadedUsage) ?: return@launch
             val ownJob = async {
                 try {
                     Result.success(relay.call(Method.WARMUP_GET, machineId, Empty(), Empty.serializer(), Warmup.serializer()))
@@ -697,8 +710,7 @@ class SessionsViewModel(
             val own = ownJob.await().getOrNull()
             val peerResults = peerJob.await()
             if (gen != warmupLoadGen) return@launch
-            val activePeer = peerResults.filterIsInstance<PeerWarmupCheck.Active>().firstOrNull()
-            val anyPeerFailed = peerResults.any { it is PeerWarmupCheck.Failed }
+            val (activePeer, anyPeerFailed) = summarizePeers(peerResults)
             warmupLoadState = if (own == null || anyPeerFailed) WarmupLoadState.Failed else WarmupLoadState.Ready
             // A write already in flight when this load began can still race with warmup.get.
             val overlappedWrite = writeInFlightAtStart || warmupSeq != seqAtStart
@@ -763,34 +775,14 @@ class SessionsViewModel(
         // Re-check same-account online peers right before enabling so sequential enables from two phones cannot both pass.
         val gen = warmupLoadGen
         warmupCheckJob = viewModelScope.launch {
-            val freshUsage = try {
-                relay.call(Method.USAGE_GET, machineId, Empty(), Empty.serializer(), UsageResponse.serializer())
-            } catch (e: Exception) {
-                if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                if (gen == warmupLoadGen) {
-                    warmupLoadState = WarmupLoadState.Failed
-                    _messages.trySend("没能读到预热设置，稍后再试")
-                }
-                return@launch
-            }
-            if (gen != warmupLoadGen) return@launch
-            usageGen++
-            usage.value = freshUsage
-            val accountId = freshUsage.account?.id
-            if (accountId == null) {
-                warmupLoadState = WarmupLoadState.Idle
-                confirmedWarmup = null
-                warmup.value = WarmupUiState()
-                return@launch
-            }
+            val accountId = readWarmupAccount(gen) { _messages.trySend("没能读到预热设置，稍后再试") } ?: return@launch
             val peerResults = checkPeerWarmups(accountId)
             if (gen != warmupLoadGen) return@launch
             if (!isMachineOnline()) {
                 _messages.trySend("目标机不在线")
                 return@launch
             }
-            val activePeer = peerResults.filterIsInstance<PeerWarmupCheck.Active>().firstOrNull()
-            val anyPeerFailed = peerResults.any { it is PeerWarmupCheck.Failed }
+            val (activePeer, anyPeerFailed) = summarizePeers(peerResults)
             warmup.update { it.copy(peerMachineName = activePeer?.name, peerWarmup = activePeer?.warmup) }
             if (activePeer != null) {
                 warmupLoadState = if (anyPeerFailed) WarmupLoadState.Failed else WarmupLoadState.Ready

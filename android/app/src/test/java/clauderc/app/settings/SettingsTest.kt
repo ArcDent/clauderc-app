@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -103,6 +104,12 @@ class SettingsTest {
 
     private fun pick(label: String) {
         compose.onNodeWithText(label).performClick()
+        waitForSelection(hasText(label))
+    }
+
+    private fun waitForSelection(option: SemanticsMatcher) {
+        // The reveal only starts animating once the saved appearance reaches the UI.
+        compose.waitUntil(5_000) { compose.onAllNodes(option and isSelected()).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
     }
 
@@ -148,14 +155,14 @@ class SettingsTest {
         compose.waitUntil("印版 light background", 5_000) { backgroundPixel() == PlateLightColors.bg.toArgb() }
         compose.onNodeWithText("墨黑").assertIsSelected()
         compose.onNodeWithText("群青").performScrollTo().performClick()
+        waitForSelection(hasText("群青"))
         compose.onNodeWithText("底栏样式").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("贴底通栏").performScrollTo().performClick()
-        compose.waitUntil(5_000) {
-            runBlocking {
-                val a = theme.appearance.first()
-                a.style == UiStyle.Plate && a.plateInk == PlateInk.Ultra && a.plateNav == PlateNavStyle.Dock
-            }
-        }
+        waitForSelection(hasText("贴底通栏"))
+        val saved = runBlocking { theme.appearance.first() }
+        assertEquals(UiStyle.Plate, saved.style)
+        assertEquals(PlateInk.Ultra, saved.plateInk)
+        assertEquals(PlateNavStyle.Dock, saved.plateNav)
 
         compose.activityRule.scenario.recreate()
         waitFor("墨色")
@@ -179,13 +186,16 @@ class SettingsTest {
         waitFor("主题色")
         compose.onAllNodes(swatches).assertCountEquals(10)
         compose.onNodeWithContentDescription("跟随壁纸").performClick()
-        compose.waitForIdle()
-        compose.waitUntil(5_000) { runBlocking { theme.appearance.first().accent == AccentChoice.Wallpaper } }
+        waitForSelection(hasContentDescription("跟随壁纸"))
+        assertEquals(AccentChoice.Wallpaper, runBlocking { theme.appearance.first().accent })
         val expected = dynamicLightColorScheme(compose.activity).primary.toArgb()
         // The Wallpaper swatch itself renders the system dynamic primary colour.
-        val swatch = compose.onNodeWithContentDescription("跟随壁纸").captureToImage()
         val px = IntArray(1)
-        swatch.readPixels(px, startX = swatch.width / 2, startY = swatch.height / 3, width = 1, height = 1)
+        compose.waitUntil("跟随壁纸 swatch colour", 5_000) {
+            val swatch = compose.onNodeWithContentDescription("跟随壁纸").captureToImage()
+            swatch.readPixels(px, startX = swatch.width / 2, startY = swatch.height / 3, width = 1, height = 1)
+            px[0] == expected
+        }
         assertEquals(expected, px[0])
     }
 

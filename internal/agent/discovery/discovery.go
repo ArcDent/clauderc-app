@@ -33,7 +33,7 @@ type Source struct {
 	ClaudeDir string
 	// ProfilesFile is the launch template cache, normally profiles.json
 	// beside agent.toml (config.Config.ProfilesFile). Empty disables the
-	// cache: List then reads profiles from jobs/ only and writes nothing.
+	// cache: ListTargets then reads profiles from jobs/ only and writes nothing.
 	ProfilesFile string
 }
 
@@ -194,7 +194,7 @@ func (s Source) Targets(ctx context.Context) ([]Target, error) {
 }
 
 // sessions is Sessions plus the full profile and the Target of each
-// session, index for index, so List never has to guess a profile back
+// session, index for index, so ListTargets never has to guess a profile back
 // from its id.
 func (s Source) sessions(ctx context.Context) ([]protocol.Session, []protocol.Profile, []Target, error) {
 	entries, err := s.agents(ctx, "--json", "--all")
@@ -320,25 +320,8 @@ func (s Source) readJobDir(name string) jobState {
 	return job
 }
 
-// ProfileOf identifies the launch profile of the session with short id
-// jobID from jobs/<jobID>/state.json.
-func (s Source) ProfileOf(jobID string) protocol.Profile {
-	return profileOfJob(s.readJob(jobID))
-}
-
-// List returns the background sessions with their profiles, plus every
-// profile seen in the jobs history or the template cache unless forgotten.
-// The "other" profile is listed only while
-// a session falls into it. Each profile with a template carries the
-// models of that template. Templates found in jobs/ are saved to
-// ProfilesFile first; failing to save them does not fail List.
-func (s Source) List(ctx context.Context) (protocol.SessionList, error) {
-	list, _, err := s.ListTargets(ctx)
-	return list, err
-}
-
-// ListTargets is List plus the Target of each listed session, index for
-// index.
+// ListTargets returns background sessions, their profiles and their corresponding targets.
+// It includes profiles from job history and saved templates unless forgotten.
 func (s Source) ListTargets(ctx context.Context) (protocol.SessionList, []Target, error) {
 	sessions, sessionProfiles, targets, err := s.sessions(ctx)
 	if err != nil {

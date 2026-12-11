@@ -659,7 +659,7 @@ class OverlayExitTest {
                         state = createState,
                         anchor = null,
                         onClose = { createOpen = false },
-                        onSubmit = { submitted++ }, onDir = {}, onPickDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
+                        onSubmit = { submitted++ }, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
                         onTrust = { trusted++; createState = createState.copy(trusting = true) },
                         onDismissTrust = { trustDismissed++; createState = createState.copy(untrusted = null) },
                         createdSessionId = createdId,

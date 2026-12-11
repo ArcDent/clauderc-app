@@ -56,7 +56,7 @@ func writeLines(t *testing.T, lines ...string) string {
 	return path
 }
 
-func TestContextOfTakesTheLastMainReply(t *testing.T) {
+func TestTailOfTakesTheLastMainReply(t *testing.T) {
 	path := writeLines(t,
 		`{"type":"user","message":{"role":"user","content":"hi"}}`,
 		reply("claude-opus-4-5", "", 10, 20, 30, false),
@@ -66,30 +66,32 @@ func TestContextOfTakesTheLastMainReply(t *testing.T) {
 		`{"type":"assistant","message":{"model":"<synthetic>","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}`,
 		`{"type":"system","subtype":"turn_duration"}`,
 	)
-	got, err := ContextOf(path)
+	tail, err := TailOf(path)
+	got := tail.Context
 	want := protocol.SessionContext{UsedTokens: 149205, WindowTokens: longWindow}
 	if err != nil || got == nil || *got != want {
-		t.Fatalf("ContextOf = %+v, %v; want %+v", got, err, want)
+		t.Fatalf("TailOf.Context = %+v, %v; want %+v", got, err, want)
 	}
 }
 
-func TestContextOfWithoutReply(t *testing.T) {
+func TestTailOfWithoutReply(t *testing.T) {
 	path := writeLines(t, `{"type":"user","message":{"role":"user","content":"hi"}}`)
-	if got, err := ContextOf(path); err != nil || got != nil {
-		t.Errorf("ContextOf = %+v, %v; want nil", got, err)
+	if got, err := TailOf(path); err != nil || got.Context != nil {
+		t.Errorf("TailOf.Context = %+v, %v; want nil", got.Context, err)
 	}
-	if _, err := ContextOf(filepath.Join(t.TempDir(), "missing.jsonl")); err == nil {
+	if _, err := TailOf(filepath.Join(t.TempDir(), "missing.jsonl")); err == nil {
 		t.Error("missing file: no error")
 	}
 }
 
-func TestContextOfLooksFurtherBehindLongLines(t *testing.T) {
+func TestTailOfLooksFurtherBehindLongLines(t *testing.T) {
 	// A pasted image makes a user line longer than the first tail.
 	big := `{"type":"user","message":{"role":"user","content":"` + strings.Repeat("x", int(contextTails[0])+10) + `"}}`
 	path := writeLines(t, reply("claude-opus-5-5", "claude-opus-5-5", 5, 0, 70000, false), big)
-	got, err := ContextOf(path)
+	tail, err := TailOf(path)
+	got := tail.Context
 	if err != nil || got == nil || got.UsedTokens != 70005 || got.WindowTokens != longWindow {
-		t.Errorf("ContextOf = %+v, %v", got, err)
+		t.Errorf("TailOf.Context = %+v, %v", got, err)
 	}
 }
 func TestForkSourceText(t *testing.T) {

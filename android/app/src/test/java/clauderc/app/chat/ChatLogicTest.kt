@@ -49,6 +49,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -1223,16 +1226,16 @@ class ChatLogicTest {
         assertTrue(vm.state.value.outgoing.isEmpty())
     }
 
-    @Test fun twoSimultaneousFailedSendsKeepBothTextsInRestoreAndDraft() = runTest(dispatcher) {
+    @Test fun twoSimultaneousFailedSendsKeepBothTextsInRestoreAndDraft() = runTest {
         val storeScope = CoroutineScope(Dispatchers.IO + Job())
         val drafts = clauderc.app.data.DraftStore(
             androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = storeScope, produceFile = { java.io.File(tmp.root, "both-fail.preferences_pb") }),
         )
         val cache = ChatCache()
-        val gates = mutableListOf<CompletableDeferred<Unit>>()
+        val gates = Channel<Pair<String, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
         relay.on(Method.CHAT_SEND) {
             val g = CompletableDeferred<Unit>()
-            gates += g
+            gates.send(it.decode(ChatSendRequest.serializer()).text to g)
             g.await()
             throw clauderc.app.net.RemoteException(ErrorCode.NOT_DELIVERED, "没送达")
         }
@@ -1240,19 +1243,19 @@ class ChatLogicTest {
         val vm1 = androidx.lifecycle.ViewModelProvider(store1, object : androidx.lifecycle.ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-                ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, cache = cache, background = dispatcher, drafts = drafts) as T
+                ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), backgroundScope, compress = { it }, cache = cache, background = dispatcher, drafts = drafts) as T
         })[ChatViewModel::class.java]
         assertTrue(vm1.send("第一条消息"))
         store1.clear()
 
-        val vm2 = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, cache = cache, background = dispatcher, drafts = drafts)
+        val vm2 = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), backgroundScope, compress = { it }, cache = cache, background = dispatcher, drafts = drafts)
         assertTrue(vm2.send("第二条消息"))
-        eventually { while (gates.size < 2) kotlinx.coroutines.yield() }
-        assertEquals(2, gates.size)
+        val replies = eventually { listOf(gates.receive(), gates.receive()).toMap() }
+        assertEquals(2, relay.sent(Method.CHAT_SEND).size)
 
-        // Both fail concurrently while vm2 is open.
-        gates[0].complete(Unit)
-        gates[1].complete(Unit)
+        // Both requests are in flight. Queue their failures in message order, not arrival order.
+        replies.getValue("第一条消息").complete(Unit)
+        replies.getValue("第二条消息").complete(Unit)
         assertEquals("第一条消息\n第二条消息", eventually { vm2.state.first { it.restore?.text == "第一条消息\n第二条消息" } }.restore?.text)
         assertEquals("第一条消息\n第二条消息", eventually { drafts.draft("m-1", "s-need").first { it.contains("第一条消息") && it.contains("第二条消息") } })
         storeScope.cancel()
@@ -1753,13 +1756,23 @@ class ChatLogicTest {
         )
         try {
             val vm = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, compress = { it }, background = dispatcher, drafts = drafts)
-            val stop = hold(Method.CHAT_INTERRUPT) {
-                ProtocolJson.encodeToJsonElement(ChatInterruptResponse.serializer(), ChatInterruptResponse("帮我看看这个报错"))
+            val calls = Channel<Job>(Channel.UNLIMITED)
+            val replies = Channel<String>(Channel.UNLIMITED)
+            relay.on(Method.CHAT_INTERRUPT) {
+                calls.send(currentCoroutineContext().job)
+                ProtocolJson.encodeToJsonElement(ChatInterruptResponse.serializer(), ChatInterruptResponse(replies.receive()))
+            }
+            suspend fun restoredAfterReply(text: String, previousId: Long? = null): ChatUiState {
+                replies.send(text)
+                return eventually {
+                    // The restore is visible before the interrupt job releases its reentry guard.
+                    calls.receive().join()
+                    vm.state.first { it.notice == null && it.restore != null && it.restore.id != previousId }
+                }
             }
             vm.interrupt()
             assertEquals("已中断", vm.state.value.notice)
-            stop.complete(Unit)
-            val s1 = eventually { vm.state.first { it.notice == null && it.restore != null } }
+            val s1 = restoredAfterReply("帮我看看这个报错")
             val r1 = requireNotNull(s1.restore)
             assertEquals("帮我看看这个报错", r1.text)
             assertTrue(r1.append)
@@ -1769,9 +1782,8 @@ class ChatLogicTest {
             // Composer already has typed text: restored text appends without dropping it.
             r1.applyDraft!!.invoke { it.text }
             vm.typed("先补充一句")
-            relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse("再看看这个日志"))
             vm.interrupt()
-            val s2 = eventually { vm.state.first { it.notice == null && it.restore != null } }
+            val s2 = restoredAfterReply("再看看这个日志", r1.id)
             val r2 = requireNotNull(s2.restore)
             assertEquals("再看看这个日志", r2.text)
             assertTrue(r2.append)
@@ -1781,9 +1793,8 @@ class ChatLogicTest {
             assertEquals("cancelled debounce timer does not overwrite draft", "先补充一句\n再看看这个日志", drafts.draft("m-1", "s-need").first())
 
             // Unconsumed restore text merges like takeBack rather than replacing.
-            relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse("第三句"))
             vm.interrupt()
-            val s3 = eventually { vm.state.first { it.notice == null && it.restore?.id != r2.id } }
+            val s3 = restoredAfterReply("第三句", r2.id)
             val r3 = requireNotNull(s3.restore)
             assertEquals("再看看这个日志\n第三句", r3.text)
             assertTrue(r3.append)

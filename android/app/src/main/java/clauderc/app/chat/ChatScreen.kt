@@ -12,6 +12,8 @@ import clauderc.app.ui.components.glassPane
 import clauderc.app.ui.theme.page
 import clauderc.app.data.UiStyle
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -158,6 +160,7 @@ import clauderc.app.protocol.Command
 import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.KeepAliveMode
 import clauderc.app.protocol.ModelOption
+import clauderc.app.protocol.Pending
 import clauderc.app.protocol.PermissionMode
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.Subagent
@@ -346,6 +349,29 @@ fun ChatScreen(
     val ui = Clauderc.style
     val floating = ui == UiStyle.Clear || ui == UiStyle.Ink
     val glass = if (ui == UiStyle.Clear) rememberHazeState() else null
+    val gitButton: @Composable (Boolean) -> Unit = { small ->
+        var gitMenu by remember { mutableStateOf(false) }
+        val canAct = state.online && state.session != null
+        Box {
+            SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = canAct, small = small)
+            PopMenu(gitMenu && canAct, onDismiss = { gitMenu = false }) {
+                PopMenuItem("Fork", Symbols.CallSplit, onClick = { gitMenu = false; sheet = ChatSheet.Fork }, enabled = canAct, first = true)
+                PopMenuItem("Worktree", Symbols.AltRoute, onClick = { gitMenu = false; actions.onClearWorktreeError(); sheet = ChatSheet.Worktree }, enabled = canAct)
+                PopMenuItem("看 git", Symbols.AccountTree, onClick = { gitMenu = false; state.session?.cwd?.let(actions.onOpenGit) }, enabled = canAct)
+            }
+        }
+    }
+    val subtitle: @Composable RowScope.() -> Unit = {
+        // Short of room, the model's name gives way: the mode and the context show whole.
+        BarSubButton(
+            modelLabel(state.model).ifEmpty { "模型" }, onClick = openModels, enabled = state.online,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, busy = state.switchingMode, modifier = Modifier.testTag("chatModeButton"))
+        contextPercent(state.session?.context)?.let {
+            Text("上下文 $it%", fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1)
+        }
+    }
     val bar: @Composable () -> Unit = {
         if (ui == UiStyle.Ink) {
             val pillAnchor = rememberAnchorBox()
@@ -500,16 +526,7 @@ fun ChatScreen(
                         CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, working = working)
                     }
                     SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped)
-                    var gitMenu by remember { mutableStateOf(false) }
-                    Box {
-                        SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = state.online && state.session != null)
-                        val canAct = state.online && state.session != null
-                        PopMenu(gitMenu && canAct, onDismiss = { gitMenu = false }) {
-                            PopMenuItem("Fork", Symbols.CallSplit, onClick = { gitMenu = false; sheet = ChatSheet.Fork }, enabled = canAct, first = true)
-                            PopMenuItem("Worktree", Symbols.AltRoute, onClick = { gitMenu = false; actions.onClearWorktreeError(); sheet = ChatSheet.Worktree }, enabled = canAct)
-                            PopMenuItem("看 git", Symbols.AccountTree, onClick = { gitMenu = false; state.session?.cwd?.let(actions.onOpenGit) }, enabled = canAct)
-                        }
-                    }
+                    gitButton(false)
                 }
                 // 印版 ctxrule: solid-ink context progress bar along the bottom edge of the chat top bar (demo.html .ctxrule).
                 Box(
@@ -551,36 +568,15 @@ fun ChatScreen(
                                 )
                                 Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(sp.sp3), verticalAlignment = Alignment.CenterVertically) {
-                                BarSubButton(
-                                    modelLabel(state.model).ifEmpty { "模型" }, onClick = openModels, enabled = state.online,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, busy = state.switchingMode, modifier = Modifier.testTag("chatModeButton"))
-                                contextPercent(state.session?.context)?.let {
-                                    Text("上下文 $it%", fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1)
-                                }
-                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(sp.sp3), verticalAlignment = Alignment.CenterVertically, content = subtitle)
                         }
                     } else {
-                        BarTitle(title) {
-                            // Short of room, the model's name gives way: the mode and the context show whole.
-                            BarSubButton(
-                                modelLabel(state.model).ifEmpty { "模型" }, onClick = openModels, enabled = state.online,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, busy = state.switchingMode, modifier = Modifier.testTag("chatModeButton"))
-                            contextPercent(state.session?.context)?.let {
-                                Text("上下文 $it%", fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1)
-                            }
-                        }
+                        BarTitle(title, subtitle = subtitle)
                     }
                 },
                 actions = {
                     if (ui == UiStyle.Tile) {
                         // 素卡 grouped right white pill (.pillgroup): Cache + Terminal + Git together.
-                        var gitMenu by remember { mutableStateOf(false) }
-                        val canAct = state.online && state.session != null
                         Row(
                             Modifier
                                 .tileSurface(c.card, 999.dp)
@@ -592,14 +588,7 @@ fun ChatScreen(
                                 CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = true, working = working)
                             }
                             SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = true)
-                            Box {
-                                SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = canAct, small = true)
-                                PopMenu(gitMenu && canAct, onDismiss = { gitMenu = false }) {
-                                    PopMenuItem("Fork", Symbols.CallSplit, onClick = { gitMenu = false; sheet = ChatSheet.Fork }, enabled = canAct, first = true)
-                                    PopMenuItem("Worktree", Symbols.AltRoute, onClick = { gitMenu = false; actions.onClearWorktreeError(); sheet = ChatSheet.Worktree }, enabled = canAct)
-                                    PopMenuItem("看 git", Symbols.AccountTree, onClick = { gitMenu = false; state.session?.cwd?.let(actions.onOpenGit) }, enabled = canAct)
-                                }
-                            }
+                            gitButton(true)
                         }
                     } else {
                         val compact = barCache != null
@@ -608,17 +597,7 @@ fun ChatScreen(
                                 CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = compact, working = working)
                             }
                             SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = compact)
-                            // The git icon opens a small menu: fork this session, start one in a new worktree, or see git.
-                            var gitMenu by remember { mutableStateOf(false) }
-                            Box {
-                                SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = state.online && state.session != null, small = compact)
-                                val canAct = state.online && state.session != null
-                                PopMenu(gitMenu && canAct, onDismiss = { gitMenu = false }) {
-                                    PopMenuItem("Fork", Symbols.CallSplit, onClick = { gitMenu = false; sheet = ChatSheet.Fork }, enabled = canAct, first = true)
-                                    PopMenuItem("Worktree", Symbols.AltRoute, onClick = { gitMenu = false; actions.onClearWorktreeError(); sheet = ChatSheet.Worktree }, enabled = canAct)
-                                    PopMenuItem("看 git", Symbols.AccountTree, onClick = { gitMenu = false; state.session?.cwd?.let(actions.onOpenGit) }, enabled = canAct)
-                                }
-                            }
+                            gitButton(compact)
                         }
                     }
                 },
@@ -718,11 +697,7 @@ fun ChatScreen(
                     targetState = state.pending,
                     contentAlignment = Alignment.BottomStart,
                     contentKey = { it?.toolUseId },
-                    transitionSpec = {
-                        val room = SizeTransform(clip = false) { _, _ -> Motion.enter() }
-                        if (targetState != null) (Motion.panelIn + fadeIn(Motion.enter())).togetherWith(fadeOut(Motion.exit())).using(room)
-                        else (fadeIn(Motion.enter()) togetherWith Motion.panelOut + fadeOut(Motion.exit())).using(room).apply { targetContentZIndex = -1f }
-                    },
+                    transitionSpec = { pendingTransition() },
                     label = "panel",
                 ) { pending ->
                     if (pending != null) {
@@ -961,7 +936,6 @@ fun ChatScreen(
 /**
  * 清玻's unified chat control top-falling frosted glass panel (demo.html `A.openChatCtl` in `.drop.glass`).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClearChatControlDrop(
     title: String,
@@ -992,51 +966,58 @@ private fun ClearChatControlDrop(
             if (close != null) close(action) else { onDismiss(); action() }
         }
         SheetHead(title, meta.ifEmpty { null })
-        Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("模型", fontSize = 12.5.sp, color = c.fg3, fontWeight = FontWeight.Medium)
-            val models = state.models
-            when {
-                models == null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val fallback = modelLabel(state.model)
-                    if (fallback.isNotEmpty()) InkCtlChip(fallback, selected = true, enabled = false, onClick = {})
-                    Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
-                }
-                state.modelsError != null -> Text(state.modelsError, fontSize = 13.sp, color = c.fg2)
-                else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    models.forEach { m ->
-                        InkCtlChip(
-                            label = m.label.ifEmpty { m.id },
-                            selected = m.current,
-                            enabled = state.online,
-                            onClick = { if (!m.current) onSetModel(m) },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.size(2.dp))
-            Text("权限模式", fontSize = 12.5.sp, color = c.fg3, fontWeight = FontWeight.Medium)
-            val current = state.permissionMode
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (current.isNotEmpty() && current !in PermissionMode.switchable) {
-                    InkCtlChip(permissionModeLabel(current), selected = true, enabled = false, busy = state.switchingMode, onClick = {})
-                }
-                PermissionMode.switchable.forEach { mode ->
-                    InkCtlChip(
-                        label = permissionModeLabel(mode),
-                        selected = mode == current,
-                        enabled = state.online,
-                        danger = mode == PermissionMode.BYPASS,
-                        busy = mode == current && state.switchingMode,
-                        onClick = { if (mode != current) onSetMode(mode) },
-                    )
-                }
-            }
-        }
+        ChatControlOptions(state, 24.dp, onSetModel, onSetMode)
         HorizontalDivider(Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 4.dp), thickness = 1.dp, color = c.line)
         MenuItem("查看 git 仓库", onClick = { dismissThen(onOpenGit) }, icon = Symbols.AccountTree, supporting = dirName.ifEmpty { null }, enabled = canAct)
         MenuItem("打开终端视图", onClick = { dismissThen(onOpenTerm) }, icon = Symbols.Terminal, supporting = "实时 TUI", enabled = canTerm)
         MenuItem("Fork 新会话", onClick = { dismissThen(onFork) }, icon = Symbols.CallSplit, supporting = "从当前上下文分叉", enabled = canAct)
         MenuItem("新建 Worktree 会话", onClick = { dismissThen(onWorktree) }, icon = Symbols.AltRoute, supporting = "独立分支隔离改动", enabled = canAct)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChatControlOptions(state: ChatUiState, padding: Dp, onSetModel: (ModelOption) -> Unit, onSetMode: (String) -> Unit) {
+    val c = Clauderc.colors
+    Column(Modifier.padding(horizontal = padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("模型", fontSize = 12.5.sp, color = c.fg3, fontWeight = FontWeight.Medium)
+        val models = state.models
+        when {
+            models == null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val fallback = modelLabel(state.model)
+                if (fallback.isNotEmpty()) InkCtlChip(fallback, selected = true, enabled = false, onClick = {})
+                Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
+            }
+            state.modelsError != null -> Text(state.modelsError, fontSize = 13.sp, color = c.fg2)
+            else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                models.forEach { m ->
+                    InkCtlChip(
+                        label = m.label.ifEmpty { m.id },
+                        selected = m.current,
+                        enabled = state.online,
+                        onClick = { if (!m.current) onSetModel(m) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.size(2.dp))
+        Text("权限模式", fontSize = 12.5.sp, color = c.fg3, fontWeight = FontWeight.Medium)
+        val current = state.permissionMode
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (current.isNotEmpty() && current !in PermissionMode.switchable) {
+                InkCtlChip(permissionModeLabel(current), selected = true, enabled = false, busy = state.switchingMode, onClick = {})
+            }
+            PermissionMode.switchable.forEach { mode ->
+                InkCtlChip(
+                    label = permissionModeLabel(mode),
+                    selected = mode == current,
+                    enabled = state.online,
+                    danger = mode == PermissionMode.BYPASS,
+                    busy = mode == current && state.switchingMode,
+                    onClick = { if (mode != current) onSetMode(mode) },
+                )
+            }
+        }
     }
 }
 
@@ -1167,7 +1148,6 @@ private fun PlateCtlChip(label: String, selected: Boolean, enabled: Boolean, dan
  * 浮墨's unified chat control panel (demo.html `A.openChatCtl`): blooms downward from the top
  * title/branch pill with session meta, model chips, permission mode chips, and 4 quick actions.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InkChatControlPanel(
     title: String,
@@ -1205,48 +1185,7 @@ private fun InkChatControlPanel(
                     Text(meta, fontSize = 13.sp, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Column(Modifier.padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("模型", fontSize = 12.5.sp, color = c.fg3, fontWeight = FontWeight.Medium)
-                val models = state.models
-                when {
-                    models == null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val fallback = modelLabel(state.model)
-                        if (fallback.isNotEmpty()) {
-                            InkCtlChip(fallback, selected = true, enabled = false, onClick = {})
-                        }
-                        Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
-                    }
-                    state.modelsError != null -> Text(state.modelsError, fontSize = 13.sp, color = c.fg2)
-                    else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        models.forEach { m ->
-                            InkCtlChip(
-                                label = m.label.ifEmpty { m.id },
-                                selected = m.current,
-                                enabled = state.online,
-                                onClick = { if (!m.current) onSetModel(m) },
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.size(2.dp))
-                Text("权限模式", fontSize = 12.5.sp, color = c.fg3, fontWeight = FontWeight.Medium)
-                val current = state.permissionMode
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (current.isNotEmpty() && current !in PermissionMode.switchable) {
-                        InkCtlChip(permissionModeLabel(current), selected = true, enabled = false, busy = state.switchingMode, onClick = {})
-                    }
-                    PermissionMode.switchable.forEach { mode ->
-                        InkCtlChip(
-                            label = permissionModeLabel(mode),
-                            selected = mode == current,
-                            enabled = state.online,
-                            danger = mode == PermissionMode.BYPASS,
-                            busy = mode == current && state.switchingMode,
-                            onClick = { if (mode != current) onSetMode(mode) },
-                        )
-                    }
-                }
-            }
+            ChatControlOptions(state, 22.dp, onSetModel, onSetMode)
             HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 6.dp), thickness = 1.dp, color = c.edge)
             Text("快捷操作", modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 4.dp), fontSize = 12.5.sp, color = c.fg3)
             InkCtlActionRow(Symbols.AccountTree, "查看 git 仓库", dirName, enabled = canAct) { dismissThen(onOpenGit) }
@@ -1358,15 +1297,9 @@ private fun InkChatIsland(
     val ui = Clauderc.style
     val tile = ui == UiStyle.Tile
     val haptic = LocalHapticFeedback.current
-    var field by input
+    val field by input
     val text = field.text
-    val keyboard = WindowInsets.isImeVisible
-    val focus = LocalFocusManager.current
-    val wasUp = remember { BooleanArray(1) }
-    LaunchedEffect(keyboard) {
-        if (!keyboard && wasUp[0]) focus.clearFocus()
-        wasUp[0] = keyboard
-    }
+    ClearFocusOnKeyboardHide()
     val word = if (field.selection.collapsed) slashWord(text, field.selection.end) else null
     val hits = filterCommands(state.commands, word)
     val enabled = state.online
@@ -1384,25 +1317,7 @@ private fun InkChatIsland(
         val overlap = with(LocalDensity.current) { (sp.sp2 - 2.dp).roundToPx() }
         Lift(visible = hits != null && enabled && state.pending == null, modifier = Modifier.floatAbove(overlap)) {
             SlashPopup(shown.first, query = shown.second) { cmd ->
-                val w = word ?: return@SlashPopup
-                when {
-                    cmd.name.equals("model", ignoreCase = true) -> {
-                        field = TextFieldValue(text.removeRange(w.start, w.end), TextRange(w.start))
-                        actions.onDraft(field.text)
-                        onModels()
-                    }
-                    cmd.panel == true -> if (actions.onSend("/" + cmd.name)) {
-                        haptic.tap()
-                        val rest = text.removeRange(w.start, w.end).trim()
-                        field = TextFieldValue(rest, TextRange(rest.length))
-                        actions.onDraft(rest)
-                        actions.onOpenTerm()
-                    }
-                    else -> {
-                        field = pickCommand(field, w, cmd.name)
-                        actions.onDraft(field.text)
-                    }
-                }
+                selectCommand(cmd, word, text, input, actions, haptic, onModels)
             }
         }
 
@@ -1450,11 +1365,7 @@ private fun InkChatIsland(
                 targetState = state.pending,
                 contentAlignment = Alignment.BottomStart,
                 contentKey = { it?.toolUseId },
-                transitionSpec = {
-                    val room = SizeTransform(clip = false) { _, _ -> Motion.enter() }
-                    if (targetState != null) (Motion.panelIn + fadeIn(Motion.enter())).togetherWith(fadeOut(Motion.exit())).using(room)
-                    else (fadeIn(Motion.enter()) togetherWith Motion.panelOut + fadeOut(Motion.exit())).using(room).apply { targetContentZIndex = -1f }
-                },
+                transitionSpec = { pendingTransition() },
                 label = "inkIslandPanel",
             ) { pending ->
                 if (pending != null) {
@@ -1469,51 +1380,18 @@ private fun InkChatIsland(
                 } else {
                     Column(Modifier.fillMaxWidth()) {
                         if (state.attachments.isNotEmpty()) {
-                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Row(
-                                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(sp.sp2),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    state.attachments.forEach { a ->
-                                        androidx.compose.runtime.key(a.id) {
-                                            val bitmap = rememberChatImage(a) { a.jpeg }
-                                            val press = remember { MutableInteractionSource() }
-                                            Box(Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)).background(c.surface)) {
-                                                if (bitmap != null) Image(bitmap, contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                                Box(
-                                                    Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(3.dp)
-                                                        .pressShrink(press, PressKind.Icon)
-                                                        .size(20.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.Black.copy(alpha = 0.55f))
-                                                        .clickable(press, controlPress(PressKind.Icon, fill = Color.White.copy(alpha = 0.24f)), role = Role.Button, onClickLabel = "移除") { actions.onRemoveImage(a.id) }
-                                                        .semantics { contentDescription = "移除 ${a.name}" },
-                                                    contentAlignment = Alignment.Center,
-                                                ) { Icon(Symbols.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp)) }
-                                            }
-                                        }
-                                    }
-                                    val press = remember { MutableInteractionSource() }
-                                    Box(
-                                        Modifier
-                                            .pressShrink(press, PressKind.Attach)
-                                            .size(60.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(c.surface2)
-                                            .border(1.dp, c.edge, RoundedCornerShape(12.dp))
-                                            .clickable(press, controlPress(PressKind.Attach), role = Role.Button, onClickLabel = "再添加图片") { onAttach(attachAnchor.rect) },
-                                        contentAlignment = Alignment.Center,
-                                    ) { Icon(Symbols.Add, contentDescription = "再添加图片", tint = c.fg2) }
-                                }
-                                Text(
-                                    "%.1f / %d MB".format(state.attachments.bytes / 1048576.0, ChatLimits.MAX_IMAGES_TOTAL_BYTES shr 20),
-                                    fontSize = Clauderc.fontSizes.caption,
-                                    color = c.fg3,
-                                    modifier = Modifier.padding(start = sp.sp2),
-                                )
+                            AttachmentStrip(state, actions, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
+                                val press = remember { MutableInteractionSource() }
+                                Box(
+                                    Modifier
+                                        .pressShrink(press, PressKind.Attach)
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(c.surface2)
+                                        .border(1.dp, c.edge, RoundedCornerShape(12.dp))
+                                        .clickable(press, controlPress(PressKind.Attach), role = Role.Button, onClickLabel = "再添加图片") { onAttach(attachAnchor.rect) },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(Symbols.Add, contentDescription = "再添加图片", tint = c.fg2) }
                             }
                         }
                         state.attachError?.let { err ->
@@ -1535,34 +1413,7 @@ private fun InkChatIsland(
                                     .clickable(attachPress, controlPress(PressKind.Attach, corner = 100.dp), enabled = enabled, role = Role.Button) { onAttach(attachAnchor.rect) },
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Symbols.Image, contentDescription = "添加图片", tint = if (enabled) c.fg2 else c.fg3, modifier = Modifier.size(20.dp)) }
-                            BasicTextField(
-                                value = field,
-                                onValueChange = {
-                                    if (it.text != field.text) actions.onDraft(it.text)
-                                    field = it
-                                },
-                                enabled = enabled,
-                                modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 12.dp).testTag("composer"),
-                                textStyle = TextStyle(color = c.fg, fontSize = Clauderc.fontSizes.body, lineHeight = 1.4.em),
-                                cursorBrush = SolidColor(c.accent),
-                                maxLines = 5,
-                                decorationBox = { inner ->
-                                    Box {
-                                        if (text.isEmpty()) {
-                                            Text(
-                                                when {
-                                                    !enabled -> "离线，不能发送"
-                                                    state.state == SessionState.Stopped -> "发消息会先唤醒会话"
-                                                    else -> "发消息"
-                                                },
-                                                color = c.fg3,
-                                                fontSize = Clauderc.fontSizes.body,
-                                            )
-                                        }
-                                        inner()
-                                    }
-                                },
-                            )
+                            ComposerField(input, state, actions.onDraft)
                             val canSend = enabled && !state.sending && !state.rewinding && (text.isNotBlank() || state.attachments.isNotEmpty())
                             val sendPress = remember { MutableInteractionSource() }
                             val sendFill = when {
@@ -1582,18 +1433,7 @@ private fun InkChatIsland(
                                     .clip(CircleShape)
                                     .background(sendFill)
                                     .clickable(sendPress, controlPress(PressKind.Send, PressTone.Primary, corner = 100.dp), enabled = canSend, role = Role.Button, onClickLabel = "发送") {
-                                        when {
-                                            isModelCommand(text) -> {
-                                                field = TextFieldValue()
-                                                actions.onDraft("")
-                                                onModels()
-                                            }
-                                            actions.onSend(text) -> {
-                                                haptic.tap()
-                                                field = TextFieldValue()
-                                                if (isPanelCommand(state.commands, text)) actions.onOpenTerm()
-                                            }
-                                        }
+                                        sendInput(text, input, state.commands, actions, haptic, onModels)
                                     }
                                     .semantics { contentDescription = "发送" },
                                 contentAlignment = Alignment.Center,
@@ -1603,6 +1443,152 @@ private fun InkChatIsland(
                 }
             }
         }
+    }
+}
+
+private fun AnimatedContentTransitionScope<Pending?>.pendingTransition(): ContentTransform {
+    val room = SizeTransform(clip = false) { _, _ -> Motion.enter() }
+    return if (targetState != null) (Motion.panelIn + fadeIn(Motion.enter())).togetherWith(fadeOut(Motion.exit())).using(room)
+    else (fadeIn(Motion.enter()) togetherWith Motion.panelOut + fadeOut(Motion.exit())).using(room).apply { targetContentZIndex = -1f }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClearFocusOnKeyboardHide() {
+    // With the keyboard put away there is nothing to type into, so the field lets go and its cursor stops
+    // blinking: two frames a second that the phone draws slowly while it idles. A tap takes it back. Only
+    // once the keyboard was up: clearing focus as the page opens would stir the input method mid-slide.
+    val keyboard = WindowInsets.isImeVisible
+    val focus = LocalFocusManager.current
+    val wasUp = remember { BooleanArray(1) }
+    LaunchedEffect(keyboard) {
+        if (!keyboard && wasUp[0]) focus.clearFocus()
+        wasUp[0] = keyboard
+    }
+}
+
+private fun selectCommand(
+    cmd: Command, word: SlashWord?, text: String, input: MutableState<TextFieldValue>,
+    actions: ChatActions, haptic: HapticFeedback, onModels: () -> Unit,
+) {
+    var field by input
+    val w = word ?: return
+    when {
+        cmd.name.equals("model", ignoreCase = true) -> {
+            // /model would change the computer's default model; the phone's picker changes only this session.
+            field = TextFieldValue(text.removeRange(w.start, w.end), TextRange(w.start))
+            actions.onDraft(field.text)
+            onModels()
+        }
+        // A panel command goes out as is, and its panel is seen in the terminal.
+        cmd.panel == true -> if (actions.onSend("/" + cmd.name)) {
+            haptic.tap()
+            val rest = text.removeRange(w.start, w.end).trim()
+            field = TextFieldValue(rest, TextRange(rest.length))
+            actions.onDraft(rest)
+            actions.onOpenTerm()
+        }
+        else -> {
+            field = pickCommand(field, w, cmd.name)
+            actions.onDraft(field.text)
+        }
+    }
+}
+
+private fun sendInput(
+    text: String, input: MutableState<TextFieldValue>, commands: List<Command>,
+    actions: ChatActions, haptic: HapticFeedback, onModels: () -> Unit,
+) {
+    when {
+        isModelCommand(text) -> {
+            input.value = TextFieldValue()
+            actions.onDraft("")
+            onModels()
+        }
+        actions.onSend(text) -> {
+            haptic.tap()
+            input.value = TextFieldValue()
+            if (isPanelCommand(commands, text)) actions.onOpenTerm()
+        }
+    }
+}
+
+private fun composerHint(state: ChatUiState) = when {
+    !state.online -> "离线，不能发送"
+    state.state == SessionState.Stopped -> "发消息会先唤醒会话"
+    else -> "发消息"
+}
+
+@Composable
+private fun RowScope.ComposerField(input: MutableState<TextFieldValue>, state: ChatUiState, onDraft: (String) -> Unit) {
+    val c = Clauderc.colors
+    var field by input
+    val text = field.text
+    BasicTextField(
+        value = field,
+        onValueChange = {
+            if (it.text != field.text) onDraft(it.text)
+            field = it
+        },
+        enabled = state.online,
+        modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 12.dp).testTag("composer"),
+        textStyle = TextStyle(color = c.fg, fontSize = Clauderc.fontSizes.body, lineHeight = 1.4.em),
+        cursorBrush = SolidColor(c.accent),
+        maxLines = 5,
+        decorationBox = { inner ->
+            Box {
+                if (text.isEmpty()) {
+                    Text(
+                        composerHint(state),
+                        color = c.fg3,
+                        fontSize = Clauderc.fontSizes.body,
+                    )
+                }
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+private fun AttachmentStrip(state: ChatUiState, actions: ChatActions, modifier: Modifier, add: @Composable () -> Unit) {
+    val c = Clauderc.colors
+    val sp = Clauderc.spacing
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(sp.sp2),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            state.attachments.forEach { a ->
+                androidx.compose.runtime.key(a.id) {
+                    val bitmap = rememberChatImage(a) { a.jpeg }
+                    val press = remember { MutableInteractionSource() }
+                    Box(Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)).background(c.surface)) {
+                        if (bitmap != null) Image(bitmap, contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(3.dp)
+                                .pressShrink(press, PressKind.Icon)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .clickable(press, controlPress(PressKind.Icon, fill = Color.White.copy(alpha = 0.24f)), role = Role.Button, onClickLabel = "移除") { actions.onRemoveImage(a.id) }
+                                .semantics { contentDescription = "移除 ${a.name}" },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Symbols.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp)) }
+                    }
+                }
+            }
+            add()
+        }
+        Text(
+            "%.1f / %d MB".format(state.attachments.bytes / 1048576.0, ChatLimits.MAX_IMAGES_TOTAL_BYTES shr 20),
+            fontSize = Clauderc.fontSizes.caption,
+            color = c.fg3,
+            modifier = Modifier.padding(start = sp.sp2),
+        )
     }
 }
 
@@ -2402,7 +2388,7 @@ private fun AssistantChunk(entry: ChatEntry.ReplyChunk) {
     val blocks = if (hasBlocks) parsed.chunkBlocks[entry.chunkIndex] else emptyList()
     val chunkStart = if (hasBlocks) parsed.chunkStarts[entry.chunkIndex] else 0
     val chunkLength = if (hasBlocks) parsed.chunkLengths[entry.chunkIndex] else 0
-    if (marks.isEmpty()) {
+    val bubble: @Composable () -> Unit = {
         AssistantBubble(
             blocks = blocks,
             fullText = parsed.text,
@@ -2415,23 +2401,13 @@ private fun AssistantChunk(entry: ChatEntry.ReplyChunk) {
             first = entry.first,
             last = entry.last,
         )
+    }
+    if (marks.isEmpty()) {
+        bubble()
         return
     }
     Column(Modifier.fillMaxWidth()) {
-        if (parsed.body.isNotBlank()) {
-            AssistantBubble(
-                blocks = blocks,
-                fullText = parsed.text,
-                total = parsed.total,
-                chunkStart = chunkStart,
-                chunkLength = chunkLength,
-                typer = entry.typer,
-                typingReply = entry.typingReply,
-                carriedShown = entry.carriedShown,
-                first = entry.first,
-                last = entry.last,
-            )
-        }
+        if (parsed.body.isNotBlank()) bubble()
         marks.forEach { Note(it) }
     }
 }
@@ -2590,7 +2566,6 @@ private fun Modifier.inkChunkBorder(color: Color, first: Boolean, last: Boolean)
 private fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, onOpen: ((Rect?) -> Unit)? = null) {
     val ui = Clauderc.style
     val c = Clauderc.colors
-    val placed = remember { Placed() }
     val corner = if (ui == UiStyle.Plate) 0.dp else 16.dp
     val cornerPx = with(LocalDensity.current) { corner.toPx() }
     val thumbSpots = LocalThumbSpots.current
@@ -2607,11 +2582,8 @@ private fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, onOpen: ((R
     val hit = if (onOpen != null && ui != UiStyle.Tile) pressProgress(press, kind).value else 0f
     val fill = if (ui == UiStyle.Plate) lerp(c.bg, c.fg, 0.14f) else c.surface2
     val open = if (onOpen == null) Modifier else Modifier
-        .onPlaced {
-            placed.coords = it
-            spotSlot.coords = it
-        }
-        .clickable(press, null, role = Role.Button, onClickLabel = "查看图片") { onOpen(placed.coords?.takeIf { it.isAttached }?.boundsInRoot()) }
+        .onPlaced { spotSlot.coords = it }
+        .clickable(press, null, role = Role.Button, onClickLabel = "查看图片") { onOpen(spotSlot.coords?.takeIf { it.isAttached }?.boundsInRoot()) }
         .testTag("userPicture")
     val pose = if (onOpen != null) Modifier.pressShrink(press, kind) else Modifier
     Box(pose.size(96.dp).clip(RoundedCornerShape(corner)).background(lerp(c.surface, fill, hit)).then(open)) {
@@ -2682,11 +2654,10 @@ private fun AssistantBubble(
 internal data class TypingReply(val text: String, val blocks: List<MdBlock>, val total: Int, val preview: Boolean)
 
 /** How much of a reply shows while it types out, in characters of its blocks as shown. */
-private class Typer(start: Float, reply: TypingReply) {
-    var reply: TypingReply by mutableStateOf(reply)
+private class Typer(start: Float, initial: TypingReply) {
+    var reply: TypingReply by mutableStateOf(initial)
     var shown by mutableFloatStateOf(start)
-    var target by mutableIntStateOf(reply.total)
-    val typing: Boolean by derivedStateOf { shown < target }
+    val typing: Boolean by derivedStateOf { shown < reply.total }
 
     private var starts: IntArray = IntArray(0)
     private var visibleState: State<Int>? = null
@@ -2707,7 +2678,6 @@ private class Typer(start: Float, reply: TypingReply) {
 
     fun commit(next: TypingReply, progress: Float) {
         reply = next
-        target = next.total
         shown = progress
     }
 
@@ -2724,18 +2694,18 @@ private class Typer(start: Float, reply: TypingReply) {
     }
 
     /**
-     * Types on toward [target] off the loop rate, at least [TYPE_MIN] characters a second and faster the
+     * Types on toward the end of [reply] off the loop rate, at least [TYPE_MIN] characters a second and faster the
      * further behind, what is left in [TYPE_CATCH] seconds, so it eases to typing speed as it catches up
      * (demo.html typeOn).
      */
     suspend fun typeOut() {
         var last = withFrameMillis { it }
-        while (shown < target) {
+        while (shown < reply.total) {
             delay(LOOP_FRAME_MILLIS)
             val now = withFrameMillis { it }
             val dt = ((now - last) / 1000f).coerceAtMost(0.1f)
             last = now
-            val goal = target.toFloat()
+            val goal = reply.total.toFloat()
             // A large batch shows its earlier text immediately instead of typing through it for seconds.
             if (goal - shown > TYPE_JUMP_GAP) shown = goal - TYPE_JUMP_TAIL
             shown = minOf(goal, shown + maxOf(TYPE_MIN * dt, (goal - shown) * dt / TYPE_CATCH))
@@ -3075,16 +3045,7 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
     val wrap = if (ui == UiStyle.Plate) c.bg else Color.Transparent
     var field by input
     val text = field.text
-    // With the keyboard put away there is nothing to type into, so the field lets go and its cursor stops
-    // blinking: two frames a second that the phone draws slowly while it idles. A tap takes it back. Only
-    // once the keyboard was up: clearing focus as the page opens would stir the input method mid-slide.
-    val keyboard = WindowInsets.isImeVisible
-    val focus = LocalFocusManager.current
-    val wasUp = remember { BooleanArray(1) }
-    LaunchedEffect(keyboard) {
-        if (!keyboard && wasUp[0]) focus.clearFocus()
-        wasUp[0] = keyboard
-    }
+    ClearFocusOnKeyboardHide()
     val word = if (field.selection.collapsed) slashWord(text, field.selection.end) else null
     val hits = filterCommands(state.commands, word)
     val enabled = state.online
@@ -3108,27 +3069,7 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
         val overlap = with(LocalDensity.current) { (sp.sp2 - 2.dp).roundToPx() }
         Lift(visible = hits != null && enabled, modifier = Modifier.floatAbove(overlap)) {
             SlashPopup(shown.first, query = shown.second) { cmd ->
-                val w = word ?: return@SlashPopup
-                when {
-                    cmd.name.equals("model", ignoreCase = true) -> {
-                        // /model would change the computer's default model; the phone's picker changes only this session.
-                        field = TextFieldValue(text.removeRange(w.start, w.end), TextRange(w.start))
-                        actions.onDraft(field.text)
-                        onModels()
-                    }
-                    // A panel command goes out as is, and its panel is seen in the terminal.
-                    cmd.panel == true -> if (actions.onSend("/" + cmd.name)) {
-                        haptic.tap()
-                        val rest = text.removeRange(w.start, w.end).trim()
-                        field = TextFieldValue(rest, TextRange(rest.length))
-                        actions.onDraft(rest)
-                        actions.onOpenTerm()
-                    }
-                    else -> {
-                        field = pickCommand(field, w, cmd.name)
-                        actions.onDraft(field.text)
-                    }
-                }
+                selectCommand(cmd, word, text, input, actions, haptic, onModels)
             }
         }
         // Round 10: the task list sits over the status line. Keep the last list while the bar leaves.
@@ -3167,61 +3108,19 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
         }
         Lift(visible = state.attachments.isNotEmpty()) {
             // The pictures scroll; the size used stays at the end, however many there are.
-            Row(block.fillMaxWidth().padding(horizontal = sp.sp1), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(sp.sp2),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    state.attachments.forEach { a ->
-                        androidx.compose.runtime.key(a.id) {
-                            val bitmap = rememberChatImage(a) { a.jpeg }
-                            val press = remember { MutableInteractionSource() }
-                            Box(Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)).background(c.surface)) {
-                                if (bitmap != null) Image(bitmap, contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(3.dp)
-                                        .pressShrink(press, PressKind.Icon)
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
-                                        .clickable(press, controlPress(PressKind.Icon, fill = Color.White.copy(alpha = 0.24f)), role = Role.Button, onClickLabel = "移除") { actions.onRemoveImage(a.id) }
-                                        .semantics { contentDescription = "移除 ${a.name}" },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Symbols.Close, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                    }
-                    val press = remember { MutableInteractionSource() }
-                    val ui = Clauderc.style
-                    val tileShape = RoundedCornerShape(if (ui == UiStyle.Plate) 0.dp else 12.dp)
-                    Box(
-                        Modifier
-                            .pressShrink(press, PressKind.Attach)
-                            .size(60.dp)
-                            .clip(tileShape)
-                            .background(when (ui) { UiStyle.Tile -> c.card; UiStyle.Ink -> c.float; else -> c.surface })
-                            .then(
-                                when (ui) {
-                                    UiStyle.Plate -> Modifier.border(1.dp, c.fg, tileShape)
-                                    UiStyle.Ink -> Modifier.border(1.dp, c.edge, tileShape)
-                                    else -> Modifier
-                                },
-                            )
-                            .clickable(press, controlPress(PressKind.Attach), role = Role.Button, onClickLabel = "再添加图片", onClick = onAttach),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Symbols.Add, contentDescription = "再添加图片", tint = c.fg2) }
-                }
-                Text(
-                    "%.1f / %d MB".format(state.attachments.bytes / 1048576.0, ChatLimits.MAX_IMAGES_TOTAL_BYTES shr 20),
-                    fontSize = Clauderc.fontSizes.caption,
-                    color = c.fg3,
-                    modifier = Modifier.padding(start = sp.sp2),
-                )
+            AttachmentStrip(state, actions, block.fillMaxWidth().padding(horizontal = sp.sp1)) {
+                val press = remember { MutableInteractionSource() }
+                val tileShape = RoundedCornerShape(if (plate) 0.dp else 12.dp)
+                Box(
+                    Modifier
+                        .pressShrink(press, PressKind.Attach)
+                        .size(60.dp)
+                        .clip(tileShape)
+                        .background(c.surface)
+                        .then(if (plate) Modifier.border(1.dp, c.fg, tileShape) else Modifier)
+                        .clickable(press, controlPress(PressKind.Attach), role = Role.Button, onClickLabel = "再添加图片", onClick = onAttach),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Symbols.Add, contentDescription = "再添加图片", tint = c.fg2) }
             }
         }
         var shownError by remember { mutableStateOf("") }
@@ -3301,11 +3200,7 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (text.isEmpty()) {
                                 Text(
-                                    when {
-                                        !enabled -> "离线，不能发送"
-                                        state.state == SessionState.Stopped -> "发消息会先唤醒会话"
-                                        else -> "发消息"
-                                    },
+                                    composerHint(state),
                                     color = c.fg3,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Normal,
@@ -3321,18 +3216,7 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
                         .size(36.dp)
                         .plateStamp(sendFill, c.bg, c.fg, source = sendPress, enabled = canSend)
                         .clickable(sendPress, null, enabled = canSend, role = Role.Button, onClickLabel = "发送") {
-                            when {
-                                isModelCommand(text) -> {
-                                    field = TextFieldValue()
-                                    actions.onDraft("")
-                                    onModels()
-                                }
-                                actions.onSend(text) -> {
-                                    haptic.tap()
-                                    field = TextFieldValue()
-                                    if (isPanelCommand(state.commands, text)) actions.onOpenTerm()
-                                }
-                            }
+                            sendInput(text, input, state.commands, actions, haptic, onModels)
                         }
                         .semantics { contentDescription = "发送" },
                     contentAlignment = Alignment.Center,
@@ -3349,14 +3233,8 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .then(
-                        when (ui) {
-                            UiStyle.Tile -> Modifier.tileSurface(c.float, 28.dp)
-                            UiStyle.Ink -> Modifier.inkSurface(c.float, c.edge, 28.dp)
-                            UiStyle.Plate -> Modifier.plateBox(c.bg, c.fg, 1.5.dp)
-                            UiStyle.Clear -> Modifier.clip(RoundedCornerShape(28.dp)).glassPane(LocalGlassSource.current)
-                        },
-                    )
+                    .clip(RoundedCornerShape(28.dp))
+                    .glassPane(LocalGlassSource.current)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(sp.sp1),
                 verticalAlignment = Alignment.Bottom,
@@ -3370,72 +3248,20 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
                         .clickable(attachPress, controlPress(PressKind.Attach, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onAttach),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Symbols.Image, contentDescription = "添加图片", tint = if (enabled) c.fg2 else c.fg3) }
-                BasicTextField(
-                    value = field,
-                    onValueChange = {
-                        if (it.text != field.text) actions.onDraft(it.text)
-                        field = it
-                    },
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 12.dp).testTag("composer"),
-                    textStyle = TextStyle(color = c.fg, fontSize = Clauderc.fontSizes.body, lineHeight = 1.4.em),
-                    cursorBrush = SolidColor(c.accent),
-                    maxLines = 5,
-                    decorationBox = { inner ->
-                        Box {
-                            if (text.isEmpty()) {
-                                Text(
-                                    when {
-                                        !enabled -> "离线，不能发送"
-                                        state.state == SessionState.Stopped -> "发消息会先唤醒会话"
-                                        else -> "发消息"
-                                    },
-                                    color = c.fg3,
-                                    fontSize = Clauderc.fontSizes.body,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
+                ComposerField(input, state, actions.onDraft)
                 val canSend = enabled && !state.sending && !state.rewinding && (text.isNotBlank() || state.attachments.isNotEmpty())
                 val sendPress = remember { MutableInteractionSource() }
-                val sendFill = when {
-                    !canSend -> c.surface2
-                    ui == UiStyle.Tile -> c.accent
-                    ui == UiStyle.Ink -> c.inverse
-                    else -> c.fg
-                }
-                val sendFg = when {
-                    !canSend -> c.fg3
-                    ui == UiStyle.Tile -> c.onAccent
-                    ui == UiStyle.Ink -> c.onInverse
-                    else -> c.bg
-                }
+                val sendFill = if (canSend) c.fg else c.surface2
+                val sendFg = if (canSend) c.bg else c.fg3
                 Box(
                     Modifier
                         .pressShrink(sendPress, PressKind.Send)
                         .size(44.dp)
-                        .then(
-                            when (ui) {
-                                UiStyle.Plate -> Modifier.background(sendFill)
-                                UiStyle.Tile, UiStyle.Ink -> Modifier.clip(CircleShape).background(sendFill)
-                                UiStyle.Clear -> Modifier.clip(CircleShape).background(sendFill).then(if (canSend) Modifier.topHighlight(Color.White.copy(alpha = 0.22f)) else Modifier)
-                            },
-                        )
+                        .clip(CircleShape)
+                        .background(sendFill)
+                        .then(if (canSend) Modifier.topHighlight(Color.White.copy(alpha = 0.22f)) else Modifier)
                         .clickable(sendPress, controlPress(PressKind.Send, PressTone.Primary, corner = 100.dp), enabled = canSend, role = Role.Button, onClickLabel = "发送") {
-                            when {
-                                isModelCommand(text) -> {
-                                    field = TextFieldValue()
-                                    actions.onDraft("")
-                                    onModels()
-                                }
-                                actions.onSend(text) -> {
-                                    haptic.tap()
-                                    field = TextFieldValue()
-                                    if (isPanelCommand(state.commands, text)) actions.onOpenTerm()
-                                }
-                            }
+                            sendInput(text, input, state.commands, actions, haptic, onModels)
                         }
                         .semantics { contentDescription = "发送" },
                     contentAlignment = Alignment.Center,
@@ -3655,12 +3481,7 @@ private fun LimitRow(limit: clauderc.app.protocol.Limit, text: String, enabled: 
     val sp = Clauderc.spacing
     val ui = Clauderc.style
     val plate = ui == UiStyle.Plate
-    val surface = if (inIsland) Modifier else when (ui) {
-        UiStyle.Clear -> Modifier.clip(RoundedCornerShape(22.dp)).glassPane(LocalGlassSource.current)
-        UiStyle.Plate -> Modifier.plateBox(c.bg, c.fg, 1.5.dp)
-        UiStyle.Tile -> Modifier.tileSurface(c.card, 22.dp)
-        UiStyle.Ink -> Modifier.inkSurface(c.float, c.edge, 22.dp)
-    }
+    val surface = if (inIsland) Modifier else Modifier.clip(RoundedCornerShape(22.dp)).glassPane(LocalGlassSource.current)
     val small = if (plate) 12.sp else Clauderc.fontSizes.label
     val on = limit.autoResume != null
     Column(

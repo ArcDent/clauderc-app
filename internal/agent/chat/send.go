@@ -92,18 +92,14 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 		return protocol.ChatSendResponse{}, &opError{protocol.CodeInternal, "接入会话失败，请稍后重试"}
 	}
 	defer h.pool.Release(target.ID)
-	unlock, err := h.lockSend(ctx, target.ID)
+	unlock, err := h.lockSession(ctx, h.sending, target.ID)
 	if err != nil {
 		return protocol.ChatSendResponse{}, err
 	}
 	defer unlock()
 
 	if transcript.IsPanelCommand(body.Text) && len(paths) == 0 {
-		env := h.sendPanel(ctx, protocol.Envelope{}, target, conn, strings.TrimSpace(body.Text))
-		if env.Error != nil {
-			return protocol.ChatSendResponse{}, &opError{env.Error.Code, env.Error.Message}
-		}
-		return protocol.ChatSendResponse{}, nil
+		return protocol.ChatSendResponse{}, h.sendPanel(ctx, target, conn, strings.TrimSpace(body.Text))
 	}
 
 	w := &watch{claudeDir: h.opts.Source.ClaudeDir, sessionID: target.SessionID}
@@ -138,17 +134,15 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 	return protocol.ChatSendResponse{Queued: queued}, nil
 }
 
-// lockSend waits for the chat.send under way on session id, or for ctx to
-// end, and returns what lets the next one go. A message is typed only once
-// the one before showed up or was given up: its record, written a moment
-// after its Enter, would count for this one too, the same text or, for a
-// slash command, the bare enqueue Claude Code writes for any.
-func (h *Handler) lockSend(ctx context.Context, id string) (func(), error) {
+// lockSession waits for the operation under way on session id in table
+// (h.sending or h.autoResuming), or for ctx to end, and returns what lets
+// the next one go.
+func (h *Handler) lockSession(ctx context.Context, table map[string]chan struct{}, id string) (func(), error) {
 	h.mu.Lock()
-	ch := h.sending[id]
+	ch := table[id]
 	if ch == nil {
 		ch = make(chan struct{}, 1)
-		h.sending[id] = ch
+		table[id] = ch
 	}
 	h.mu.Unlock()
 	select {
@@ -182,9 +176,9 @@ const panelTyped = 2 * time.Second
 // only once its panel closes, so the screen tells: the command must show in
 // the input box before Enter, and be gone from it after: its panel open in
 // place of the box, or the box empty when the command was queued.
-func (h *Handler) sendPanel(ctx context.Context, req protocol.Envelope, target discovery.Target, conn *attach.Conn, cmd string) protocol.Envelope {
+func (h *Handler) sendPanel(ctx context.Context, target discovery.Target, conn *attach.Conn, cmd string) error {
 	steps := attach.SendKeys(cmd, nil, 0)
-	err := conn.Do(ctx, func(t *attach.Term) error {
+	return conn.Do(ctx, func(t *attach.Term) error {
 		if err := h.prepareSend(t, target); err != nil {
 			return err
 		}
@@ -213,10 +207,6 @@ func (h *Handler) sendPanel(ctx context.Context, req protocol.Envelope, target d
 		}
 		return nil
 	})
-	if err != nil {
-		return failWith(req, err)
-	}
-	return agent.Reply(req, protocol.ChatSendResponse{})
 }
 
 // tookCommand reports whether the screen shows that Claude Code took the

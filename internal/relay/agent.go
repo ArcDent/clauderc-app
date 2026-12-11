@@ -17,18 +17,13 @@ type inflightKey struct {
 	id     string
 }
 
-type inflightReq struct {
-	method protocol.Method
-}
-
 type agentConn struct {
 	peer    *peer
 	machine store.Machine
 	connID  string
 
 	reqMu    sync.Mutex
-	inflight map[inflightKey]inflightReq
-	dropped  bool
+	inflight map[inflightKey]protocol.Method
 }
 
 func (a *agentConn) trackRequest(client, id string, method protocol.Method) bool {
@@ -37,10 +32,10 @@ func (a *agentConn) trackRequest(client, id string, method protocol.Method) bool
 	}
 	a.reqMu.Lock()
 	defer a.reqMu.Unlock()
-	if a.dropped {
+	if a.inflight == nil {
 		return false
 	}
-	a.inflight[inflightKey{client: client, id: id}] = inflightReq{method: method}
+	a.inflight[inflightKey{client: client, id: id}] = method
 	return true
 }
 
@@ -53,9 +48,6 @@ func (a *agentConn) untrackRequest(client, id string) bool {
 	}
 	a.reqMu.Lock()
 	defer a.reqMu.Unlock()
-	if a.dropped {
-		return false
-	}
 	key := inflightKey{client: client, id: id}
 	if _, ok := a.inflight[key]; !ok {
 		return false
@@ -129,7 +121,7 @@ func (s *Server) admitAgent(w http.ResponseWriter, r *http.Request, m store.Mach
 		peer:     p,
 		machine:  m,
 		connID:   "g-" + randomHex(8),
-		inflight: map[inflightKey]inflightReq{},
+		inflight: map[inflightKey]protocol.Method{},
 	}
 	s.agentOnline(a)
 	return a
@@ -163,14 +155,14 @@ func (s *Server) fromAgent(a *agentConn, data []byte) {
 		return
 	}
 	a.reqMu.Lock()
-	dropped := a.dropped
-	if !dropped && env.Kind == protocol.KindResponse && env.ID != "" {
+	if a.inflight == nil {
+		a.reqMu.Unlock()
+		return
+	}
+	if env.Kind == protocol.KindResponse && env.ID != "" {
 		delete(a.inflight, inflightKey{client: env.Client, id: env.ID})
 	}
 	a.reqMu.Unlock()
-	if dropped {
-		return
-	}
 	s.mu.Lock()
 	app := s.apps[env.Client]
 	s.mu.Unlock()
@@ -184,11 +176,6 @@ func (s *Server) fromAgent(a *agentConn, data []byte) {
 // failInflight answers every request still waiting on a with machineOffline.
 func (s *Server) failInflight(a *agentConn) {
 	a.reqMu.Lock()
-	if a.dropped {
-		a.reqMu.Unlock()
-		return
-	}
-	a.dropped = true
 	pending := a.inflight
 	a.inflight = nil
 	a.reqMu.Unlock()
@@ -203,13 +190,13 @@ func (s *Server) failInflight(a *agentConn) {
 		}
 	}
 	s.mu.Unlock()
-	for k, req := range pending {
+	for k, method := range pending {
 		app := targets[k.client]
 		if app == nil {
 			continue
 		}
 		app.peer.sendEnvelope(protocol.Envelope{
-			V: protocol.Version, Kind: protocol.KindResponse, ID: k.id, Method: req.method,
+			V: protocol.Version, Kind: protocol.KindResponse, ID: k.id, Method: method,
 			Machine: a.machine.ID,
 			Error:   &protocol.Error{Code: protocol.CodeMachineOffline, Message: "目标机离线"},
 		})

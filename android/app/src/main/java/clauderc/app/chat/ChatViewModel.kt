@@ -6,7 +6,6 @@ import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
 import clauderc.app.data.HandbackRecord
 import clauderc.app.net.ConnectionState
-import clauderc.app.net.NotConnectedException
 import clauderc.app.net.Relay
 import clauderc.app.net.RemoteException
 import clauderc.app.net.call
@@ -614,7 +613,6 @@ class ChatViewModel(
     private var resuming: Job? = null
     private var resumePageSeq = 0L
     private var keepAlivePageSeq = 0L
-    private var hasSessionCache = false
     private var lastSessionCache: SessionCache? = null
 
     /** The tool_use id this phone just answered, so its own answer is not reported as handled elsewhere. */
@@ -628,9 +626,6 @@ class ChatViewModel(
 
     /** Versioned item pushes received while the latest chat.open is outstanding. */
     private var openingItems: MutableList<ChatItemsEvent>? = null
-
-    /** True once chat.open was answered, or failed; a reconnect opens again. */
-    private var opened = false
 
     /** Last seen agent connection id; a change means the agent reconnected without an offline event. */
     private var lastConnId: String? = null
@@ -705,14 +700,8 @@ class ChatViewModel(
                     val connChanged = online && connId != null && lastConnId != null && connId != lastConnId
                     if (online && connId != null) lastConnId = connId
                     val reopen = (online && !_state.value.online) || connChanged
-                    val applySessionCache = agentId == null && session != null && (
-                        (hasSessionCache && session.cache != lastSessionCache) ||
-                            (!hasSessionCache && session.cache != null)
-                        )
-                    if (agentId == null && session != null) {
-                        hasSessionCache = true
-                        lastSessionCache = session.cache
-                    }
+                    val applySessionCache = agentId == null && session != null && session.cache != lastSessionCache
+                    if (agentId == null && session != null) lastSessionCache = session.cache
                     _state.update {
                         val updated = it.copy(session = session ?: it.session, online = online, offlineText = text)
                         if (applySessionCache) updated.withCache(session.cache) else updated
@@ -721,7 +710,7 @@ class ChatViewModel(
                         resetRevs()
                         subId = null
                         open()
-                    } else if (online && !opened && openingItems == null) {
+                    } else if (online && !_state.value.opened && openingItems == null) {
                         open()
                     }
                 }
@@ -971,7 +960,6 @@ class ChatViewModel(
                 uncertainFound.forEach(::clearSettledDraft)
                 val localImgs = rememberSentImages(before, snap)
                 if (pendingFresh) pendingNews++
-                opened = true
                 resetEpoch++
                 _state.update {
                     val older = if (olderCutoff != null) it.items.filter { item -> item.seq < olderCutoff } else emptyList()
@@ -1020,12 +1008,11 @@ class ChatViewModel(
                 if (openEpoch != stateRevEpoch) return@launch
                 if (e.code == ErrorCode.SESSION_NOT_FOUND) retryHandbacks(sessionMissing = true)
                 val transient = e.code == ErrorCode.MACHINE_OFFLINE || e.code == ErrorCode.MACHINE_BUSY || e.code == ErrorCode.TIMEOUT
-                if (!transient) opened = true
                 _state.update { it.copy(loading = false, opened = if (transient) it.opened else true) }
                 _messages.send(e.message ?: "打不开这个会话")
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                // Network-like failures leave [opened] false so reconnecting opens again.
+                // Network-like failures leave the chat unopened so reconnecting opens again.
                 if (openEpoch != stateRevEpoch) return@launch
                 _state.update { it.copy(loading = false) }
             } finally {
@@ -1036,7 +1023,7 @@ class ChatViewModel(
                     }
                 }
             }
-            if (!opened || agentId != null) return@launch
+            if (!_state.value.opened || agentId != null) return@launch
             runCatching {
                 relay.call(Method.CHAT_COMMANDS, machineId, SessionIdRequest(sessionId), SessionIdRequest.serializer(), ChatCommandsResponse.serializer())
             }.onSuccess { r -> _state.update { it.copy(commands = r.commands) } }
@@ -1083,7 +1070,7 @@ class ChatViewModel(
         // While a rewind is under way the text would land in Claude Code's /rewind panel.
         if (!s.online || s.sending || s.rewinding || (text.isBlank() && images.isEmpty())) return false
         val stopped = s.state == SessionState.Stopped
-        val out = Outgoing(cache.nextId(), text.trim(), images, afterSeq = s.items.lastOrNull()?.seq ?: 0, beforeOpen = !opened, draft = !command)
+        val out = Outgoing(cache.nextId(), text.trim(), images, afterSeq = s.items.lastOrNull()?.seq ?: 0, beforeOpen = !s.opened, draft = !command)
         outbox.outgoing.update { it + out }
         _state.update {
             it.copy(
@@ -1143,8 +1130,6 @@ class ChatViewModel(
             }
         } catch (e: TimeoutCancellationException) {
             markUncertain(out, reopenIfOnline = true)
-        } catch (e: NotConnectedException) {
-            markUncertain(out, reopenIfOnline = false)
         } catch (e: IOException) {
             markUncertain(out, reopenIfOnline = false)
         } catch (e: Exception) {

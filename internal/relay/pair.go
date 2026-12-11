@@ -14,6 +14,12 @@ import (
 	"clauderc/internal/relay/store"
 )
 
+const (
+	pairCodeTTL       = 5 * time.Minute
+	pairFailureLimit  = 10
+	pairFailureWindow = time.Minute
+)
+
 // requireEnrollKey wraps an admin handler with enroll key authentication.
 func (s *Server) requireEnrollKey(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -28,16 +34,16 @@ func (s *Server) requireEnrollKey(h http.HandlerFunc) http.HandlerFunc {
 func (s *Server) handleCreatePairCode(w http.ResponseWriter, r *http.Request) {
 	now := s.opts.Now()
 	code := randomHex(16)
-	expires := now.Add(s.opts.PairCodeTTL)
+	expires := now.Add(pairCodeTTL)
 	s.pairMu.Lock()
 	// Expired codes stay a while so a late scan reads "expired", not "invalid".
 	for c, exp := range s.pairCodes {
-		if now.Sub(exp) > s.opts.PairCodeTTL {
+		if now.Sub(exp) > pairCodeTTL {
 			delete(s.pairCodes, c)
 		}
 	}
 	for c, at := range s.pairUsed {
-		if now.Sub(at) > s.opts.PairCodeTTL {
+		if now.Sub(at) > pairCodeTTL {
 			delete(s.pairUsed, c)
 		}
 	}
@@ -86,7 +92,7 @@ func (s *Server) redeemPairCode(source, code string, now time.Time) (time.Time, 
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
 	s.forgetPairFailures(source, now)
-	if len(s.pairFailures[source]) >= s.opts.PairFailureLimit {
+	if len(s.pairFailures[source]) >= pairFailureLimit {
 		return time.Time{}, http.StatusTooManyRequests, &protocol.Error{Code: protocol.CodeRateLimited, Message: "尝试次数过多，请稍后再试"}
 	}
 	expires, found := s.pairCodes[code]
@@ -96,7 +102,7 @@ func (s *Server) redeemPairCode(source, code string, now time.Time) (time.Time, 
 		return expires, http.StatusOK, nil
 	}
 	s.pairFailures[source] = append(s.pairFailures[source], now)
-	if at, used := s.pairUsed[code]; used && now.Sub(at) <= s.opts.PairCodeTTL {
+	if at, used := s.pairUsed[code]; used && now.Sub(at) <= pairCodeTTL {
 		return time.Time{}, http.StatusConflict, &protocol.Error{Code: protocol.CodePairCodeUsed, Message: "这个二维码已经配对过，请在目标机上重新生成"}
 	}
 	if !found {
@@ -121,7 +127,7 @@ func (s *Server) forgetPairFailures(source string, now time.Time) {
 	prune := func(src string) {
 		recent := s.pairFailures[src][:0]
 		for _, at := range s.pairFailures[src] {
-			if now.Sub(at) < s.opts.PairFailureWindow {
+			if now.Sub(at) < pairFailureWindow {
 				recent = append(recent, at)
 			}
 		}
@@ -131,7 +137,7 @@ func (s *Server) forgetPairFailures(source string, now time.Time) {
 			s.pairFailures[src] = recent
 		}
 	}
-	if now.Sub(s.pairSweptAt) < s.opts.PairFailureWindow {
+	if now.Sub(s.pairSweptAt) < pairFailureWindow {
 		prune(source)
 		return
 	}

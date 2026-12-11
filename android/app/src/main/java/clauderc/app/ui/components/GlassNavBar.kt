@@ -72,7 +72,6 @@ import clauderc.app.ui.theme.pressPose
 import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.pressShrink
-import clauderc.app.ui.theme.styled
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -97,7 +96,6 @@ fun GlassNavBar(
     hazeState: HazeState?,
     modifier: Modifier = Modifier,
     pendingCount: Int = 0,
-    onPendingOrb: (() -> Unit)? = null,
     onPendingOrbAt: ((Rect?) -> Unit)? = null,
 ) {
     val c = Clauderc.colors
@@ -121,7 +119,6 @@ fun GlassNavBar(
     }
 
     if (ui == UiStyle.Ink) {
-        val orbHandler = onPendingOrbAt ?: onPendingOrb?.let { fn -> { _: Rect? -> fn() } }
         Row(
             modifier
                 .navigationBarsPadding()
@@ -141,7 +138,7 @@ fun GlassNavBar(
             ) {
                 NavCells(tabs, selected, left.value, right.value, onSelect)
             }
-            if (orbHandler != null) {
+            if (onPendingOrbAt != null) {
                 val orbPress = remember { MutableInteractionSource() }
                 val orbAnchor = rememberAnchorBox()
                 val hasPending = pendingCount > 0
@@ -187,7 +184,7 @@ fun GlassNavBar(
                         .clip(CircleShape)
                         .background(orbBg)
                         .then(if (hasPending) Modifier else Modifier.border(1.dp, c.edge, CircleShape))
-                        .clickable(orbPress, controlPress(PressKind.Icon, fill = if (hasPending) lerp(c.accent, c.bg, 0.14f) else c.surface2), role = Role.Button) { orbHandler(orbAnchor.rect) }
+                        .clickable(orbPress, controlPress(PressKind.Icon, fill = if (hasPending) lerp(c.accent, c.bg, 0.14f) else c.surface2), role = Role.Button) { onPendingOrbAt(orbAnchor.rect) }
                         .semantics { contentDescription = if (hasPending) "$pendingCount 个待确认" else "切换目标机" }
                         .testTag("inkPendingOrb"),
                     contentAlignment = Alignment.Center,
@@ -428,8 +425,8 @@ private fun NavCell(tab: NavTab, selected: Boolean, modifier: Modifier, press: M
         val iconSize = if (ui == UiStyle.Plate) 18.dp else 22.dp
         val icon: @Composable () -> Unit = {
             Box(Modifier.size(iconSize)) {
-                Icon(tab.icon.styled, contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize().alpha(1f - on))
-                Icon(tab.selectedIcon.styled, contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize().alpha(on))
+                Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize().alpha(1f - on))
+                Icon(tab.selectedIcon, contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize().alpha(on))
             }
         }
         if (ui == UiStyle.Plate) {

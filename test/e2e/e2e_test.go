@@ -240,8 +240,15 @@ func TestPhoneDrivesAgentThroughRelay(t *testing.T) {
 	}
 
 	p.call(protocol.MethodChatAnswer, protocol.ChatAnswerRequest{SessionID: shortID, ToolUseID: toolUseID, Decision: protocol.DecisionAllow})
-	if sent, err := os.ReadFile(keys); err != nil || !bytes.HasSuffix(sent, []byte("\r")) {
-		t.Errorf("allow did not press Enter: %q (%v)", sent, err)
+	// The answer returns before the fake attach records what it read from the PTY.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		sent, err := os.ReadFile(keys)
+		if err == nil && bytes.HasSuffix(sent, []byte("\r")) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("allow did not press Enter: %q (%v)", sent, err)
+		}
 	}
 
 	// Back on the input box once allowed.

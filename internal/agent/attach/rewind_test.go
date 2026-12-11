@@ -112,13 +112,11 @@ func TestParseRewindOptions(t *testing.T) {
 
 func TestRewindPanelGoneAfterwards(t *testing.T) {
 	for _, name := range []string{"rewind-after-both.txt", "rewind-after-code.txt", "rewind-after-conversation.txt"} {
-		if RewindOpen(screenOf(t, name)) {
+		screen := screenOf(t, name)
+		_, list := ParseRewindList(screen)
+		_, options := ParseRewindOptions(screen)
+		if list || options {
 			t.Errorf("%s: panel still read as open", name)
-		}
-	}
-	for _, name := range []string{"rewind-list.txt", "rewind-options.txt"} {
-		if !RewindOpen(screenOf(t, name)) {
-			t.Errorf("%s: panel not seen", name)
 		}
 	}
 }

@@ -41,7 +41,7 @@ type templatesFile struct {
 }
 
 // templatesMu serialises the read-modify-write of profiles.json between
-// List and Forget calls.
+// ListTargets and Forget calls.
 var templatesMu sync.Mutex
 
 // ErrProfileFixed rejects forgetting the default and other profiles.

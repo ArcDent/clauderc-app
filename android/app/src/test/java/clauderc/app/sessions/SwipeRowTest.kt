@@ -186,14 +186,20 @@ class SwipeRowTest {
             session("b", "会话 B", SessionState.Working, "default", cwd = "/repo/beta"),
         )
         val state = sessionsState().copy(groups = groupSessions(sampleSessions.copy(sessions = sessions), emptyMap()))
-        var dir by mutableStateOf<String?>("/repo/alpha")
+        val selection = clauderc.app.Selection().apply { openSessionDir("/repo/alpha") }
+        var open by mutableStateOf(false)
         compose.setContent {
             ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                SessionsScreen(
-                    state = state, onRefresh = {}, onOpenChat = { opened += it.id }, onCreate = {},
-                    onRename = { _, _ -> }, onStop = {}, onRemove = {}, dirFilter = dir,
-                    onSelectDirFilter = { dir = it }, initialInkTab = InkListTab.All,
-                )
+                clauderc.app.InkDrawerPages(
+                    open = open, machine = state.machine, dirs = dirGroups(sessions), totalSessions = sessions.size,
+                    selection = selection, nav = androidx.navigation.compose.rememberNavController(), onScanPairAt = {}, onClose = { open = false },
+                ) { _, _ ->
+                    SessionsScreen(
+                        state = state, onRefresh = {}, onOpenChat = { opened += it.id }, onCreate = {},
+                        onRename = { _, _ -> }, onStop = {}, onRemove = {}, dirFilter = selection.sessionDir.collectAsState().value,
+                        initialInkTab = InkListTab.All, onOpenDrawer = { open = true },
+                    )
+                }
             }
         }
         slide("a")
@@ -743,7 +749,7 @@ class SwipeRowTest {
         }
         try {
             mount()
-            compose.waitUntil(5_000) { vm.state.value.groups != null && vm.state.value.machine?.online == true }
+            waitForOnlineList(vm)
             fun rename() = compose.onNode(hasText("anyrouter.top") and hasClickAction()).performClick()
             rename()
             val renameInput = compose.onNode(hasAnyAncestor(hasTestTag("morphPanel")) and hasSetTextAction())
@@ -802,7 +808,7 @@ class SwipeRowTest {
                     )
                 }
             }
-            compose.waitUntil(5_000) { vm.state.value.groups != null && vm.state.value.machine?.online == true }
+            waitForOnlineList(vm)
             row("s-stop").assertIsDisplayed()
 
             slide("s-stop")
@@ -888,6 +894,15 @@ class SwipeRowTest {
         compose.onNodeWithContentDescription("移出").assertIsDisplayed()
     }
 
+    private fun waitForOnlineList(vm: SessionsViewModel) {
+        compose.waitUntil("session list loaded and machine online", 5_000) {
+            // DataStore resumes the view model on the Android main looper, not the Compose clock.
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            val state = vm.state.value
+            state.groups != null && state.machine?.online == true
+        }
+    }
+
     private fun withStopScreen(
         relay: FakeRelay,
         visible: () -> Boolean = { true },
@@ -912,7 +927,7 @@ class SwipeRowTest {
                     }
                 }
             }
-            compose.waitUntil(5_000) { vm.state.value.groups != null && vm.state.value.machine?.online == true }
+            waitForOnlineList(vm)
             row("s-work").assertIsDisplayed()
             test(vm)
         } finally {

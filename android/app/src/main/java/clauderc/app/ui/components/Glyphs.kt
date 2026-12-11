@@ -4,14 +4,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +24,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,7 +40,6 @@ import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.LocalLoopClock
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
-import clauderc.app.ui.theme.styled
 
 /** The mockup's status symbols: dot, spinning ring, hollow ring, dash. */
 enum class Glyph { Need, Work, Idle, Stop, On }
@@ -238,11 +234,4 @@ internal fun CliSpinner(modifier: Modifier, color: Color, fontSize: TextUnit = 1
         val layout = layouts.getValue(CliGlyphs.braille(clock.millis))
         drawText(layout, color = color, topLeft = Offset((size.width - layout.size.width) / 2, (size.height - layout.size.height) / 2))
     }
-}
-
-/** The icon that leads a row. */
-@Composable
-fun RowIcon(icon: ImageVector, index: Int, off: Boolean, tint: Color, modifier: Modifier = Modifier, press: InteractionSource? = null) {
-    val size = if (Clauderc.style == UiStyle.Plate) 20.dp else 22.dp
-    Icon(icon.styled, contentDescription = null, tint = if (off) Clauderc.colors.fg3 else tint, modifier = modifier.size(size))
 }

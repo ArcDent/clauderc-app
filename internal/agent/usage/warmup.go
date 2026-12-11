@@ -15,6 +15,7 @@ import (
 
 	"clauderc/internal/agent"
 	"clauderc/internal/agent/config"
+	"clauderc/internal/agent/lifecycle"
 	"clauderc/internal/keyfile"
 	"clauderc/internal/protocol"
 )
@@ -61,24 +62,7 @@ func (h *Handler) saveWarmup(state warmupState) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(h.opts.WarmupFile), 0o700); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(h.opts.WarmupFile), ".warmup-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if _, err = file.Write(b); err == nil {
-		err = file.Chmod(0o600)
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(file.Name(), h.opts.WarmupFile)
-	}
-	return err
+	return keyfile.Write(h.opts.WarmupFile, b)
 }
 
 func (h *Handler) setWarmup(ctx context.Context, req protocol.Envelope) protocol.Envelope {
@@ -377,7 +361,7 @@ func warmupEnviron() []string {
 	env := []string{}
 	for _, kv := range config.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if name != "ANTHROPIC_API_KEY" && name != "ANTHROPIC_AUTH_TOKEN" && !strings.HasSuffix(name, "_BASE_URL") && !strings.HasPrefix(name, "CLAUDE_CODE_USE_") {
+		if !lifecycle.GatewayVar(name) {
 			env = append(env, kv)
 		}
 	}

@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -117,7 +116,6 @@ class Fold(expanded: Boolean) {
     private var shown by mutableFloatStateOf(-1f)
     var alpha by mutableFloatStateOf(1f)
         private set
-    private var inFrom by mutableIntStateOf(0)
     private var inClock by mutableFloatStateOf(Float.MAX_VALUE)
 
     // Written during layout and placement, read when an animation starts.
@@ -127,10 +125,10 @@ class Fold(expanded: Boolean) {
     private var job: Job? = null
 
     /** Row [i]'s opacity as it fades in after an opening. */
-    fun rowAlpha(i: Int): Float = if (i >= inFrom && i < inFrom + 40) Motion.rowIn(i - inFrom, inClock) else 1f
+    fun rowAlpha(i: Int): Float = if (i in 0 until 40) Motion.rowIn(i, inClock) else 1f
 
     /** How far row [i] still sits above its place as it fades in, 0 to 1 of 4dp. */
-    fun rowLift(i: Int): Float = if (i >= inFrom && i < inFrom + 40) 1f - Motion.rowIn(i - inFrom, inClock) else 0f
+    fun rowLift(i: Int): Float = if (i in 0 until 40) 1f - Motion.rowIn(i, inClock) else 0f
 
     fun toggle(scope: CoroutineScope, scroll: ChatScroll) {
         job?.cancel()
@@ -208,7 +206,6 @@ class Fold(expanded: Boolean) {
     }
 
     private suspend fun rowsIn() {
-        inFrom = 0
         animate(0f, Motion.rowsInMillis.toFloat(), animationSpec = tween(Motion.rowsInMillis, easing = LinearEasing)) { v, _ -> inClock = v }
         inClock = Float.MAX_VALUE
     }

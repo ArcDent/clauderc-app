@@ -1,8 +1,6 @@
 package clauderc.app.chat
 
-import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.components.plateBox
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.components.glassPane
 import clauderc.app.ui.components.LocalGlassSource
 import clauderc.app.data.UiStyle
@@ -81,16 +79,14 @@ fun PendingPanel(
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val ui = Clauderc.style
-    val corner = when (ui) {
-        UiStyle.Plate -> 0.dp
-        UiStyle.Ink -> 30.dp
-        UiStyle.Tile -> 26.dp
-        UiStyle.Clear -> Clauderc.radii.lg
-    }
-    val shape = if (ui == UiStyle.Plate) RectangleShape else RoundedCornerShape(topStart = corner, topEnd = corner)
-    val surface = if (inIsland) Modifier else when (ui) {
-        UiStyle.Clear -> Modifier.shadow(10.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).clip(shape).glassPane(LocalGlassSource.current, edgeBottom = false)
-        UiStyle.Plate -> Modifier
+    val surface = when {
+        inIsland -> Modifier
+        ui == UiStyle.Clear -> {
+            val corner = Clauderc.radii.lg
+            val shape = RoundedCornerShape(topStart = corner, topEnd = corner)
+            Modifier.shadow(10.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).clip(shape).glassPane(LocalGlassSource.current, edgeBottom = false)
+        }
+        else -> Modifier
             .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
             .drawBehind {
                 // Four corner crop marks around the letterpress confirmation card (demo.html).
@@ -107,8 +103,6 @@ fun PendingPanel(
                 drawLine(c.fg, Offset(size.width + o, size.height + o - t), Offset(size.width + o, size.height + o), w)
             }
             .plateBox(c.sheet, c.fg, 2.dp)
-        UiStyle.Ink -> Modifier.shadow(12.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).inkSurface(c.sheet, c.edge, corner, bottom = false)
-        UiStyle.Tile -> Modifier.shadow(10.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).tileSurface(c.sheet, corner, bottom = false)
     }
     val safeVertical = 14.dp
     Column(

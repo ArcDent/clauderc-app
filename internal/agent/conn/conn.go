@@ -225,31 +225,11 @@ func machineInUse(resp *http.Response) bool {
 	return json.NewDecoder(resp.Body).Decode(&e) == nil && e.Code == protocol.CodeMachineInUse
 }
 
-// wsWriteChunk is the max payload per WebSocket fragment when streaming large
-// messages so control frames (Ping/Pong) interleave freely between chunks.
-const wsWriteChunk = 64 << 10
-
 // writeTimeout scales with message length so large transfers do not trip a
 // short fixed deadline on slow links.
 func (c *Conn) writeTimeout(n int) time.Duration {
-	d := c.opts.HeartbeatTimeout + time.Duration(n/wsWriteChunk)*time.Second
+	d := c.opts.HeartbeatTimeout + time.Duration(n/protocol.WSWriteChunk)*time.Second
 	return min(d, 5*time.Minute)
-}
-
-func writeMessage(ctx context.Context, ws *websocket.Conn, data []byte) error {
-	if len(data) <= wsWriteChunk {
-		return ws.Write(ctx, websocket.MessageText, data)
-	}
-	w, err := ws.Writer(ctx, websocket.MessageText)
-	if err != nil {
-		return err
-	}
-	for off := 0; off < len(data); off += wsWriteChunk {
-		if _, err := w.Write(data[off:min(off+wsWriteChunk, len(data))]); err != nil {
-			return err
-		}
-	}
-	return w.Close()
 }
 
 type activityConn struct {
@@ -391,7 +371,7 @@ func (c *Conn) write(ctx context.Context, cancel context.CancelCauseFunc, ws *we
 				return
 			}
 			wctx, wcancel := context.WithTimeout(ctx, c.writeTimeout(len(data)))
-			err := writeMessage(wctx, ws, data)
+			err := protocol.WriteMessage(wctx, ws, data)
 			wcancel()
 			if err != nil {
 				cancel(fmt.Errorf("write: %w", err))

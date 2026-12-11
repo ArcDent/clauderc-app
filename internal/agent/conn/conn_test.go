@@ -69,6 +69,11 @@ func (r *testRelay) cut() {
 
 func startRelay(t *testing.T) *testRelay {
 	t.Helper()
+	return startRelayWithHeartbeat(t, 50*time.Millisecond)
+}
+
+func startRelayWithHeartbeat(t *testing.T, interval time.Duration) *testRelay {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +82,7 @@ func startRelay(t *testing.T) *testRelay {
 		EnrollKey:         enrollKey,
 		PublicURL:         "wss://relay.example.com",
 		Store:             st,
-		HeartbeatInterval: 50 * time.Millisecond,
+		HeartbeatInterval: interval,
 		HeartbeatTimeout:  time.Second,
 	})}
 	r.http = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -543,11 +548,18 @@ func TestSilentRelayDropped(t *testing.T) {
 // agent's writer as a slow uplink would.
 type heldConn struct {
 	net.Conn
-	hold *sync.RWMutex
+	hold    *sync.RWMutex
+	blocked chan<- struct{}
 }
 
 func (c heldConn) Write(b []byte) (int, error) {
-	c.hold.RLock()
+	if !c.hold.TryRLock() {
+		select {
+		case c.blocked <- struct{}{}:
+		default:
+		}
+		c.hold.RLock()
+	}
 	c.hold.RUnlock()
 	return c.Conn.Write(b)
 }
@@ -602,17 +614,22 @@ func TestFullQueueReconnects(t *testing.T) {
 	})
 	t.Cleanup(chats.Close)
 
-	r := startRelay(t)
+	// Keep pings and pongs out of the blocked-write signal.
+	r := startRelayWithHeartbeat(t, time.Minute)
 	var hold sync.RWMutex
+	blocked := make(chan struct{}, 1)
 	tr := r.http.Client().Transport.(*http.Transport).Clone()
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := new(net.Dialer).DialContext(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}
-		return heldConn{Conn: c, hold: &hold}, nil
+		return heldConn{Conn: c, hold: &hold, blocked: blocked}, nil
 	}
-	e := runConn(t, r, func(o *conn.Options) { o.HTTPClient = &http.Client{Transport: tr} }, chats)
+	e := runConn(t, r, func(o *conn.Options) {
+		o.HTTPClient = &http.Client{Transport: tr}
+		o.HeartbeatInterval, o.HeartbeatTimeout = time.Minute, time.Minute
+	}, chats)
 	relayed.Store(e.push)
 	eventually(t, "machine online", func() bool { return r.online("m-1") })
 	ws := r.phone(t)
@@ -638,10 +655,16 @@ func TestFullQueueReconnects(t *testing.T) {
 	hold.Lock()
 	release := sync.OnceFunc(hold.Unlock)
 	defer release()
-	// The writer is stuck on its first write; this is more than the 256
-	// messages the queue holds. The client is gone, so none would reach
-	// the phone anyway.
-	for i := range 300 {
+	// Keep the session open on a blocked write before overflowing its queue.
+	if err := agent.PushEvent(e.push, "c-gone", "test.flood", 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent did not block on a write")
+	}
+	for i := 1; i < 300; i++ {
 		if err := agent.PushEvent(e.push, "c-gone", "test.flood", i); err != nil {
 			t.Fatal(err)
 		}

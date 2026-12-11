@@ -48,7 +48,6 @@ internal sealed interface HandSpinShape {
 internal object HandSpin {
     const val BOIL_MILLIS = 1000.0 / 12.0
     private const val TAU = 2 * PI
-    private const val HAS_ACCENT = true
 
     // Motion and noise both use the start of the same 1/12-second frame.
     fun frame(millis: Long): Int = floor(millis / BOIL_MILLIS).toInt()
@@ -142,8 +141,7 @@ internal object HandSpin {
                 widths += (w * (0.2 + 0.8 * u.pow(0.6)) * (1 + 0.1 * noise((u * 6).toFloat(), 6, seed + i * 17))).toFloat()
                 Offset((12 + rr * ca - off * sa).toFloat(), (12 + rr * sa + off * ca).toFloat())
             }
-            val opacity = if (HAS_ACCENT) 1f else (0.32 + 0.68 * g).toFloat()
-            HandSpinShape.Ribbon(points, widths, accent = d < 1, opacity = opacity)
+            HandSpinShape.Ribbon(points, widths, accent = d < 1, opacity = 1f)
         }
     }
 }

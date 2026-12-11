@@ -535,7 +535,7 @@ func TestFork(t *testing.T) {
 	}
 
 	f.setAgents(t, session{id: "src00001", sessionID: sid, cwd: work}, session{id: "f00dcafe", sessionID: "f00dcafe-0000-4000-8000-000000000002", cwd: work})
-	list, err := f.src.List(context.Background())
+	list, _, err := f.src.ListTargets(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -640,7 +640,7 @@ func TestCreatePreset(t *testing.T) {
 		map[string]string{"ANTHROPIC_MODEL": "hy-4-flash[1M]", "CLAUDE_BG_SESSION_CREDENTIAL": "none"}, "2026-11-13T08:00:00.000Z")
 	f.setAgents(t)
 	// Listing saves the templates, and runs `claude agents` itself.
-	if _, err := f.src.List(context.Background()); err != nil {
+	if _, _, err := f.src.ListTargets(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	listed := len(f.calls(t))

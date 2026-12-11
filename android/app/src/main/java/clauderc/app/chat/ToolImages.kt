@@ -67,7 +67,6 @@ internal fun rememberThumb(image: ToolImage): ImageBitmap? {
 @Composable
 fun ToolThumb(image: ToolImage, maxHeight: Dp, widthShare: Float, onOpen: OpenImage, modifier: Modifier = Modifier, place: String = image.id) {
     val c = Clauderc.colors
-    val placed = remember { Placed() }
     val ui = Clauderc.style
     val corner = if (ui == UiStyle.Plate) 0.dp else 12.dp
     val cornerPx = with(LocalDensity.current) { corner.toPx() }
@@ -86,16 +85,13 @@ fun ToolThumb(image: ToolImage, maxHeight: Dp, widthShare: Float, onOpen: OpenIm
     val hit = pressProgress(press, PressKind.ToolImage).value
     val bitmap = rememberThumb(image)
     val tile = Modifier
-        .onPlaced {
-            placed.coords = it
-            spotSlot.coords = it
-        }
+        .onPlaced { spotSlot.coords = it }
         .pressShrink(press, PressKind.ToolImage)
         .clip(shape)
         .background(if (Clauderc.look.cards) c.panel else c.surface)
         .border(if (Clauderc.look.cards) 1.5.dp else 1.dp, if (ui == UiStyle.Ink) lerp(edge, c.fg3, hit) else edge, shape)
         .clickable(press, if (ui == UiStyle.Ink) null else controlPress(PressKind.ToolImage, fill = c.surface, corner = corner), role = Role.Button, onClickLabel = "查看 ${image.name ?: "图片"}") {
-            onOpen(Viewing(image, placed.coords?.takeIf { it.isAttached }?.boundsInRoot(), place, fromRadiusPx = cornerPx, bitmap = bitmap))
+            onOpen(Viewing(image, spotSlot.coords?.takeIf { it.isAttached }?.boundsInRoot(), place, fromRadiusPx = cornerPx, bitmap = bitmap))
         }
         .testTag("toolThumb")
     if (image.thumb == null) {

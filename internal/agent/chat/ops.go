@@ -73,18 +73,14 @@ func failWith(req protocol.Envelope, err error) protocol.Envelope {
 
 // decodeSession unmarshals a request body that names a session in
 // sessionId and looks that session up.
-func (h *Handler) decodeSession(ctx context.Context, req protocol.Envelope, v any) (discovery.Target, error) {
+func (h *Handler) decodeSession(ctx context.Context, req protocol.Envelope, v any, id *string) (discovery.Target, error) {
 	if err := json.Unmarshal(req.Body, v); err != nil {
 		return discovery.Target{}, errBadRequest
 	}
-	var s struct {
-		SessionID string `json:"sessionId"`
-	}
-	_ = json.Unmarshal(req.Body, &s)
-	if s.SessionID == "" {
+	if *id == "" {
 		return discovery.Target{}, errNoSessionID
 	}
-	return h.lookup(ctx, s.SessionID)
+	return h.lookup(ctx, *id)
 }
 
 // withTerm runs fn as one operation on the running session's attach. The
@@ -209,7 +205,7 @@ func checkNoPicker(t *attach.Term) error {
 
 func (h *Handler) answer(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatAnswerRequest
-	target, err := h.decodeSession(ctx, req, &body)
+	target, err := h.decodeSession(ctx, req, &body, &body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
@@ -588,7 +584,7 @@ const interruptWait = 3 * time.Second
 // an interruption. The device can claim it after saving its text and images.
 func (h *Handler) interrupt(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatInterruptRequest
-	target, err := h.decodeSession(ctx, req, &body)
+	target, err := h.decodeSession(ctx, req, &body, &body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
@@ -879,7 +875,7 @@ func modelIDs(items []attach.PickerItem) []string {
 
 func (h *Handler) models(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatModelsRequest
-	target, err := h.decodeSession(ctx, req, &body)
+	target, err := h.decodeSession(ctx, req, &body, &body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
@@ -910,7 +906,7 @@ func (h *Handler) models(ctx context.Context, req protocol.Envelope) protocol.En
 // the model as the default in ~/.claude/settings.json.
 func (h *Handler) setModel(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatSetModelRequest
-	target, err := h.decodeSession(ctx, req, &body)
+	target, err := h.decodeSession(ctx, req, &body, &body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
@@ -1028,7 +1024,7 @@ func readScreenMode(v attach.View) (protocol.PermissionMode, bool) {
 
 func (h *Handler) setPermissionMode(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatSetPermissionModeRequest
-	target, err := h.decodeSession(ctx, req, &body)
+	target, err := h.decodeSession(ctx, req, &body, &body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
@@ -1112,7 +1108,7 @@ func (h *Handler) setPermissionMode(ctx context.Context, req protocol.Envelope) 
 
 func (h *Handler) commands(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatCommandsRequest
-	target, err := h.decodeSession(ctx, req, &body)
+	target, err := h.decodeSession(ctx, req, &body, &body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}

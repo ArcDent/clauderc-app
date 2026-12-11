@@ -362,12 +362,12 @@ func (c *Conn) writeLoop() {
 	}
 }
 
-func (c *Conn) lockOps(ctx context.Context) error {
+func (c *Conn) lock(ctx context.Context, sem chan<- struct{}) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	select {
-	case c.ops <- struct{}{}:
+	case sem <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -377,20 +377,6 @@ func (c *Conn) lockOps(ctx context.Context) error {
 }
 
 func (c *Conn) unlockOps() { <-c.ops }
-
-func (c *Conn) lockWrite(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	select {
-	case c.writeSem <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-c.done:
-		return ErrClosed
-	}
-}
 
 func (c *Conn) unlockWrite() { <-c.writeSem }
 
@@ -531,7 +517,7 @@ func (c *Conn) waitQuiet(ctx context.Context, quiet, max time.Duration, sinceDra
 // Send types steps, one operation at a time per attach; waiting for the
 // operation lock honors ctx cancellation.
 func (c *Conn) Send(ctx context.Context, steps []Step) error {
-	if err := c.lockOps(ctx); err != nil {
+	if err := c.lock(ctx, c.ops); err != nil {
 		return err
 	}
 	defer c.unlockOps()
@@ -548,7 +534,7 @@ func (c *Conn) send(ctx context.Context, steps []Step, checkScreen bool) error {
 }
 
 func (c *Conn) sendStep(ctx context.Context, st Step, checkScreen bool, cond func(View) bool) (bool, error) {
-	if err := c.lockWrite(ctx); err != nil {
+	if err := c.lock(ctx, c.writeSem); err != nil {
 		return false, err
 	}
 	sent, err := c.writeIf(ctx, st.Keys, checkScreen, cond)
@@ -589,9 +575,6 @@ func (c *Conn) View() View {
 	return c.screen.View()
 }
 
-// PID is the attach process id.
-func (c *Conn) PID() int { return c.cmd.Process.Pid }
-
 // Ended reports whether the attach process has exited.
 func (c *Conn) Ended() bool { return c.ended() }
 
@@ -623,7 +606,7 @@ func (c *Conn) Close() {
 // Do runs fn as one operation: no other Send or Do on this attach runs
 // until it returns; waiting for the operation lock honors ctx cancellation.
 func (c *Conn) Do(ctx context.Context, fn func(t *Term) error) error {
-	if err := c.lockOps(ctx); err != nil {
+	if err := c.lock(ctx, c.ops); err != nil {
 		return err
 	}
 	defer c.unlockOps()

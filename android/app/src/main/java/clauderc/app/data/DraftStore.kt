@@ -38,9 +38,7 @@ class DraftStore(private val store: DataStore<Preferences>) {
     fun draft(machineId: String, sessionId: String): Flow<String> = store.data.map { it[key(machineId, sessionId)].orEmpty() }
 
     /** Blank text removes the draft. */
-    suspend fun set(machineId: String, sessionId: String, text: String) = set(machineId, sessionId, text, keptSend = null)
-
-    internal suspend fun set(machineId: String, sessionId: String, text: String, keptSend: String?) {
+    suspend fun set(machineId: String, sessionId: String, text: String, keptSend: String? = null) {
         store.edit { it.writeDraft(machineId, sessionId, text, keptSend) }
     }
 
@@ -52,17 +50,6 @@ class DraftStore(private val store: DataStore<Preferences>) {
     }
 
     internal suspend fun keptSend(machineId: String, sessionId: String): String? = store.data.first()[keptKey(machineId, sessionId)]
-
-    /** Removes the draft when it is still [text], so words typed after it was sent stay. */
-    suspend fun clear(machineId: String, sessionId: String, text: String) {
-        store.edit { prefs ->
-            val k = key(machineId, sessionId)
-            if (prefs[k]?.trim() == text.trim()) {
-                prefs.remove(k)
-                prefs.remove(keptKey(machineId, sessionId))
-            }
-        }
-    }
 
     suspend fun handbacks(machineId: String, sessionId: String): List<HandbackRecord> {
         val prefix = handbackPrefix(machineId, sessionId)

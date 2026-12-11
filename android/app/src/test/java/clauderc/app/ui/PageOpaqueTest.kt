@@ -61,7 +61,7 @@ class PageOpaqueTest {
     @Test fun createSession() = assertOpaque {
         CreateSessionScreen(
             CreateUiState(dir = "~/github/infra", recent = listOf("~/github/infra", "~/notes"), presets = presetOptions(sampleSessions, emptyMap())),
-            onClose = {}, onSubmit = {}, onDir = {}, onPickDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
+            onClose = {}, onSubmit = {}, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
         )
     }
 
@@ -77,7 +77,7 @@ class PageOpaqueTest {
     @Test fun createSessionInTile() = assertOpaque(UiStyle.Tile) {
         CreateSessionScreen(
             CreateUiState(dir = "~/github/infra", recent = listOf("~/github/infra", "~/notes"), presets = presetOptions(sampleSessions, emptyMap())),
-            onClose = {}, onSubmit = {}, onDir = {}, onPickDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
+            onClose = {}, onSubmit = {}, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
         )
     }
 

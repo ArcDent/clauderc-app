@@ -40,7 +40,9 @@ import clauderc.app.ui.theme.PressTone
 import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressShrink
-import clauderc.app.ui.theme.styled
+
+private fun Modifier.plateSweepButton(bg: Color, sweep: Float, ink: Color, direction: PlateSweep, border: Color) =
+    background(bg, RectangleShape).plateSweepFill(sweep, ink, direction).border(1.5.dp, border, RectangleShape)
 
 /** .btn.accent / .ink / .tonal / .outline / .danger */
 enum class PillStyle { Accent, Ink, Tonal, Outline, Danger }
@@ -58,7 +60,6 @@ fun PillButton(
     val c = Clauderc.colors
     val ui = Clauderc.style
     val (bg, fg) = when {
-        !enabled && ui == UiStyle.Plate -> c.surface to c.fg3
         !enabled -> c.surface to c.fg3
         style == PillStyle.Danger -> when (ui) {
             UiStyle.Plate -> c.bg to c.danger
@@ -95,14 +96,8 @@ fun PillButton(
     val surface = when (ui) {
         UiStyle.Plate -> when {
             primary -> Modifier.plateStamp(bg, c.bg, c.fg, source = press, enabled = enabled)
-            style == PillStyle.Danger -> Modifier
-                .background(bg, RectangleShape)
-                .plateSweepFill(sweep, c.danger, PlateSweep.RightToLeft)
-                .border(1.5.dp, if (enabled) c.danger else c.fg3, RectangleShape)
-            else -> Modifier
-                .background(bg, RectangleShape)
-                .plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight)
-                .border(1.5.dp, if (enabled) c.fg else c.fg3, RectangleShape)
+            style == PillStyle.Danger -> Modifier.plateSweepButton(bg, sweep, c.danger, PlateSweep.RightToLeft, if (enabled) c.danger else c.fg3)
+            else -> Modifier.plateSweepButton(bg, sweep, c.fg, PlateSweep.LeftToRight, if (enabled) c.fg else c.fg3)
         }
         UiStyle.Ink -> Modifier
             .clip(CircleShape)
@@ -195,14 +190,8 @@ fun TextAction(
                 .then(
                     when (tone) {
                         TextTone.Accent -> Modifier.plateStamp(bg, c.bg, c.fg, source = press, enabled = enabled)
-                        TextTone.Danger -> Modifier
-                            .background(bg, RectangleShape)
-                            .plateSweepFill(sweep, c.danger, PlateSweep.RightToLeft)
-                            .border(1.5.dp, borderCol, RectangleShape)
-                        else -> Modifier
-                            .background(bg, RectangleShape)
-                            .plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight)
-                            .border(1.5.dp, borderCol, RectangleShape)
+                        TextTone.Danger -> Modifier.plateSweepButton(bg, sweep, c.danger, PlateSweep.RightToLeft, borderCol)
+                        else -> Modifier.plateSweepButton(bg, sweep, c.fg, PlateSweep.LeftToRight, borderCol)
                     },
                 )
                 .clickable(press, null, enabled = enabled && !busy, role = Role.Button, onClick = onClick)
@@ -254,7 +243,7 @@ fun SymbolButton(
     SymbolButtonFrame(onClick, modifier, small, enabled, darkPressAlpha) { press ->
         val c = Clauderc.colors
         Icon(
-            icon.styled,
+            icon,
             contentDescription = contentDescription,
             tint = if (!enabled) c.fg3 else if (Clauderc.style == UiStyle.Plate) lerp(tint, if (darkPressAlpha != null) Color.Black else c.bg, press.value) else tint,
             modifier = Modifier.size(if (small) 20.dp else 24.dp),

@@ -169,6 +169,7 @@ func machineID(path string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", fmt.Errorf("machine id: %w", err)
 	}
+	// Written in place: an empty file set up ahead in a read-only directory still takes the id.
 	if err := os.WriteFile(path, []byte(id+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("machine id: %w", err)
 	}

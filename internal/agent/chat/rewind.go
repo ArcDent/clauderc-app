@@ -73,7 +73,7 @@ func rewindKey(claudeDir, sessionID string) string { return claudeDir + "\x00" +
 
 func (h *Handler) rewind(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatRewindRequest
-	target, err := h.decodeSession(ctx, req, &body)
+	target, err := h.decodeSession(ctx, req, &body, &body.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
@@ -401,7 +401,13 @@ func clearInput(t *attach.Term, deadline time.Time, restored *inputRegion) bool 
 			before = b
 			return !b.empty()
 		})
-		if err != nil || !sent || !read(t.Screen()) {
+		if err != nil || !sent {
+			break
+		}
+		// The terminal may echo a cleared line well after the press; wait
+		// for the screen to change before deciding the press did nothing.
+		t.WaitFor(func(s string) bool { return read(s) && box != before }, time.Second)
+		if !read(t.Screen()) {
 			break
 		}
 		if box == before {
@@ -486,7 +492,7 @@ func inputFilled(screen string) bool {
 // the text of its row; ok is false when the list or its cursor does not
 // show.
 func listAt(screen string) (ups int, text string, ok bool) {
-	l, ok := attach.ParseRewindList(screen)
+	l, _ := attach.ParseRewindList(screen)
 	for i, r := range l.Rows {
 		if r.Cursor {
 			return l.Ups(i), r.Text, true

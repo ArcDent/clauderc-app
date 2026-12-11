@@ -45,7 +45,7 @@ func TestRewoundTurnsAreNotShown(t *testing.T) {
 		// Restoring only the code keeps the conversation whole.
 		{"rewind-code.jsonl", []string{"user " + rewindTarget, "tool Read", "tool Edit", "assistant TWO", "user 只回复 THREE", "assistant THREE"}},
 	} {
-		got := shown(parseFile(t, filepath.Join("testdata", c.file)).Items())
+		got := shown(allItems(parseFile(t, filepath.Join("testdata", c.file))))
 		// The reply to ONE is whatever the model said; only its place matters.
 		at := slices.Index(got, "user 只回复 ONE")
 		if at < 0 || at+1 >= len(got) || !strings.HasPrefix(got[at+1], "assistant ") {
@@ -165,7 +165,7 @@ func TestForksThatLeaveNoMessageBehindChangeNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(shown(tr.Items()), "|"); got != "user 第一条|tool Bash|assistant 列好了|user 第二条|assistant 父条目没见过" {
+	if got := strings.Join(shown(allItems(tr)), "|"); got != "user 第一条|tool Bash|assistant 列好了|user 第二条|assistant 父条目没见过" {
 		t.Errorf("items %q", got)
 	}
 }
@@ -173,7 +173,7 @@ func TestForksThatLeaveNoMessageBehindChangeNothing(t *testing.T) {
 // A user item carries its record's uuid, which chat.rewind names; a queued
 // message has none until its user record arrives.
 func TestUserItemsCarryTheirUUID(t *testing.T) {
-	for _, it := range parseFile(t, filepath.Join("testdata", "rewind-both.jsonl")).Items() {
+	for _, it := range allItems(parseFile(t, filepath.Join("testdata", "rewind-both.jsonl"))) {
 		if it.Kind == protocol.ItemUser && it.Text == "只回复 FOUR" && !strings.HasPrefix(it.UUID, "b7aafbf0-") {
 			t.Errorf("FOUR uuid %q", it.UUID)
 		}
@@ -188,11 +188,11 @@ func TestUserItemsCarryTheirUUID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if items := tr.Items(); len(items) != 2 || items[0].UUID != "u-1" || !items[1].Queued || items[1].UUID != "" {
+	if items := allItems(tr); len(items) != 2 || items[0].UUID != "u-1" || !items[1].Queued || items[1].UUID != "" {
 		t.Fatalf("before delivery %+v", items)
 	}
 	tr, _ = transcript.Parse(strings.NewReader(first + "\n" + queued + "\n" + delivered + "\n"))
-	if items := tr.Items(); len(items) != 2 || items[1].Queued || items[1].UUID != "u-2" {
+	if items := allItems(tr); len(items) != 2 || items[1].Queued || items[1].UUID != "u-2" {
 		t.Errorf("after delivery %+v", items)
 	}
 }
@@ -221,7 +221,7 @@ func TestRecordsOfAnyShapeKeepTheirPlace(t *testing.T) {
 		return tr
 	}
 	tr := parse(lines...)
-	if got := strings.Join(shown(tr.Items()), "|"); got != "user 第一条|assistant 回复一|user 第二条|assistant 回复二|user 第三条|assistant 回复三" {
+	if got := strings.Join(shown(allItems(tr)), "|"); got != "user 第一条|assistant 回复一|user 第二条|assistant 回复二|user 第三条|assistant 回复三" {
 		t.Fatalf("items %q", got)
 	}
 	if s := tr.Info().Skills; len(s) != 1 || s[0].Name != "matt-tdd" || s[0].Description != "Test-driven development." {
@@ -230,7 +230,7 @@ func TestRecordsOfAnyShapeKeepTheirPlace(t *testing.T) {
 
 	// Rewound in Claude Code to before the second message, then sent one more.
 	next := `{"type":"user","uuid":"n","parentUuid":"b","message":{"content":"新的第二条"}}`
-	if got := strings.Join(shown(parse(append(lines, next)...).Items()), "|"); got != "user 第一条|assistant 回复一|user 新的第二条" {
+	if got := strings.Join(shown(allItems(parse(append(lines, next)...))), "|"); got != "user 第一条|assistant 回复一|user 新的第二条" {
 		t.Errorf("after a rewind %q", got)
 	}
 
@@ -238,7 +238,7 @@ func TestRecordsOfAnyShapeKeepTheirPlace(t *testing.T) {
 	if removed := tr.Rewind("c"); len(removed) != 4 {
 		t.Errorf("rewind removed %v", removed)
 	}
-	if got := strings.Join(shown(tr.Items()), "|"); got != "user 第一条|assistant 回复一" {
+	if got := strings.Join(shown(allItems(tr)), "|"); got != "user 第一条|assistant 回复一" {
 		t.Errorf("after chat.rewind %q", got)
 	}
 }
@@ -338,7 +338,7 @@ func TestRewoundToBeforeTheFirstMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(shown(tr.Items()), "|"); got != "user 新的第一条" {
+	if got := strings.Join(shown(allItems(tr)), "|"); got != "user 新的第一条" {
 		t.Errorf("items %q", got)
 	}
 	// Rewound from the phone first, as chat.rewind does before anything is written.

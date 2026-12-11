@@ -116,11 +116,6 @@ func newTranscript() *Transcript {
 	return &Transcript{tools: map[string]int{}, command: -1, lastTool: -1, parents: map[string]string{}, prompts: map[string]bool{}}
 }
 
-// Items returns all items, oldest first.
-func (t *Transcript) Items() []Item {
-	return append([]Item(nil), t.items...)
-}
-
 // record is the part of a transcript line this package reads.
 type record struct {
 	Type string `json:"type"`

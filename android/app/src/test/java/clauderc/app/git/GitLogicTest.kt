@@ -118,7 +118,7 @@ class GitLogicTest {
         assertEquals(DiffLine(DiffKind.Context, "ctx", 3, 3), lines[1])
         assertEquals(DiffLine(DiffKind.Del, "old", oldNo = 4), lines[2])
         assertEquals(DiffLine(DiffKind.Add, "more", newNo = 5), lines[4])
-        assertNotEquals(diffLineColors(DiffKind.Add, LightColors), diffLineColors(DiffKind.Del, LightColors))
+        assertNotEquals(diffLineColor(DiffKind.Add, LightColors), diffLineColor(DiffKind.Del, LightColors))
     }
 
     @Test fun loadsStatusAndPagesTheTimeline() = runTest(dispatcher) {

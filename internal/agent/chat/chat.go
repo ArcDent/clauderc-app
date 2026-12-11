@@ -10,8 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,9 +155,12 @@ type Handler struct {
 	agents  map[string]*agentChat // by agentKey
 	terms   map[string]*termView  // by short session id
 	opening map[*openAttempt]struct{}
-	// sending holds, by short session id, the chat.send under way (see
-	// lockSend); autoResuming serializes chat.autoResume per session;
-	// driving counts the operations of withTerm under way.
+	// sending holds, by short session id, the chat.send under way: a message
+	// is typed only once the one before showed up or was given up, as its
+	// record, written a moment after its Enter, would count for the next one
+	// too. autoResuming serializes chat.autoResume and chat.keepAlive per
+	// session, so an earlier edit waiting on usage.get cannot undo a later
+	// one. driving counts the operations of withTerm under way.
 	sending      map[string]chan struct{}
 	autoResuming map[string]chan struct{}
 	driving      map[string]int
@@ -400,29 +403,41 @@ func (h *Handler) open(ctx context.Context, req protocol.Envelope) protocol.Enve
 	return agent.Reply(req, res)
 }
 
+// An unnumbered close also cancels matching opens in progress; h.mu must be held.
+func (h *Handler) cancelOpen(kind openKind, client, id, subID string) {
+	if subID != "" {
+		return
+	}
+	for a := range h.opening {
+		if a.kind == kind && a.client == client && a.id == id {
+			a.canceled = true
+			a.cancel()
+		}
+	}
+}
+
+// removeClient reports whether the matching subscription was the last one.
+func removeClient(clients map[string]string, client, subID string) bool {
+	if cur, ok := clients[client]; !ok || subID != "" && cur != subID {
+		return false
+	}
+	delete(clients, client)
+	return len(clients) == 0
+}
+
 // leave drops client from the chat of session id when subID matches (or is
 // empty), ending the chat when it was the last one. An empty subID also
 // cancels any in-flight open of this client for this session.
 func (h *Handler) leave(client, id, subID string) {
 	h.mu.Lock()
-	if subID == "" {
-		for a := range h.opening {
-			if a.kind == openChat && a.client == client && a.id == id {
-				a.canceled = true
-				a.cancel()
-			}
-		}
-	}
+	h.cancelOpen(openChat, client, id, subID)
 	s := h.chats[id]
 	var stop *session
 	if s != nil {
 		s.mu.Lock()
-		if cur, ok := s.clients[client]; ok && (subID == "" || cur == subID) {
-			delete(s.clients, client)
-			if len(s.clients) == 0 {
-				delete(h.chats, id)
-				stop = s
-			}
+		if removeClient(s.clients, client, subID) {
+			delete(h.chats, id)
+			stop = s
 		}
 		s.mu.Unlock()
 	}
@@ -621,10 +636,8 @@ type session struct {
 	// screenMode is the permission mode last read from the status line;
 	// it beats the transcript, which only learns the mode at stop.
 	screenMode protocol.PermissionMode
-	attached   bool
 	attaching  bool
-	// conn is the held attach once attached.
-	conn *attach.Conn
+	conn       *attach.Conn
 	// dialog is what the screen showed at the last state poll while the
 	// session was blocked with nothing pending in the transcript.
 	dialog *attach.Dialog
@@ -737,11 +750,10 @@ func (s *session) stop() {
 	s.cancel()
 	<-s.done
 	s.mu.Lock()
-	attached := s.attached
-	s.attached = false
+	conn := s.conn
 	s.conn = nil
 	s.mu.Unlock()
-	if attached {
+	if conn != nil {
 		s.h.pool.Release(s.id)
 	}
 }
@@ -1068,12 +1080,6 @@ func hasInputBox(screen string) bool {
 	return ok
 }
 
-// inputShown requires the input box on the current frame, even if the
-// terminal cursor is visible elsewhere.
-func inputShown(v attach.View) bool {
-	return !v.Unreliable && hasInputBox(v.Text())
-}
-
 // screenWorking reports whether Ctrl+C could interrupt a turn. Other footer
 // hints, as in shell mode, can take the place of "esc to interrupt".
 func screenWorking(screen string) bool {
@@ -1113,19 +1119,15 @@ func (s *session) ensureAttach(ctx context.Context) {
 		s.mu.Unlock()
 		return
 	}
-	releaseOld := false
-	if s.attached {
-		if s.conn == nil || !s.conn.Ended() {
-			s.mu.Unlock()
-			return
-		}
-		s.attached = false
-		s.conn = nil
-		releaseOld = true
+	old := s.conn
+	if old != nil && !old.Ended() {
+		s.mu.Unlock()
+		return
 	}
+	s.conn = nil
 	s.attaching = true
 	s.mu.Unlock()
-	if releaseOld {
+	if old != nil {
 		s.h.pool.Release(s.id)
 	}
 	go func() {
@@ -1134,7 +1136,6 @@ func (s *session) ensureAttach(ctx context.Context) {
 		s.attaching = false
 		keep := err == nil && ctx.Err() == nil
 		if keep {
-			s.attached = true
 			s.conn = conn
 		}
 		s.mu.Unlock()
@@ -1193,15 +1194,24 @@ func pendingID(p *protocol.Pending) string {
 	return p.ToolUseID
 }
 
+func (h *Handler) pushAll(clients []string, method protocol.Method, body any) {
+	if len(clients) == 0 {
+		return
+	}
+	slices.Sort(clients)
+	evt, err := agent.Event("", method, body)
+	if err != nil {
+		return
+	}
+	for _, client := range clients {
+		evt.Client = client
+		h.opts.Push.Push(evt)
+	}
+}
+
 func (s *session) pushAll(method protocol.Method, body any) {
 	s.mu.Lock()
-	clients := make([]string, 0, len(s.clients))
-	for c := range s.clients {
-		clients = append(clients, c)
-	}
+	clients := slices.Collect(maps.Keys(s.clients))
 	s.mu.Unlock()
-	sort.Strings(clients)
-	for _, c := range clients {
-		_ = agent.PushEvent(s.h.opts.Push, c, method, body)
-	}
+	s.h.pushAll(clients, method, body)
 }

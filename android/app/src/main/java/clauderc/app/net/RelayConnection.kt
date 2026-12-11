@@ -159,16 +159,12 @@ class RelayConnection(
                     synchronized(lock) {
                         if (gen != generation || foreground) return@synchronized
                         graceJob = null
-                        closeLocked()
-                        attempt = 0
-                        if (_state.value != ConnectionState.Revoked) _state.value = ConnectionState.Idle
+                        disconnectBackgroundLocked()
                     }
                 }
                 return@synchronized
             }
-            closeLocked()
-            attempt = 0
-            if (_state.value != ConnectionState.Revoked) _state.value = ConnectionState.Idle
+            disconnectBackgroundLocked()
         } else {
             graceJob?.cancel()
             graceJob = null
@@ -188,6 +184,10 @@ class RelayConnection(
 
     private fun maybeFinishBackgroundGrace() = synchronized(lock) {
         if (foreground || graceJob == null || hasInflightWrite()) return@synchronized
+        disconnectBackgroundLocked()
+    }
+
+    private fun disconnectBackgroundLocked() {
         closeLocked()
         attempt = 0
         if (_state.value != ConnectionState.Revoked) _state.value = ConnectionState.Idle

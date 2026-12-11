@@ -48,6 +48,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -326,10 +327,15 @@ class HandbackTest {
     @Test fun restartAfterAConfirmedReplyWasLostUsesTheSameClaimAndKeepsTextWithoutTheMissingPicture() = runTest(dispatcher) {
         offer(pictures)
         serveImages()
-        relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
+        val confirmed = CompletableDeferred<Unit>()
+        relay.on(Method.CHAT_HANDBACK) {
+            confirmed.complete(Unit)
+            // The old app never receives this reply; restarting cancels its request.
+            awaitCancellation()
+        }
         val (_, vm) = page()
         vm.interrupt()
-        until { claims().size == 1 }
+        eventually { confirmed.await() }
         val first = claims().single()
         assertNull(first.query)
         restartApp()
@@ -338,8 +344,10 @@ class HandbackTest {
         answer(HandbackResult.TAKEN)
         val (_, again) = page()
         assertEquals("图没能找回", message(again))
-        assertEquals(first.claim, claims().last().claim)
-        assertEquals(true, claims().last().query)
+        val attempts = claims()
+        assertEquals(setOf(first.claim), attempts.map { it.claim }.toSet())
+        assertEquals(first.copy(query = true), attempts.last())
+        assertTrue(again.state.value.attachments.isEmpty())
         assertEquals(original.text, drafts.draft("m", "s").first())
         assertTrue(drafts.handbacks("m", "s").isEmpty())
     }

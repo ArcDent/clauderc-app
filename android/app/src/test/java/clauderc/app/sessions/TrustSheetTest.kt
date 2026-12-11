@@ -99,7 +99,7 @@ class TrustSheetTest {
             ClaudercTheme(darkTheme = false) {
                 val state by vm.state.collectAsState()
                 CreateSessionScreen(
-                    state, {}, vm::submit, vm::setDir, vm::pickDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+                    state, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
                     onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
                 )
             }
@@ -160,7 +160,7 @@ class TrustSheetTest {
             ClaudercTheme(darkTheme = false) {
                 val state by vm.state.collectAsState()
                 CreateSessionScreen(
-                    state, {}, vm::submit, vm::setDir, vm::pickDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+                    state, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
                     onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
                 )
             }
@@ -247,7 +247,6 @@ class TrustSheetTest {
                         onClose = { open = false },
                         onSubmit = vm::submit,
                         onDir = vm::setDir,
-                        onPickDir = vm::pickDir,
                         onShowAllDirs = vm::showAllDirs,
                         onName = vm::setName,
                         onPrompt = vm::setPrompt,

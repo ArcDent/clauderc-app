@@ -3,9 +3,8 @@ package clauderc.app.sessions
 import androidx.lifecycle.viewModelScope
 import clauderc.app.data.Fleet
 import clauderc.app.git.busyTitle
-import clauderc.app.machines.MachinesViewModel
+import clauderc.app.machines.collectPendingOnline
 import clauderc.app.net.ConnectionState
-import clauderc.app.net.RelayLink
 import clauderc.app.protocol.DirBusyResponse
 import clauderc.app.protocol.DirRequest
 import clauderc.app.protocol.DirsRecentResponse
@@ -42,7 +41,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -96,20 +94,6 @@ class SessionsLogicTest {
         val groups = groupSessions(list, emptyMap())
         assertEquals("其他", groups.last().title)
         assertEquals(listOf("x"), groups.last().sessions.map { it.id })
-    }
-
-    @Test fun machineListShowsCountsAndFollowsStatusEvents() = runTest(dispatcher) {
-        val fleet = Fleet(relay, scope)
-        val vm = MachinesViewModel(fleet, flowOf(listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected))))
-        val rows = vm.state.value.rows!!
-        assertEquals(listOf("m-1", "m-2"), rows.map { it.machine.id })
-        assertEquals(6, rows[0].sessions)
-        assertEquals(2, rows[0].pending)
-        assertNull("offline machines are not subscribed", rows[1].sessions)
-        assertEquals(listOf("m-1"), relay.sent(Method.SESSIONS_SUBSCRIBE).map { it.machine })
-
-        relay.event(Method.MACHINE_STATUS, null, Machine.serializer(), machine("m-1", "工作室 Mac mini", online = false))
-        assertFalse(vm.state.value.rows!!.first { it.machine.id == "m-1" }.machine.online)
     }
 
     @Test fun stopAndRemoveShowAtOnceAndUndoWhenRefused() = runTest(dispatcher) {
@@ -181,6 +165,7 @@ class SessionsLogicTest {
 
     @Test fun sessionsChangedUpdatesTheListAndRefreshResubscribes() = runTest(dispatcher) {
         val fleet = Fleet(relay, scope)
+        assertEquals(listOf("m-1"), relay.sent(Method.SESSIONS_SUBSCRIBE).map { it.machine })
         val vm = SessionsViewModel("m-1", fleet, relay, profileNames(tmp.root, scope))
         withTimeout(5_000) { vm.state.first { it.groups != null } }
         assertEquals(3, vm.state.value.groups!![0].sessions.size)
@@ -239,7 +224,7 @@ class SessionsLogicTest {
         assertEquals("沿用档位的 1 项", vm.state.value.modelsSummary)
         assertEquals(listOf("/Users/me/github/infra", "/Users/me/notes"), vm.state.value.recent)
 
-        vm.pickDir("/Users/me/notes")
+        vm.setDir("/Users/me/notes")
         vm.setPrompt("检查测试是否通过")
         vm.submit()
         val req = relay.sent(Method.SESSION_CREATE).single()
@@ -709,22 +694,23 @@ class SessionsLogicTest {
         val hub = clauderc.app.net.RelayHub(scope) { if (it.relay == work.relay) a else b }
         val fleet = Fleet(hub, scope)
         hub.setCredentials(listOf(work, home))
-        assertTrue(clauderc.app.hasPendingOnline(fleet.machines.value, fleet.sessions.value))
+        assertTrue(collectPendingOnline(fleet.machines.value, fleet.sessions.value).isNotEmpty())
 
         a.event(Method.MACHINE_STATUS, null, Machine.serializer(), machine("m-1", "工作室 Mac mini", online = false))
-        assertFalse("offline machine does not light the dot", clauderc.app.hasPendingOnline(fleet.machines.value, fleet.sessions.value))
+        assertFalse("offline machine does not light the dot", collectPendingOnline(fleet.machines.value, fleet.sessions.value).isNotEmpty())
 
         a.event(Method.MACHINE_STATUS, null, Machine.serializer(), machine("m-1", "工作室 Mac mini", online = true))
-        assertTrue(clauderc.app.hasPendingOnline(fleet.machines.value, fleet.sessions.value))
+        assertTrue(collectPendingOnline(fleet.machines.value, fleet.sessions.value).isNotEmpty())
 
         hub.setCredentials(listOf(home))
         assertFalse("unpaired relay's sessions are pruned from fleet", "m-1" in fleet.sessions.value)
-        assertFalse(clauderc.app.hasPendingOnline(fleet.machines.value, fleet.sessions.value))
+        assertFalse(collectPendingOnline(fleet.machines.value, fleet.sessions.value).isNotEmpty())
     }
 
     @Test fun automaticMachineSwitchClearsTheDirectoryFilter() {
         val selection = clauderc.app.Selection()
-        selection.openSessions("old")
+        selection.selectMachine("old")
+        assertEquals(clauderc.app.MainTab.Sessions, selection.tab.value)
         selection.openSessionDir("/old/repo")
 
         selection.syncMachines(listOf(machine("new", "new Mac")), onMachineTab = true)

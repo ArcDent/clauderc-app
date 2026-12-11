@@ -636,13 +636,18 @@ func AccountSettings(path string) ([]byte, error) {
 		env = map[string]any{}
 	}
 	for name := range env {
-		if name == "ANTHROPIC_API_KEY" || name == "ANTHROPIC_AUTH_TOKEN" || strings.HasSuffix(name, "_BASE_URL") || strings.HasPrefix(name, "CLAUDE_CODE_USE_") {
+		if GatewayVar(name) {
 			delete(env, name)
 		}
 	}
 	env["ANTHROPIC_BASE_URL"] = firstPartyURL
 	settings["env"] = env
 	return json.MarshalIndent(settings, "", "  ")
+}
+
+// GatewayVar reports whether an environment variable selects or authenticates a gateway.
+func GatewayVar(name string) bool {
+	return name == "ANTHROPIC_API_KEY" || name == "ANTHROPIC_AUTH_TOKEN" || strings.HasSuffix(name, "_BASE_URL") || strings.HasPrefix(name, "CLAUDE_CODE_USE_")
 }
 
 // blank reports a rune that has no place in a model name, URL or key.
@@ -835,22 +840,16 @@ func (h *Handler) removeCopy(ctx context.Context, id string) {
 
 // target finds the background session with short id id in the CLI list.
 func (h *Handler) target(ctx context.Context, id string) (discovery.Target, error) {
-	return h.find(ctx, id, func(t discovery.Target) bool { return t.ID == id })
-}
-
-// find returns the first background session in the CLI list that match
-// accepts; name is the id quoted when there is none.
-func (h *Handler) find(ctx context.Context, name string, match func(discovery.Target) bool) (discovery.Target, error) {
 	targets, err := h.targets(ctx)
 	if err != nil {
 		return discovery.Target{}, err
 	}
 	for _, t := range targets {
-		if match(t) {
+		if t.ID == id {
 			return t, nil
 		}
 	}
-	return discovery.Target{}, &protocol.Error{Code: protocol.CodeSessionNotFound, Message: "找不到会话：" + name}
+	return discovery.Target{}, &protocol.Error{Code: protocol.CodeSessionNotFound, Message: "找不到会话：" + id}
 }
 
 // targets is the CLI list of background sessions.

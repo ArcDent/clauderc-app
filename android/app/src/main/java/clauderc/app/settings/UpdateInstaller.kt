@@ -61,12 +61,6 @@ class AndroidUpdateHost(
 
     override fun canRequestPackageInstalls(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    override fun archiveVersionCode(file: File): Long? = try {
-        context.packageManager.archiveInfoCompat(file.path, 0)?.let(PackageInfoCompat::getLongVersionCode)
-    } catch (_: RuntimeException) {
-        null
-    }
-
     override fun openUnknownSourcesSettings(): Boolean = open { unknownSourcesIntent(context) }
     override fun openApkInstaller(apkFile: File): Boolean = try {
         open { installApkIntent(context, apkFile) }

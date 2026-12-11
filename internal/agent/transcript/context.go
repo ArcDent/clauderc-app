@@ -72,15 +72,6 @@ type usageMessage struct {
 	} `json:"usage"`
 }
 
-// ContextOf returns how full the context window was after the last reply
-// of the main chain in the transcript at path: the prompt of that reply,
-// input plus cache reads and writes, as Claude Code's status line counts
-// it. Nil when no reply is found near the end.
-func ContextOf(path string) (*protocol.SessionContext, error) {
-	tail, err := TailOf(path)
-	return tail.Context, err
-}
-
 // Cache is when the session's last request went to Anthropic and how
 // long its prompt cache lasts; nil when the transcript shows no cache
 // write near its end.
@@ -108,7 +99,7 @@ func (c *Cache) Status(sentAt time.Time, keep *protocol.KeepAlive) *protocol.Ses
 // Tail is what the session list reads from the end of a transcript.
 type Tail struct {
 	Cache *Cache
-	// Context is as ContextOf returns it.
+	// Context counts the last main-chain reply's input tokens, including cache reads and writes.
 	Context *protocol.SessionContext
 	// Branch is the git branch of the last main-chain entry that records
 	// one. Empty outside a git repository, where Claude Code records

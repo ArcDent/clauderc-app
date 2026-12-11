@@ -57,7 +57,6 @@ import clauderc.app.testing.decode
 import clauderc.app.testing.machine
 import clauderc.app.testing.mount
 import clauderc.app.testing.recreateDuringClose
-import androidx.compose.ui.graphics.Color
 import clauderc.app.data.Fleet
 import clauderc.app.data.UiStyle
 import clauderc.app.AppNoticeHost
@@ -581,8 +580,8 @@ class GitScreenTest {
         val add = blocks.filterIsInstance<DiffBlock.Group>().first { it.kind == DiffKind.Add }
         assertTrue("adjacent Del joins Add", del.joinNext && !del.joinPrev)
         assertTrue("adjacent Add joins Del", add.joinPrev && !add.joinNext)
-        assertEquals(Color.Transparent, diffLineColors(DiffKind.Del, InkDarkColors).first)
-        assertEquals(Color.Transparent, diffLineColors(DiffKind.Add, InkDarkColors).first)
+        assertEquals(InkDarkColors.delFg, diffLineColor(DiffKind.Del, InkDarkColors))
+        assertEquals(InkDarkColors.addFg, diffLineColor(DiffKind.Add, InkDarkColors))
 
         compose.setContent {
             ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
@@ -615,7 +614,6 @@ class GitScreenTest {
         val tabs = mutableListOf<GitTab>()
         val m1 = clauderc.app.testing.machine("m-1", "工作室 Mac mini")
         val m2 = clauderc.app.testing.machine("m-2", "家里的 iMac")
-        val switchedMachines = mutableListOf<String>()
         compose.setContent {
             ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
                 GitScreen(
@@ -628,7 +626,6 @@ class GitScreenTest {
                     onOpenDrawer = { drawerOpened++ },
                     machines = listOf(m1, m2),
                     currentMachineId = "m-1",
-                    onSelectMachine = { switchedMachines += it.id },
                 )
             }
         }

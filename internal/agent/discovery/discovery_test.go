@@ -92,44 +92,25 @@ func TestSessionsClaudeFails(t *testing.T) {
 	}
 }
 
-func TestProfileOf(t *testing.T) {
+func TestListTargets(t *testing.T) {
 	src := sampleSource(t, "profiles")
-	cases := map[string]protocol.Profile{
-		// no --settings
-		"dflt0001": {ID: "default", Kind: protocol.ProfileDefault},
-		"anth0001": {ID: "api.anthropic.com", Kind: protocol.ProfileEndpoint},
-		"anyr0001": {ID: "anyrouter.top", Kind: protocol.ProfileEndpoint},
-		// truncated state.json
-		"bad00001": {ID: "other", Kind: protocol.ProfileOther},
-		// no jobs/miss0001 at all
-		"miss0001": {ID: "other", Kind: protocol.ProfileOther},
-	}
-	for id, want := range cases {
-		if got := src.ProfileOf(id); !reflect.DeepEqual(got, want) {
-			t.Errorf("ProfileOf(%s) = %+v, want %+v", id, got, want)
-		}
-	}
-}
-
-func TestList(t *testing.T) {
-	src := sampleSource(t, "profiles")
-	got, err := src.List(context.Background())
+	got, _, err := src.ListTargets(context.Background())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("ListTargets: %v", err)
 	}
-	wantProfileOf := map[string]string{
+	wantProfileID := map[string]string{
 		"dflt0001": "default",
 		"anth0001": "api.anthropic.com",
 		"anyr0001": "anyrouter.top",
 		"bad00001": "other",
 		"miss0001": "other",
 	}
-	if len(got.Sessions) != len(wantProfileOf) {
-		t.Fatalf("got %d sessions, want %d", len(got.Sessions), len(wantProfileOf))
+	if len(got.Sessions) != len(wantProfileID) {
+		t.Fatalf("got %d sessions, want %d", len(got.Sessions), len(wantProfileID))
 	}
 	for _, s := range got.Sessions {
-		if s.ProfileID != wantProfileOf[s.ID] {
-			t.Errorf("session %s ProfileID = %q, want %q", s.ID, s.ProfileID, wantProfileOf[s.ID])
+		if s.ProfileID != wantProfileID[s.ID] {
+			t.Errorf("session %s ProfileID = %q, want %q", s.ID, s.ProfileID, wantProfileID[s.ID])
 		}
 	}
 	// relay.example.net only appears in the jobs/hist0001 history record;
@@ -157,12 +138,12 @@ func TestList(t *testing.T) {
 // JSON with empty arrays, never null.
 func TestListEmpty(t *testing.T) {
 	src := sampleSource(t, "empty")
-	got, err := src.List(context.Background())
+	got, _, err := src.ListTargets(context.Background())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("ListTargets: %v", err)
 	}
 	if got.Sessions == nil || got.Profiles == nil || len(got.Sessions)+len(got.Profiles) != 0 {
-		t.Fatalf("List = %#v, want empty non-nil slices", got)
+		t.Fatalf("ListTargets = %#v, want empty non-nil slices", got)
 	}
 }
 
@@ -232,9 +213,9 @@ func TestListEndpointNamedLikeFixedProfile(t *testing.T) {
 		`{"respawnFlags": ["--settings", "{\"env\":{\"ANTHROPIC_BASE_URL\":\"http://other\"}}"]}`)
 	writeFile(t, filepath.Join(dir, "jobs", "host0002", "state.json"),
 		`{"respawnFlags": ["--settings", "{\"env\":{\"ANTHROPIC_BASE_URL\":\"http://default\"}}"]}`)
-	got, err := sourceAt(t, dir).List(context.Background())
+	got, _, err := sourceAt(t, dir).ListTargets(context.Background())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("ListTargets: %v", err)
 	}
 	if len(got.Sessions) != 1 || got.Sessions[0].ProfileID != "other" {
 		t.Fatalf("sessions = %+v", got.Sessions)
@@ -250,7 +231,7 @@ func TestListEndpointNamedLikeFixedProfile(t *testing.T) {
 
 // Ids that are not plain short ids never reach the file system: each of
 // these would otherwise resolve to a readable default-profile record.
-func TestProfileOfRejectsBadIDs(t *testing.T) {
+func TestSessionTemplateRejectsBadIDs(t *testing.T) {
 	dir := t.TempDir()
 	valid := `{"respawnFlags": []}`
 	writeFile(t, filepath.Join(dir, "x", "state.json"), valid)
@@ -261,14 +242,13 @@ func TestProfileOfRejectsBadIDs(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "agents.json"),
 		`[{"pid": 1, "id": "../x", "kind": "background", "startedAt": 1794529871000, "status": "idle"}]`)
 	src := sourceAt(t, dir)
-	other := protocol.Profile{ID: "other", Kind: protocol.ProfileOther}
 	for _, id := range []string{"../x", "", "a/b", "toolongid1"} {
-		if got := src.ProfileOf(id); !reflect.DeepEqual(got, other) {
-			t.Errorf("ProfileOf(%q) = %+v, want other", id, got)
+		if _, ok := src.SessionTemplate(id); ok {
+			t.Errorf("SessionTemplate(%q) accepted an invalid id", id)
 		}
 	}
-	if got := src.ProfileOf("ok000001"); got.Kind != protocol.ProfileDefault {
-		t.Fatalf("ProfileOf(ok000001) = %+v, want default", got)
+	if got, ok := src.SessionTemplate("ok000001"); !ok || got.Profile.Kind != protocol.ProfileDefault {
+		t.Fatalf("SessionTemplate(ok000001) profile = %+v, want default", got.Profile)
 	}
 	sessions, err := src.Sessions(context.Background())
 	if err != nil {
@@ -281,12 +261,12 @@ func TestProfileOfRejectsBadIDs(t *testing.T) {
 
 // A base URL that is not a string cannot be parsed, so the record is
 // "other" rather than default.
-func TestProfileOfNonStringBaseURL(t *testing.T) {
+func TestSessionTemplateNonStringBaseURL(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "jobs", "num00001", "state.json"),
 		`{"respawnFlags": ["--settings", "{\"env\":{\"ANTHROPIC_BASE_URL\":123,\"ANTHROPIC_AUTH_TOKEN\":\"t\"}}"]}`)
-	if got := (discovery.Source{ClaudeDir: dir}).ProfileOf("num00001"); got.Kind != protocol.ProfileOther {
-		t.Fatalf("ProfileOf = %+v, want other", got)
+	if got, ok := (discovery.Source{ClaudeDir: dir}).SessionTemplate("num00001"); !ok || got.Profile.Kind != protocol.ProfileOther {
+		t.Fatalf("SessionTemplate profile = %+v, want other", got.Profile)
 	}
 }
 
@@ -306,9 +286,9 @@ func TestListProfileModels(t *testing.T) {
 		"updatedAt":    "2026-11-14T08:00:00.000Z",
 	})
 	writeFile(t, filepath.Join(dir, "jobs", "anyr0003", "state.json"), string(raw))
-	got, err := sourceAt(t, dir).List(context.Background())
+	got, _, err := sourceAt(t, dir).ListTargets(context.Background())
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("ListTargets: %v", err)
 	}
 	want := map[protocol.ModelTier]string{protocol.ModelMain: "claude-opus-5-5[1M]", protocol.ModelHaiku: "hy-4-flash[1M]"}
 	seen := map[string]bool{}
@@ -330,7 +310,7 @@ func TestListProfileModels(t *testing.T) {
 	}
 }
 
-func TestProfileOfSettingsFile(t *testing.T) {
+func TestSessionTemplateSettingsFile(t *testing.T) {
 	dir := t.TempDir()
 	copyPath := filepath.Join(t.TempDir(), "account-settings.json")
 	writeFile(t, copyPath, `{"hooks":{},"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`)
@@ -352,8 +332,8 @@ func TestProfileOfSettingsFile(t *testing.T) {
 		"file0004": {ID: "other", Kind: protocol.ProfileOther},
 	}
 	for id, want := range cases {
-		if got := src.ProfileOf(id); !reflect.DeepEqual(got, want) {
-			t.Errorf("ProfileOf(%s) = %+v, want %+v", id, got, want)
+		if got, ok := src.SessionTemplate(id); !ok || !reflect.DeepEqual(got.Profile, want) {
+			t.Errorf("SessionTemplate(%s) profile = %+v, want %+v", id, got.Profile, want)
 		}
 	}
 }
@@ -384,8 +364,8 @@ func TestTemplates(t *testing.T) {
 	src.ProfilesFile = filepath.Join(t.TempDir(), "clauderc", "profiles.json")
 	before := tree(t, claudeDir)
 
-	if _, err := src.List(ctx); err != nil {
-		t.Fatalf("List: %v", err)
+	if _, _, err := src.ListTargets(ctx); err != nil {
+		t.Fatalf("ListTargets: %v", err)
 	}
 	info, err := os.Stat(src.ProfilesFile)
 	if err != nil {
@@ -443,8 +423,8 @@ func TestTemplates(t *testing.T) {
 	if err := os.Chtimes(src.ProfilesFile, past, past); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := src.List(ctx); err != nil {
-		t.Fatalf("List: %v", err)
+	if _, _, err := src.ListTargets(ctx); err != nil {
+		t.Fatalf("ListTargets: %v", err)
 	}
 	if info, err := os.Stat(src.ProfilesFile); err != nil || !info.ModTime().Equal(past) {
 		t.Fatalf("profiles.json rewritten without changes (mtime %v, err %v)", info.ModTime(), err)
@@ -463,9 +443,9 @@ func TestTemplates(t *testing.T) {
 	}
 	removeAgent(t, filepath.Join(claudeDir, "agents.json"), "anyr0001")
 	before = tree(t, claudeDir)
-	got, err := src.List(ctx)
+	got, _, err := src.ListTargets(ctx)
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("ListTargets: %v", err)
 	}
 	for _, s := range got.Sessions {
 		if s.ProfileID == "anyrouter.top" {
@@ -492,7 +472,7 @@ func TestForget(t *testing.T) {
 	src.ProfilesFile = filepath.Join(t.TempDir(), "profiles.json")
 	check := func(want bool) time.Time {
 		t.Helper()
-		list, err := src.List(t.Context())
+		list, _, err := src.ListTargets(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -531,7 +511,7 @@ func TestForget(t *testing.T) {
 func TestForgetRefused(t *testing.T) {
 	src := sourceAt(t, copySample(t, "profiles"))
 	src.ProfilesFile = filepath.Join(t.TempDir(), "profiles.json")
-	if _, err := src.List(t.Context()); err != nil {
+	if _, _, err := src.ListTargets(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(src.ProfilesFile)

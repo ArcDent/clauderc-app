@@ -110,6 +110,21 @@ func TestInfo(t *testing.T) {
 	}
 }
 
+var unofferedCommands = []string{
+	"advisor", "auto-mode-setup", "autocompact", "background", "branch", "btw", "bug", "cd", "color",
+	"copy", "design-login", "exit", "export", "fast", "feedback", "focus",
+	"ide", "import", "keybindings", "list-agents", "login", "logout",
+	"memory", "mobile", "output-style", "powerup", "radio",
+	"release-notes", "resume", "sandbox", "scroll-speed", "skill-doctor",
+	"stickers", "stop", "terminal-setup", "theme", "tui", "workflows",
+	"access", "artifacts", "autofix-pr", "chrome", "desktop", "install-github-app",
+	"install-slack-app", "privacy-settings", "rate-limit-options",
+	"remote-control", "remote-env", "send-to-project", "ship", "teleport",
+	"ultrareview", "upgrade", "usage-credits", "voice", "web-setup",
+	"batch", "debug", "deep-research", "design", "design-sync", "doctor", "insights",
+	"run-skill-generator", "slides", "statusline", "team-onboarding", "verify", "whiteboard",
+}
+
 func TestCommands(t *testing.T) {
 	skills := parseFile(t, "testdata/mode-cycle.jsonl").Info().Skills
 	cmds := transcript.Commands(skills)
@@ -135,7 +150,7 @@ func TestCommands(t *testing.T) {
 	// Built-in descriptions are shown verbatim on the phone, so they are
 	// Chinese; these match design/ui-mockup/index.html word for word.
 	unoffered := map[string]bool{}
-	for _, name := range transcript.UnofferedCommands {
+	for _, name := range unofferedCommands {
 		unoffered[name] = true
 	}
 	for _, c := range transcript.BuiltinCommands {
@@ -180,7 +195,7 @@ func TestPanelCommands(t *testing.T) {
 		}
 	}
 	unoffered := map[string]bool{}
-	for _, name := range transcript.UnofferedCommands {
+	for _, name := range unofferedCommands {
 		unoffered[name] = true
 	}
 	for _, name := range chosen {

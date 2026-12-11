@@ -23,7 +23,6 @@ import clauderc.app.ui.theme.listRowPress
 import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.PressRow
-import clauderc.app.ui.theme.styled
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -61,11 +60,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import clauderc.app.protocol.UsageResponse
-import clauderc.app.protocol.UsageStale
 import clauderc.app.ui.contextPercent
 import clauderc.app.ui.needsReply
 import clauderc.app.ui.sessionStateText
@@ -151,7 +146,6 @@ import clauderc.app.ui.components.ClaudercDialog
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.FieldLabel
 import clauderc.app.ui.components.Glyph
-import clauderc.app.ui.components.Hero
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
@@ -188,7 +182,6 @@ import clauderc.app.git.busyText
 import clauderc.app.git.BranchReadFailed
 import clauderc.app.git.busyTitle
 import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.plateHatchedBar
 import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
@@ -284,7 +277,6 @@ fun SessionsScreen(
     val sp = Clauderc.spacing
     val ui = Clauderc.style
     var overlay by remember { mutableStateOf<Overlay?>(null) }
-    var drawerOpen by remember { mutableStateOf(false) }
     var machineSheetOpen by remember { mutableStateOf(false) }
     var inkTab by remember(initialInkTab) { mutableStateOf(initialInkTab) }
     var keptStopped by remember { mutableStateOf(emptySet<String>()) }
@@ -293,7 +285,6 @@ fun SessionsScreen(
     val tabGrow = rememberGrowSwap()
     LaunchedEffect(state.machine?.id, dirFilter) { tabGrow.clear() }
     LaunchedEffect(state.machine?.id, dirFilter, initialInkTab) { swipe.open = null }
-    val drawerGrow = if (ui == UiStyle.Ink && onOpenDrawer == null) rememberGrowSwap(page = true) else null
     val selectInkTab: (InkListTab) -> Unit = {
         if (inkTab != it) {
             keptStopped = emptySet()
@@ -393,7 +384,7 @@ fun SessionsScreen(
     } else {
         lastSwapIdentity
     }
-    val contentSwap = rememberSwapIn(key = swapKey, shift = true, enabled = hadGroups && drawerGrow?.running != true)
+    val contentSwap = rememberSwapIn(key = swapKey, shift = true, enabled = hadGroups)
     var lastScrollIdentity by remember { mutableStateOf(contentIdentity) }
     if (ui == UiStyle.Ink && state.groups != null) {
         if (hadGroups && contentIdentity != lastScrollIdentity) list.requestScrollToItem(0)
@@ -419,488 +410,486 @@ fun SessionsScreen(
         derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > tileScrollPx }
     }
 
-    val screenBody: @Composable () -> Unit = {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().then(if (clearHaze != null) Modifier.hazeSource(clearHaze) else Modifier)) {
-                when (ui) {
-                    UiStyle.Ink -> Unit // Floating InkTopBar overlays the scroll container below.
-                    UiStyle.Clear -> Unit // Top action row scrolls inside list; ClearGlassTopBar fades in > 90dp.
-                    UiStyle.Plate -> if (machine == null) {
-                        AppBar(actions = { if (!paired) SymbolButton(Symbols.Add, "添加目标机", onClick = onPair) })
-                    }
-                    UiStyle.Tile -> if (machine == null) {
-                        AppBar(actions = { if (!paired) SymbolButton(Symbols.Add, "添加目标机", onClick = onPair) })
-                    }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(if (clearHaze != null) Modifier.hazeSource(clearHaze) else Modifier)) {
+            when (ui) {
+                UiStyle.Ink -> Unit // Floating InkTopBar overlays the scroll container below.
+                UiStyle.Clear -> Unit // Top action row scrolls inside list; ClearGlassTopBar fades in > 90dp.
+                UiStyle.Plate -> if (machine == null) {
+                    AppBar(actions = { if (!paired) SymbolButton(Symbols.Add, "添加目标机", onClick = onPair) })
                 }
-                if (ui != UiStyle.Ink && ui != UiStyle.Clear && machine != null && !online) {
-                    Row(
-                        Modifier.fillMaxWidth().background(c.surface).padding(horizontal = sp.page, vertical = sp.sp3),
-                        horizontalArrangement = Arrangement.spacedBy(sp.sp3),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Symbols.CloudOff, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
-                        Text("已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}", fontSize = Clauderc.fontSizes.label, color = c.fg2)
-                    }
+                UiStyle.Tile -> if (machine == null) {
+                    AppBar(actions = { if (!paired) SymbolButton(Symbols.Add, "添加目标机", onClick = onPair) })
                 }
-                PullToRefreshBox(
-                    isRefreshing = state.refreshing,
-                    onRefresh = { keptStopped = emptySet(); onRefresh() },
-                    state = pull,
-                    modifier = Modifier.fillMaxSize(),
-                    indicator = {
-                        PullToRefreshDefaults.Indicator(
-                            state = pull,
-                            isRefreshing = state.refreshing,
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp),
-                            containerColor = c.sheet,
-                            color = c.fg,
-                        )
-                    },
+            }
+            if (ui != UiStyle.Ink && ui != UiStyle.Clear && machine != null && !online) {
+                Row(
+                    Modifier.fillMaxWidth().background(c.surface).padding(horizontal = sp.page, vertical = sp.sp3),
+                    horizontalArrangement = Arrangement.spacedBy(sp.sp3),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val groups = state.groups
-                    LazyColumn(
-                        Modifier
-                            .fillMaxSize()
-                            .then(if (ui == UiStyle.Ink) Modifier.growSwap(tabGrow, c.bg, c.fg, topCut = tabsBottomPx) else Modifier)
-                            .stillLayer(list)
-                            .testTag("sessionList"),
-                        state = list,
-                        contentPadding = PaddingValues(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp, bottom = bottomClearance),
-                    ) {
-                        when {
-                            ui == UiStyle.Plate && machine != null -> item(key = "plateMast") {
-                                PlateMasthead(
-                                    machine = machine,
-                                    pendingEntries = resolvedPending,
-                                    workingCount = workingCount,
-                                    usage = state.usage,
-                                    onOpenMachines = { if (machines.isNotEmpty()) machineSheetOpen = true },
-                                    onOpenPending = openPendingEntry,
-                                    onRefresh = onRefresh,
-                                    onCreate = onCreate,
-                                    onOpenUsage = { overlay = Overlay.Usage(machine.id) },
-                                )
-                            }
-                            ui == UiStyle.Ink -> {
-                                if (machine != null && !online) {
-                                    item(key = "inkOffline") {
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = sp.page, vertical = sp.sp2)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(c.surface)
-                                                .padding(horizontal = sp.sp4, vertical = sp.sp3),
-                                            horizontalArrangement = Arrangement.spacedBy(sp.sp3),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(Symbols.CloudOff, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
-                                            Text("已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}", fontSize = Clauderc.fontSizes.label, color = c.fg2)
-                                        }
-                                    }
-                                }
-                                if (groups != null) {
-                                    item(key = "inkBrushTabs") {
-                                        InkBrushTabs(
-                                            labels = listOf("活跃" to null, "全部" to null),
-                                            selected = if (inkTab == InkListTab.Active) 0 else 1,
-                                            onSelect = { idx, at -> selectInkTabAt(if (idx == 0) InkListTab.Active else InkListTab.All, at) },
-                                            modifier = Modifier.swapIn(loadReveal),
-                                        )
-                                    }
-                                    if (effectiveDirFilter != null && filteredDirTitle != null) {
-                                        val dirCount = groups.flatMap { it.dirs }.filter { it.cwd == effectiveDirFilter }.sumOf { it.sessions.size }
-                                        item(key = "inkFilterNote") {
-                                            Row(
-                                                listItemReveal
-                                                    .padding(start = 24.dp, end = 20.dp, bottom = 10.dp)
-                                                    .clip(RoundedCornerShape(16.dp))
-                                                    .background(c.surface)
-                                                    .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
-                                                    .testTag("inkFilterNote"),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    "只看 $filteredDirTitle（$dirCount 个会话）",
-                                                    fontSize = 12.5.sp,
-                                                    color = c.fg2,
-                                                )
-                                                val clearPress = remember { MutableInteractionSource() }
-                                                Icon(
-                                                    Symbols.Close,
-                                                    contentDescription = "清除目录筛选",
-                                                    tint = c.fg3,
-                                                    modifier = Modifier
-                                                        .pressShrink(clearPress, PressKind.Icon)
-                                                        .size(22.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable(clearPress, controlPress(PressKind.Icon), role = Role.Button) { onSelectDirFilter(null) }
-                                                        .padding(3.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            ui == UiStyle.Tile && machine != null -> {
-                                // 素卡 hero (demo.html .hero): right-aligned grouped white pill (refresh + scan) + circular +, then 30sp bold machine title.
-                                item(key = "tileHero") {
-                                    Column(
+                    Icon(Symbols.CloudOff, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
+                    Text("已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}", fontSize = Clauderc.fontSizes.label, color = c.fg2)
+                }
+            }
+            PullToRefreshBox(
+                isRefreshing = state.refreshing,
+                onRefresh = { keptStopped = emptySet(); onRefresh() },
+                state = pull,
+                modifier = Modifier.fillMaxSize(),
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pull,
+                        isRefreshing = state.refreshing,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp),
+                        containerColor = c.sheet,
+                        color = c.fg,
+                    )
+                },
+            ) {
+                val groups = state.groups
+                LazyColumn(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (ui == UiStyle.Ink) Modifier.growSwap(tabGrow, c.bg, c.fg, topCut = tabsBottomPx) else Modifier)
+                        .stillLayer(list)
+                        .testTag("sessionList"),
+                    state = list,
+                    contentPadding = PaddingValues(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp, bottom = bottomClearance),
+                ) {
+                    when {
+                        ui == UiStyle.Plate && machine != null -> item(key = "plateMast") {
+                            PlateMasthead(
+                                machine = machine,
+                                pendingEntries = resolvedPending,
+                                workingCount = workingCount,
+                                usage = state.usage,
+                                onOpenMachines = { if (machines.isNotEmpty()) machineSheetOpen = true },
+                                onOpenPending = openPendingEntry,
+                                onRefresh = onRefresh,
+                                onCreate = onCreate,
+                                onOpenUsage = { overlay = Overlay.Usage(machine.id) },
+                            )
+                        }
+                        ui == UiStyle.Ink -> {
+                            if (machine != null && !online) {
+                                item(key = "inkOffline") {
+                                    Row(
                                         Modifier
                                             .fillMaxWidth()
-                                            .statusBarsPadding()
-                                            .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Row(
-                                                Modifier
-                                                    .tileSurface(c.card, 999.dp)
-                                                    .padding(horizontal = 4.dp)
-                                                    .testTag("tileToolPill"),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh, small = true)
-                                                SymbolButton(Symbols.QrCodeScanner, "配对目标机", onClick = onPair, small = true)
-                                            }
-                                            Box(
-                                                Modifier
-                                                    .size(40.dp)
-                                                    .tileSurface(c.card, 20.dp)
-                                                    .testTag("tileAddCircle"),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online, small = true)
-                                            }
-                                        }
-                                        Column(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .then(if (machines.isNotEmpty()) Modifier.pressClickable(PressKind.Title) { machineSheetOpen = true } else Modifier),
-                                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Text(
-                                                machine.name,
-                                                fontSize = 30.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = c.fg,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) c.ok else c.fg3))
-                                                Text(
-                                                    if (machine.claudeVersion.isNotEmpty()) "${if (online) "在线" else "离线"} · Claude Code ${machine.claudeVersion}"
-                                                    else if (online) "在线" else "离线",
-                                                    fontSize = 13.sp,
-                                                    color = c.fg2,
-                                                )
-                                                if (machines.isNotEmpty()) Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                                item(key = "tileBento") {
-                                    TileSessionsBento(
-                                        machine = machine,
-                                        machines = machines,
-                                        allSessions = allSessions,
-                                        pendingEntries = resolvedPending,
-                                        workingCount = workingCount,
-                                        totalSessions = totalSessions,
-                                        usage = state.usage,
-                                        onSelectMachine = onSelectMachine,
-                                        onOpenPending = openPendingEntry,
-                                        onCreate = onCreate,
-                                        onPair = onPair,
-                                        onOpenUsage = { overlay = Overlay.Usage(machine.id) },
-                                    )
-                                }
-                            }
-                            else -> {
-                                // 清玻: scrolling top action row + 34sp .titlebtn with 180°-rotating chevron + 2-column 3dp hairline usage bars.
-                                item(key = "clearTopAndHero") {
-                                    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-                                        Row(
-                                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
-                                            horizontalArrangement = Arrangement.End,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            if (machine != null) {
-                                                SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh)
-                                                SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online)
-                                            } else if (!paired) {
-                                                SymbolButton(Symbols.Add, "添加目标机", onClick = onPair)
-                                            }
-                                        }
-                                        val canSwitch = machine != null && machines.isNotEmpty()
-                                        val chevTurn by animateFloatAsState(
-                                            targetValue = if (machineSheetOpen) 180f else 0f,
-                                            animationSpec = Motion.enter(),
-                                            label = "clearMachineChev",
-                                        )
-                                        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 6.dp)) {
-                                            val triggerPress = remember { MutableInteractionSource() }
-                                            Row(
-                                                Modifier
-                                                    .then(
-                                                        if (canSwitch) {
-                                                            Modifier
-                                                                .pressShrink(triggerPress, PressKind.Title)
-                                                                .clip(RoundedCornerShape(12.dp))
-                                                                .clickable(triggerPress, controlPress(PressKind.Title), role = Role.Button) { machineSheetOpen = true }
-                                                                .testTag("clearMachineTrigger")
-                                                        } else {
-                                                            Modifier
-                                                        },
-                                                    ),
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    machine?.name ?: "会话",
-                                                    fontSize = 34.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = c.fg,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false),
-                                                )
-                                                if (canSwitch) {
-                                                    Icon(
-                                                        Symbols.ExpandMore,
-                                                        contentDescription = null,
-                                                        tint = c.fg3,
-                                                        modifier = Modifier.size(26.dp).rotate(chevTurn),
-                                                    )
-                                                }
-                                            }
-                                            if (machine != null) {
-                                                val sub = buildString {
-                                                    if (machine.claudeVersion.isNotEmpty()) append("Claude Code ${machine.claudeVersion} · ")
-                                                    append(if (online) "在线" else "已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}")
-                                                }
-                                                Text(sub, modifier = Modifier.padding(top = 4.dp), fontSize = 14.sp, color = c.fg2)
-                                            }
-                                        }
-                                    }
-                                }
-                                state.usage?.takeIf { it.available }?.let { usage ->
-                                    item(key = "usage") { ClearUsageGrid(usage, onOpenUsage = { machine?.let { overlay = Overlay.Usage(it.id) } }) }
-                                }
-                            }
-                        }
-                        if (groups == null) {
-                            item {
-                                when {
-                                    !paired && machine == null -> Column(
-                                        Modifier.fillMaxWidth().padding(sp.sp8),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(sp.sp3),
-                                    ) {
-                                        Icon(Symbols.Computer, contentDescription = null, tint = c.fg3, modifier = Modifier.size(40.dp))
-                                        Text("还没有目标机", fontSize = Clauderc.fontSizes.title)
-                                        Text("扫描目标机上的配对二维码后即可远程控制后台会话", fontSize = Clauderc.fontSizes.label, color = c.fg2, textAlign = TextAlign.Center)
-                                        val pairBtnAnchor = rememberAnchorBox()
-                                        PillButton(
-                                            "配对目标机",
-                                            onClick = { if (ui == UiStyle.Ink && onPairAt != null) onPairAt(pairBtnAnchor.rect) else onPair() },
-                                            style = PillStyle.Ink,
-                                            modifier = Modifier.captureAnchor(pairBtnAnchor),
-                                        )
-                                    }
-                                    machine == null && loadFailed -> Column(
-                                        Modifier.fillMaxWidth().padding(sp.sp8),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(sp.sp3),
-                                    ) {
-                                        Text("读不到目标机列表", fontSize = Clauderc.fontSizes.title)
-                                        PillButton("重试", onClick = onRetry, style = PillStyle.Tonal)
-                                    }
-                                    else -> Row(
-                                        Modifier.padding(sp.page),
+                                            .padding(horizontal = sp.page, vertical = sp.sp2)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(c.surface)
+                                            .padding(horizontal = sp.sp4, vertical = sp.sp3),
                                         horizontalArrangement = Arrangement.spacedBy(sp.sp3),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Spinner(size = 16.dp, color = c.fg3)
-                                        Text(
-                                            if (machine == null) "正在连接目标机" else "正在读取会话",
-                                            fontSize = Clauderc.fontSizes.label,
-                                            color = c.fg3,
-                                        )
+                                        Icon(Symbols.CloudOff, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+                                        Text("已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}", fontSize = Clauderc.fontSizes.label, color = c.fg2)
                                     }
                                 }
                             }
-                        } else if (ui == UiStyle.Ink && inkTab == InkListTab.Active) {
-                            val nowEpoch = Instant.now().epochSecond
-                            val dirTitleByCwd = allDirs.associate { it.cwd to it.title }
-                            val sessions = groups.flatMap { it.sessions }
-                                .filter { effectiveDirFilter == null || listedDir(it) == effectiveDirFilter }
-                            val activeRows = activeForkTree(sessions, keptStopped) {
-                                it.id in keptStopped || needsYou(it) || it.state == SessionState.Working || isRecentlyActive(it, nowEpoch)
-                            }
-                            if (activeRows.isEmpty()) {
-                                item(key = "inkActiveEmpty") {
-                                    Column(
-                                        listItemReveal.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text("当前没有活跃的会话", fontSize = 15.sp, color = c.fg2)
-                                        if (totalSessions > 0) {
-                                            val allPress = remember { MutableInteractionSource() }
-                                            val allTap = rememberTapPoint()
+                            if (groups != null) {
+                                item(key = "inkBrushTabs") {
+                                    InkBrushTabs(
+                                        labels = listOf("活跃" to null, "全部" to null),
+                                        selected = if (inkTab == InkListTab.Active) 0 else 1,
+                                        onSelect = { idx, at -> selectInkTabAt(if (idx == 0) InkListTab.Active else InkListTab.All, at) },
+                                        modifier = Modifier.swapIn(loadReveal),
+                                    )
+                                }
+                                if (effectiveDirFilter != null && filteredDirTitle != null) {
+                                    val dirCount = groups.flatMap { it.dirs }.filter { it.cwd == effectiveDirFilter }.sumOf { it.sessions.size }
+                                    item(key = "inkFilterNote") {
+                                        Row(
+                                            listItemReveal
+                                                .padding(start = 24.dp, end = 20.dp, bottom = 10.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(c.surface)
+                                                .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                                                .testTag("inkFilterNote"),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                             Text(
-                                                "查看全部 $totalSessions 个会话",
+                                                "只看 $filteredDirTitle（$dirCount 个会话）",
+                                                fontSize = 12.5.sp,
+                                                color = c.fg2,
+                                            )
+                                            val clearPress = remember { MutableInteractionSource() }
+                                            Icon(
+                                                Symbols.Close,
+                                                contentDescription = "清除目录筛选",
+                                                tint = c.fg3,
                                                 modifier = Modifier
-                                                    .pressShrink(allPress, PressKind.SmallButton)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .captureTapPoint(allTap)
-                                                    .clickable(allPress, controlPress(PressKind.SmallButton, corner = 10.dp), role = Role.Button) {
-                                                        selectInkTabAt(InkListTab.All, allTap.take())
-                                                    }
-                                                    .padding(vertical = 4.dp),
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = c.accent,
+                                                    .pressShrink(clearPress, PressKind.Icon)
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable(clearPress, controlPress(PressKind.Icon), role = Role.Button) { onSelectDirFilter(null) }
+                                                    .padding(3.dp),
                                             )
                                         }
                                     }
                                 }
-                            } else {
-                                activeRows.forEach { node ->
-                                    item(key = "act:${node.session.id}") {
-                                        SessionNodeRows(
-                                            node,
-                                            enabled = online,
-                                            onOpen = onOpenChat,
-                                            acts = rowActs,
-                                            onOpenAgent = onOpenAgent,
-                                            onToggleForks = {},
-                                            modifier = listItemReveal,
-                                            drafts = state.drafts,
-                                            indent = 0.dp,
-                                            dirPrefix = { s ->
-                                                val cwd = listedDir(s)
-                                                (dirTitleByCwd[cwd] ?: clauderc.app.ui.baseName(cwd)).takeIf { it.isNotEmpty() }
-                                            },
-                                            foldable = false,
-                                            cacheClock = cacheClock,
+                            }
+                        }
+                        ui == UiStyle.Tile && machine != null -> {
+                            // 素卡 hero (demo.html .hero): right-aligned grouped white pill (refresh + scan) + circular +, then 30sp bold machine title.
+                            item(key = "tileHero") {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(
+                                            Modifier
+                                                .tileSurface(c.card, 999.dp)
+                                                .padding(horizontal = 4.dp)
+                                                .testTag("tileToolPill"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh, small = true)
+                                            SymbolButton(Symbols.QrCodeScanner, "配对目标机", onClick = onPair, small = true)
+                                        }
+                                        Box(
+                                            Modifier
+                                                .size(40.dp)
+                                                .tileSurface(c.card, 20.dp)
+                                                .testTag("tileAddCircle"),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online, small = true)
+                                        }
+                                    }
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .then(if (machines.isNotEmpty()) Modifier.pressClickable(PressKind.Title) { machineSheetOpen = true } else Modifier),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            machine.name,
+                                            fontSize = 30.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = c.fg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) c.ok else c.fg3))
+                                            Text(
+                                                if (machine.claudeVersion.isNotEmpty()) "${if (online) "在线" else "离线"} · Claude Code ${machine.claudeVersion}"
+                                                else if (online) "在线" else "离线",
+                                                fontSize = 13.sp,
+                                                color = c.fg2,
+                                            )
+                                            if (machines.isNotEmpty()) Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "tileBento") {
+                                TileSessionsBento(
+                                    machine = machine,
+                                    machines = machines,
+                                    allSessions = allSessions,
+                                    pendingEntries = resolvedPending,
+                                    workingCount = workingCount,
+                                    totalSessions = totalSessions,
+                                    usage = state.usage,
+                                    onSelectMachine = onSelectMachine,
+                                    onOpenPending = openPendingEntry,
+                                    onCreate = onCreate,
+                                    onPair = onPair,
+                                    onOpenUsage = { overlay = Overlay.Usage(machine.id) },
+                                )
+                            }
+                        }
+                        else -> {
+                            // 清玻: scrolling top action row + 34sp .titlebtn with 180°-rotating chevron + 2-column 3dp hairline usage bars.
+                            item(key = "clearTopAndHero") {
+                                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (machine != null) {
+                                            SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh)
+                                            SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online)
+                                        } else if (!paired) {
+                                            SymbolButton(Symbols.Add, "添加目标机", onClick = onPair)
+                                        }
+                                    }
+                                    val canSwitch = machine != null && machines.isNotEmpty()
+                                    val chevTurn by animateFloatAsState(
+                                        targetValue = if (machineSheetOpen) 180f else 0f,
+                                        animationSpec = Motion.enter(),
+                                        label = "clearMachineChev",
+                                    )
+                                    Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 6.dp)) {
+                                        val triggerPress = remember { MutableInteractionSource() }
+                                        Row(
+                                            Modifier
+                                                .then(
+                                                    if (canSwitch) {
+                                                        Modifier
+                                                            .pressShrink(triggerPress, PressKind.Title)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .clickable(triggerPress, controlPress(PressKind.Title), role = Role.Button) { machineSheetOpen = true }
+                                                            .testTag("clearMachineTrigger")
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                ),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                machine?.name ?: "会话",
+                                                fontSize = 34.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = c.fg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (canSwitch) {
+                                                Icon(
+                                                    Symbols.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = c.fg3,
+                                                    modifier = Modifier.size(26.dp).rotate(chevTurn),
+                                                )
+                                            }
+                                        }
+                                        if (machine != null) {
+                                            val sub = buildString {
+                                                if (machine.claudeVersion.isNotEmpty()) append("Claude Code ${machine.claudeVersion} · ")
+                                                append(if (online) "在线" else "已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}")
+                                            }
+                                            Text(sub, modifier = Modifier.padding(top = 4.dp), fontSize = 14.sp, color = c.fg2)
+                                        }
+                                    }
+                                }
+                            }
+                            state.usage?.takeIf { it.available }?.let { usage ->
+                                item(key = "usage") { ClearUsageGrid(usage, onOpenUsage = { machine?.let { overlay = Overlay.Usage(it.id) } }) }
+                            }
+                        }
+                    }
+                    if (groups == null) {
+                        item {
+                            when {
+                                !paired && machine == null -> Column(
+                                    Modifier.fillMaxWidth().padding(sp.sp8),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(sp.sp3),
+                                ) {
+                                    Icon(Symbols.Computer, contentDescription = null, tint = c.fg3, modifier = Modifier.size(40.dp))
+                                    Text("还没有目标机", fontSize = Clauderc.fontSizes.title)
+                                    Text("扫描目标机上的配对二维码后即可远程控制后台会话", fontSize = Clauderc.fontSizes.label, color = c.fg2, textAlign = TextAlign.Center)
+                                    val pairBtnAnchor = rememberAnchorBox()
+                                    PillButton(
+                                        "配对目标机",
+                                        onClick = { if (ui == UiStyle.Ink && onPairAt != null) onPairAt(pairBtnAnchor.rect) else onPair() },
+                                        style = PillStyle.Ink,
+                                        modifier = Modifier.captureAnchor(pairBtnAnchor),
+                                    )
+                                }
+                                machine == null && loadFailed -> Column(
+                                    Modifier.fillMaxWidth().padding(sp.sp8),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(sp.sp3),
+                                ) {
+                                    Text("读不到目标机列表", fontSize = Clauderc.fontSizes.title)
+                                    PillButton("重试", onClick = onRetry, style = PillStyle.Tonal)
+                                }
+                                else -> Row(
+                                    Modifier.padding(sp.page),
+                                    horizontalArrangement = Arrangement.spacedBy(sp.sp3),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Spinner(size = 16.dp, color = c.fg3)
+                                    Text(
+                                        if (machine == null) "正在连接目标机" else "正在读取会话",
+                                        fontSize = Clauderc.fontSizes.label,
+                                        color = c.fg3,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (ui == UiStyle.Ink && inkTab == InkListTab.Active) {
+                        val nowEpoch = Instant.now().epochSecond
+                        val dirTitleByCwd = allDirs.associate { it.cwd to it.title }
+                        val sessions = groups.flatMap { it.sessions }
+                            .filter { effectiveDirFilter == null || listedDir(it) == effectiveDirFilter }
+                        val activeRows = activeForkTree(sessions, keptStopped) {
+                            it.id in keptStopped || needsYou(it) || it.state == SessionState.Working || isRecentlyActive(it, nowEpoch)
+                        }
+                        if (activeRows.isEmpty()) {
+                            item(key = "inkActiveEmpty") {
+                                Column(
+                                    listItemReveal.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text("当前没有活跃的会话", fontSize = 15.sp, color = c.fg2)
+                                    if (totalSessions > 0) {
+                                        val allPress = remember { MutableInteractionSource() }
+                                        val allTap = rememberTapPoint()
+                                        Text(
+                                            "查看全部 $totalSessions 个会话",
+                                            modifier = Modifier
+                                                .pressShrink(allPress, PressKind.SmallButton)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .captureTapPoint(allTap)
+                                                .clickable(allPress, controlPress(PressKind.SmallButton, corner = 10.dp), role = Role.Button) {
+                                                    selectInkTabAt(InkListTab.All, allTap.take())
+                                                }
+                                                .padding(vertical = 4.dp),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = c.accent,
                                         )
                                     }
                                 }
                             }
                         } else {
-                            groups.forEach { group ->
-                                val dirsToShow = if (effectiveDirFilter == null) group.dirs else group.dirs.filter { it.cwd == effectiveDirFilter }
-                                if (effectiveDirFilter != null && dirsToShow.isEmpty()) return@forEach
-                                val header: @Composable () -> Unit = {
-                                    GroupHeader(group, onRename = { overlay = Overlay.Rename(group, machine?.id) }, onToggle = { onToggle(group) })
+                            activeRows.forEach { node ->
+                                item(key = "act:${node.session.id}") {
+                                    SessionNodeRows(
+                                        node,
+                                        enabled = online,
+                                        onOpen = onOpenChat,
+                                        acts = rowActs,
+                                        onOpenAgent = onOpenAgent,
+                                        onToggleForks = {},
+                                        modifier = listItemReveal,
+                                        drafts = state.drafts,
+                                        indent = 0.dp,
+                                        dirPrefix = { s ->
+                                            val cwd = listedDir(s)
+                                            (dirTitleByCwd[cwd] ?: clauderc.app.ui.baseName(cwd)).takeIf { it.isNotEmpty() }
+                                        },
+                                        foldable = false,
+                                        cacheClock = cacheClock,
+                                    )
                                 }
-                                val id = group.profile.id
-                                if (group.canForget) {
-                                    item(key = "h:$id") {
-                                        Leaving(id, forgets, modifier = listItemReveal) {
-                                            header()
-                                            Fold(visible = !group.collapsed) {
-                                                val row: @Composable (Modifier) -> Unit = { modifier ->
-                                                    Row(
-                                                        modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Text("没有会话", fontSize = Clauderc.fontSizes.label, color = c.fg3)
-                                                        SwipeAction(
-                                                            "删除档位", Symbols.Delete,
-                                                            onClick = { overlay = Overlay.ConfirmForget(group, machine?.id) },
-                                                            modifier = Modifier.size(32.dp),
-                                                            size = 32.dp,
-                                                            enabled = online && id !in forgetting,
-                                                            testTag = "forgetProfile:$id",
-                                                            // Inside 素卡's white card a card-coloured circle would vanish; use the tonal fill.
-                                                            base = if (LocalInGroup.current) c.surface else null,
-                                                        )
-                                                    }
-                                                }
-                                                if (Clauderc.look.cards) {
-                                                    GroupBlock { row(Modifier.padding(start = 18.dp, end = sp.sp4, top = sp.sp2, bottom = sp.sp2)) }
-                                                } else {
-                                                    val start = when (ui) {
-                                                        UiStyle.Clear -> 27.dp
-                                                        UiStyle.Plate -> 22.dp
-                                                        else -> sp.page
-                                                    }
-                                                    val end = if (ui == UiStyle.Plate) 22.dp else sp.page
-                                                    row(Modifier.padding(start = start, end = end, top = sp.sp2, bottom = sp.sp2))
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    item(key = "h:$id") { Box(listItemReveal) { header() } }
-                                }
-                                if (group.sessions.isEmpty() && !group.canForget) {
-                                    item(key = "e:" + group.profile.id) {
-                                        Box(listItemReveal) {
-                                            Fold(visible = !group.collapsed) {
-                                                if (Clauderc.look.cards) {
-                                                    GroupBlock(padding = sp.sp4) { Text("没有会话", fontSize = Clauderc.fontSizes.label, color = c.fg3) }
-                                                } else {
-                                                    Text(
-                                                        "没有会话",
-                                                        modifier = Modifier.padding(start = sp.page, end = sp.page, top = sp.sp2, bottom = sp.sp3),
-                                                        fontSize = Clauderc.fontSizes.label,
-                                                        color = c.fg3,
+                            }
+                        }
+                    } else {
+                        groups.forEach { group ->
+                            val dirsToShow = if (effectiveDirFilter == null) group.dirs else group.dirs.filter { it.cwd == effectiveDirFilter }
+                            if (effectiveDirFilter != null && dirsToShow.isEmpty()) return@forEach
+                            val header: @Composable () -> Unit = {
+                                GroupHeader(group, onRename = { overlay = Overlay.Rename(group, machine?.id) }, onToggle = { onToggle(group) })
+                            }
+                            val id = group.profile.id
+                            if (group.canForget) {
+                                item(key = "h:$id") {
+                                    Leaving(id, forgets, modifier = listItemReveal) {
+                                        header()
+                                        Fold(visible = !group.collapsed) {
+                                            val row: @Composable (Modifier) -> Unit = { modifier ->
+                                                Row(
+                                                    modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text("没有会话", fontSize = Clauderc.fontSizes.label, color = c.fg3)
+                                                    SwipeAction(
+                                                        "删除档位", Symbols.Delete,
+                                                        onClick = { overlay = Overlay.ConfirmForget(group, machine?.id) },
+                                                        modifier = Modifier.size(32.dp),
+                                                        size = 32.dp,
+                                                        enabled = online && id !in forgetting,
+                                                        testTag = "forgetProfile:$id",
+                                                        // Inside 素卡's white card a card-coloured circle would vanish; use the tonal fill.
+                                                        base = if (LocalInGroup.current) c.surface else null,
                                                     )
                                                 }
                                             }
+                                            if (Clauderc.look.cards) {
+                                                GroupBlock { row(Modifier.padding(start = 18.dp, end = sp.sp4, top = sp.sp2, bottom = sp.sp2)) }
+                                            } else {
+                                                val start = when (ui) {
+                                                    UiStyle.Clear -> 27.dp
+                                                    UiStyle.Plate -> 22.dp
+                                                    else -> sp.page
+                                                }
+                                                val end = if (ui == UiStyle.Plate) 22.dp else sp.page
+                                                row(Modifier.padding(start = start, end = end, top = sp.sp2, bottom = sp.sp2))
+                                            }
                                         }
                                     }
                                 }
-                                // One item per group, so folding can shrink the rows together like the mockup.
-                                if (dirsToShow.isNotEmpty()) {
-                                    item(key = "g:" + group.profile.id) {
-                                        Box(listItemReveal) {
-                                            Fold(visible = !group.collapsed) {
-                                                GroupBlock(ruled = true) {
-                                                    dirsToShow.forEachIndexed { i, dir ->
-                                                        key(dir.cwd) {
-                                                            DirRow(
-                                                                dir,
-                                                                onToggle = { onToggleDir(group, dir) },
-                                                                modifier = Modifier.groupDivider(i > 0),
-                                                                onBranches = { rect -> overlay = Overlay.Branches(group.profile.id, dir.cwd, rect, machine?.id); onBranches(dir) },
+                            } else {
+                                item(key = "h:$id") { Box(listItemReveal) { header() } }
+                            }
+                            if (group.sessions.isEmpty() && !group.canForget) {
+                                item(key = "e:" + group.profile.id) {
+                                    Box(listItemReveal) {
+                                        Fold(visible = !group.collapsed) {
+                                            if (Clauderc.look.cards) {
+                                                GroupBlock(padding = sp.sp4) { Text("没有会话", fontSize = Clauderc.fontSizes.label, color = c.fg3) }
+                                            } else {
+                                                Text(
+                                                    "没有会话",
+                                                    modifier = Modifier.padding(start = sp.page, end = sp.page, top = sp.sp2, bottom = sp.sp3),
+                                                    fontSize = Clauderc.fontSizes.label,
+                                                    color = c.fg3,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // One item per group, so folding can shrink the rows together like the mockup.
+                            if (dirsToShow.isNotEmpty()) {
+                                item(key = "g:" + group.profile.id) {
+                                    Box(listItemReveal) {
+                                        Fold(visible = !group.collapsed) {
+                                            GroupBlock(ruled = true) {
+                                                dirsToShow.forEachIndexed { i, dir ->
+                                                    key(dir.cwd) {
+                                                        DirRow(
+                                                            dir,
+                                                            onToggle = { onToggleDir(group, dir) },
+                                                            modifier = Modifier.groupDivider(i > 0),
+                                                            onBranches = { rect -> overlay = Overlay.Branches(group.profile.id, dir.cwd, rect, machine?.id); onBranches(dir) },
+                                                        )
+                                                        Fold(visible = !dir.collapsed) {
+                                                            val reveal = filterReveal(
+                                                                dir.branchFilter,
+                                                                filterIdentity,
+                                                                suppress = contentSwap.running || tabGrow.running || !LocalSwapInEnabled.current,
                                                             )
-                                                            Fold(visible = !dir.collapsed) {
-                                                                val reveal = filterReveal(
-                                                                    dir.branchFilter,
-                                                                    filterIdentity,
-                                                                    suppress = contentSwap.running || tabGrow.running || drawerGrow?.running == true || !LocalSwapInEnabled.current,
-                                                                )
-                                                                Column {
-                                                                    dir.rows.forEachIndexed { r, node ->
-                                                                        key(node.session.id) {
-                                                                            SessionNodeRows(
-                                                                                node,
-                                                                                enabled = online,
-                                                                                onOpen = onOpenChat,
-                                                                                acts = rowActs,
-                                                                                onOpenAgent = onOpenAgent,
-                                                                                onToggleForks = { onToggleForks(node) },
-                                                                                showBranch = dir.rowsShowBranch,
-                                                                                drafts = state.drafts,
-                                                                                cacheClock = cacheClock,
-                                                                                modifier = Modifier.graphicsLayer {
-                                                                                    val p = Motion.rowIn(r, reveal.floatValue)
-                                                                                    alpha = p
-                                                                                    translationY = -4.dp.toPx() * (1 - p)
-                                                                                },
-                                                                            )
-                                                                        }
+                                                            Column {
+                                                                dir.rows.forEachIndexed { r, node ->
+                                                                    key(node.session.id) {
+                                                                        SessionNodeRows(
+                                                                            node,
+                                                                            enabled = online,
+                                                                            onOpen = onOpenChat,
+                                                                            acts = rowActs,
+                                                                            onOpenAgent = onOpenAgent,
+                                                                            onToggleForks = { onToggleForks(node) },
+                                                                            showBranch = dir.rowsShowBranch,
+                                                                            drafts = state.drafts,
+                                                                            cacheClock = cacheClock,
+                                                                            modifier = Modifier.graphicsLayer {
+                                                                                val p = Motion.rowIn(r, reveal.floatValue)
+                                                                                alpha = p
+                                                                                translationY = -4.dp.toPx() * (1 - p)
+                                                                            },
+                                                                        )
                                                                     }
                                                                 }
                                                             }
@@ -916,84 +905,50 @@ fun SessionsScreen(
                     }
                 }
             }
-            if (ui == UiStyle.Tile && machine != null) {
-                TileMiniBar(
-                    visible = tileScrolled,
-                    title = machine.name,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    trailing = { SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online, small = true) },
-                )
-            }
-            if (ui == UiStyle.Clear && machine != null) {
-                ClearGlassTopBar(
-                    visible = clearScrolled,
-                    title = machine.name,
-                    haze = clearHaze,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    trailing = { SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online) },
-                )
-            }
-            if (ui == UiStyle.Ink) {
-                InkTopBar(
-                    title = if (!paired) "未配对" else machine?.name ?: "会话",
-                    online = online,
-                    showDot = paired && machine != null,
-                    rightAction = InkTopRight.Add,
-                    rightEnabled = if (paired) online else true,
-                    rightDesc = if (paired) "新建会话" else "添加目标机",
-                    onOpenDrawer = { onOpenDrawer?.invoke() ?: run { drawerOpen = true } },
-                    onPillClick = { rect ->
-                        if (!paired || machine == null) {
-                            onPairAt?.invoke(rect) ?: onPair()
-                        } else {
-                            overlay = Overlay.Status(rect, machine.id)
-                        }
-                    },
-                    onRightClick = { rect ->
-                        if (!paired) onPairAt?.invoke(rect) ?: onPair()
-                        else onCreateAt?.invoke(rect) ?: onCreate()
-                    },
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
-            }
-            if (!overlayOwnsSnack) {
-                SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = 88.dp)
-            }
         }
-    }
-
-    if (drawerGrow != null) {
-        InkPushDrawerHost(
-            open = drawerOpen,
-            machine = machine,
-            dirs = allDirs,
-            totalSessions = totalSessions,
-            selectedDir = effectiveDirFilter,
-            onSelectDir = { dir, at ->
-                val nextTab = if (dir != null) InkListTab.All else inkTab
-                val unchanged = dir == effectiveDirFilter && nextTab == inkTab
-                if (unchanged) {
-                    drawerGrow.cancelPending()
-                    if (dir != dirFilter) onSelectDirFilter(dir)
-                } else {
-                    drawerGrow.start(at) {
-                        onSelectDirFilter(dir)
-                        if (dir != null) selectInkTab(InkListTab.All)
+        if (ui == UiStyle.Tile && machine != null) {
+            TileMiniBar(
+                visible = tileScrolled,
+                title = machine.name,
+                modifier = Modifier.align(Alignment.TopCenter),
+                trailing = { SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online, small = true) },
+            )
+        }
+        if (ui == UiStyle.Clear && machine != null) {
+            ClearGlassTopBar(
+                visible = clearScrolled,
+                title = machine.name,
+                haze = clearHaze,
+                modifier = Modifier.align(Alignment.TopCenter),
+                trailing = { SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online) },
+            )
+        }
+        if (ui == UiStyle.Ink) {
+            InkTopBar(
+                title = if (!paired) "未配对" else machine?.name ?: "会话",
+                online = online,
+                showDot = paired && machine != null,
+                rightAction = InkTopRight.Add,
+                rightEnabled = if (paired) online else true,
+                rightDesc = if (paired) "新建会话" else "添加目标机",
+                onOpenDrawer = { onOpenDrawer?.invoke() },
+                onPillClick = { rect ->
+                    if (!paired || machine == null) {
+                        onPairAt?.invoke(rect) ?: onPair()
+                    } else {
+                        overlay = Overlay.Status(rect, machine.id)
                     }
-                }
-            },
-            onScanPairAt = { rect ->
-                drawerOpen = false
-                onPairAt?.invoke(rect) ?: onPair()
-            },
-            onClose = { drawerOpen = false },
-        ) {
-            Box(Modifier.fillMaxSize().growSwap(drawerGrow, c.bg, c.fg)) {
-                screenBody()
-            }
+                },
+                onRightClick = { rect ->
+                    if (!paired) onPairAt?.invoke(rect) ?: onPair()
+                    else onCreateAt?.invoke(rect) ?: onCreate()
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
         }
-    } else {
-        screenBody()
+        if (!overlayOwnsSnack) {
+            SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = 88.dp)
+        }
     }
 
     if (machineSheetOpen) {
@@ -1453,86 +1408,6 @@ private fun DirTitleLayout(modifier: Modifier, content: @Composable () -> Unit) 
                 p.placeRelative(x, (h - p.height) / 2)
                 x += p.width
             }
-        }
-    }
-}
-
-/**
- * The plan usage under the machine's name: a thin bar per limit with its share and when it starts
- * over. Old numbers, kept while the login is expired or the read failed, turn grey under a note.
- */
-@Composable
-private fun UsageBlock(usage: UsageResponse) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val stale = usage.stale != null
-    val rows = listOfNotNull(usage.fiveHour?.let { "5 小时" to it }, usage.sevenDay?.let { "每周" to it })
-    val note = when (usage.stale) {
-        null -> null
-        UsageStale.Expired -> usage.fetchedAt?.let { "登录凭证已过期，显示的是 ${TimeText.clock(it)} 的数据" } ?: "登录凭证已过期"
-        UsageStale.Failed -> usage.fetchedAt?.let { "用量读取失败，显示的是 ${TimeText.clock(it)} 的数据" } ?: "用量读取失败"
-    }
-    val resets = rows.map { (_, w) -> w.resetsAt?.let { TimeText.resets(it) }.orEmpty() }
-    val caption = TextStyle(fontSize = Clauderc.fontSizes.caption)
-    val measurer = rememberTextMeasurer()
-    // Every row gives its reset time the room of the widest, so the bars line up.
-    val resetWidth = with(LocalDensity.current) { (resets.maxOfOrNull { measurer.measure(it, caption).size.width } ?: 0).toDp() }
-    val ui = Clauderc.style
-    val fill = when {
-        stale -> c.fg3
-        ui == UiStyle.Tile -> c.accent
-        ui == UiStyle.Plate -> c.fg
-        ui == UiStyle.Ink -> c.fg
-        else -> c.fg2
-    }
-    // 印版 sets the whole block in monospace.
-    val mono = if (ui == UiStyle.Plate) MonoFamily else null
-    val labelSize = if (ui == UiStyle.Plate) 12.sp else Clauderc.fontSizes.label
-    GroupBlock(Modifier.padding(bottom = sp.sp2), padding = sp.sp4) {
-        Column(
-            Modifier.padding(horizontal = Clauderc.look.blockGutter),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            rows.forEachIndexed { i, (label, w) ->
-                val pct = w.utilization.roundToInt().coerceIn(0, 100)
-                Row(horizontalArrangement = Arrangement.spacedBy(sp.sp3), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, modifier = Modifier.width(44.dp), fontSize = labelSize, fontFamily = mono, color = if (stale) c.fg3 else c.fg2, maxLines = 1)
-                    UsageBar(pct / 100f, fill, Modifier.weight(1f))
-                    Text(
-                        "$pct%",
-                        modifier = Modifier.width(40.dp),
-                        fontSize = labelSize,
-                        fontFamily = mono,
-                        fontWeight = if (ui == UiStyle.Tile || ui == UiStyle.Plate) FontWeight.Bold else FontWeight.Medium,
-                        color = if (stale) c.fg3 else c.fg,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                    )
-                    Text(resets[i], modifier = Modifier.width(resetWidth), style = caption, fontFamily = mono, color = c.fg3, maxLines = 1)
-                }
-            }
-            if (note != null) Text(note, fontSize = Clauderc.fontSizes.caption, fontFamily = mono, color = c.fg3)
-        }
-    }
-}
-
-/**
- * One limit's bar (.u-bar). 清玻: a 3dp hairline track. 印版: framed 12dp bar with solid ink fill
- * and diagonal hatch background. 素卡: 8dp rounded track filled in accent. 浮墨: 6dp rounded bar.
- */
-@Composable
-private fun UsageBar(share: Float, fill: Color, modifier: Modifier) {
-    val c = Clauderc.colors
-    when (Clauderc.style) {
-        UiStyle.Clear -> Box(modifier.height(3.dp).clip(RoundedCornerShape(2.dp)).background(c.line)) {
-            Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(fill))
-        }
-        UiStyle.Plate -> Box(modifier.height(12.dp).plateHatchedBar(share, fill, c.bg))
-        UiStyle.Tile -> Box(modifier.height(8.dp).clip(RoundedCornerShape(4.dp)).background(c.surface2)) {
-            Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(fill))
-        }
-        UiStyle.Ink -> Box(modifier.height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.surface2)) {
-            Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(fill))
         }
     }
 }
@@ -2086,7 +1961,7 @@ private fun SwipeAction(
     val press = remember { MutableInteractionSource() }
     val fill by pressProgress(press, PressKind.Stage)
     val ui = Clauderc.style
-    val symbol = @Composable { size: Dp, tint: Color -> Icon(icon.styled, contentDescription = null, tint = tint, modifier = Modifier.size(size)) }
+    val symbol = @Composable { size: Dp, tint: Color -> Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size)) }
     Box(
         modifier
             .pressShrink(press, PressKind.Stage)

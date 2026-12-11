@@ -96,10 +96,8 @@ object ErrorCode {
 object Method {
     const val MACHINES_LIST = "machines.list"
     const val MACHINE_STATUS = "machine.status"
-    const val CLIENT_GONE = "client.gone"
 
     const val SESSIONS_SUBSCRIBE = "sessions.subscribe"
-    const val SESSIONS_UNSUBSCRIBE = "sessions.unsubscribe"
     const val SESSIONS_CHANGED = "sessions.changed"
 
     const val CHAT_OPEN = "chat.open"
@@ -153,7 +151,6 @@ object Method {
     fun isReadOnly(method: String): Boolean = when (method) {
         MACHINES_LIST,
         SESSIONS_SUBSCRIBE,
-        SESSIONS_UNSUBSCRIBE,
         CHAT_OPEN,
         CHAT_CLOSE,
         CHAT_MODELS,
