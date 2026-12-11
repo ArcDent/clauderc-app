@@ -131,17 +131,17 @@ func TestAgentEndsByNotification(t *testing.T) {
 func TestAgentForeground(t *testing.T) {
 	call := assistantTool("toolu_fg", "Agent", `{"description":"查一下","subagent_type":"Explore"}`)
 	tr := parseLines(t, call)
-	if a := *tr.Items()[0].Tool.Agent; !a.Running || a.Type != "Explore" || a.ID != "" {
+	if a := *allItems(tr)[0].Tool.Agent; !a.Running || a.Type != "Explore" || a.ID != "" {
 		t.Errorf("before its result: %+v, want running Explore without id", a)
 	}
 	// A foreground call's result is the subagent's answer: it ended.
 	tr = parseLines(t, call, `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fg","content":"查到了"}]},"toolUseResult":{"status":"completed","agentId":"a0123456789abcdef"}}`)
-	if a := *tr.Items()[0].Tool.Agent; a.Running || a.ID != "a0123456789abcdef" {
+	if a := *allItems(tr)[0].Tool.Agent; a.Running || a.ID != "a0123456789abcdef" {
 		t.Errorf("after its result: %+v, want ended with its id", a)
 	}
 	// An id that is not one is never taken.
 	tr = parseLines(t, call, `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fg","content":"x"}]},"toolUseResult":{"status":"async_launched","agentId":"../etc"}}`)
-	if a := *tr.Items()[0].Tool.Agent; a.ID != "" || !a.Running {
+	if a := *allItems(tr)[0].Tool.Agent; a.ID != "" || !a.Running {
 		t.Errorf("bad agentId: %+v, want no id, still running", a)
 	}
 }

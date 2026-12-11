@@ -36,12 +36,6 @@ type Options struct {
 	HeartbeatInterval time.Duration
 	HeartbeatTimeout  time.Duration
 
-	// PairCodeTTL defaults to 5 minutes (design D4).
-	PairCodeTTL time.Duration
-	// PairFailureLimit failed pairings per source within PairFailureWindow
-	// trigger rate limiting; defaults 10 per minute.
-	PairFailureLimit  int
-	PairFailureWindow time.Duration
 	// TrustedProxies are the networks besides loopback whose
 	// X-Forwarded-For names the rate limiting source.
 	TrustedProxies []netip.Prefix
@@ -77,7 +71,7 @@ type Server struct {
 	// Pairing codes live only in memory (design D4).
 	pairMu    sync.Mutex
 	pairCodes map[string]time.Time // code -> expiry
-	// pairUsed keeps redeemed codes for PairCodeTTL, so a retry reads
+	// pairUsed keeps redeemed codes for pairCodeTTL, so a retry reads
 	// "already paired", not "invalid".
 	pairUsed     map[string]time.Time // code -> redeemed at
 	pairFailures map[string][]time.Time
@@ -95,15 +89,6 @@ func NewServer(o Options) *Server {
 	}
 	if o.HeartbeatTimeout == 0 {
 		o.HeartbeatTimeout = protocol.HeartbeatTimeout
-	}
-	if o.PairCodeTTL == 0 {
-		o.PairCodeTTL = 5 * time.Minute
-	}
-	if o.PairFailureLimit == 0 {
-		o.PairFailureLimit = 10
-	}
-	if o.PairFailureWindow == 0 {
-		o.PairFailureWindow = time.Minute
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -267,33 +252,11 @@ type peer struct {
 
 const sendQueue = 64
 
-// wsWriteChunk is the max payload per WebSocket fragment when streaming a large
-// message, so control frames (Ping/Pong) can interleave cleanly between frames.
-const wsWriteChunk = 64 << 10
-
 // writeTimeout scales with message length (10 s base + 1 s per 64 KB, max 5 m)
 // so large uploads/downloads do not hit a fixed 10 s timeout on slow links.
 func writeTimeout(n int) time.Duration {
-	d := 10*time.Second + time.Duration(n/wsWriteChunk)*time.Second
+	d := 10*time.Second + time.Duration(n/protocol.WSWriteChunk)*time.Second
 	return min(d, 5*time.Minute)
-}
-
-// writeMessage writes data as a text WebSocket message, fragmenting large
-// payloads through Writer so control frames can be sent between chunks.
-func writeMessage(ctx context.Context, conn *websocket.Conn, data []byte) error {
-	if len(data) <= wsWriteChunk {
-		return conn.Write(ctx, websocket.MessageText, data)
-	}
-	w, err := conn.Writer(ctx, websocket.MessageText)
-	if err != nil {
-		return err
-	}
-	for off := 0; off < len(data); off += wsWriteChunk {
-		if _, err := w.Write(data[off:min(off+wsWriteChunk, len(data))]); err != nil {
-			return err
-		}
-	}
-	return w.Close()
 }
 
 // activityConn wraps a hijacked TCP connection so every chunk read while
@@ -399,7 +362,7 @@ func (p *peer) writeLoop() {
 			return
 		case msg := <-p.out:
 			ctx, cancel := context.WithTimeout(context.Background(), writeTimeout(len(msg)))
-			err := writeMessage(ctx, p.conn, msg)
+			err := protocol.WriteMessage(ctx, p.conn, msg)
 			cancel()
 			if err != nil {
 				p.close(websocket.StatusInternalError, "write failed")

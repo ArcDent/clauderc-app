@@ -48,7 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -215,7 +215,6 @@ fun GitScreen(
     onOpenDrawer: (() -> Unit)? = null,
     machines: List<Machine> = emptyList(),
     currentMachineId: String? = null,
-    onSelectMachine: (Machine) -> Unit = {},
 ) {
     val c = Clauderc.colors
     val ui = Clauderc.style
@@ -262,6 +261,15 @@ fun GitScreen(
     val tabSwap = rememberSwapIn(key = tabSwapGen, shift = true, enabled = !gitLoading && !tabGrow.running)
     val hasChanges = state.status?.let { it.staged.isNotEmpty() || it.unstaged.isNotEmpty() } == true
 
+    val needStage = { snack.show("先点右侧 + 暂存要提交的文件") }
+    val openCommit: (Rect?) -> Unit = { sheet = GitSheet.Commit(it) }
+    val page: @Composable (GitTab) -> Unit = { tab ->
+        if (tab == GitTab.Log) Timeline(state, actions, timelineList)
+        else StatusPage(
+            state, actions, changesList, pendingCount, clearHaze,
+            onNeedStage = needStage, onOpenCommit = openCommit, showCommitBar = ui != UiStyle.Ink,
+        )
+    }
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -347,19 +355,7 @@ fun GitScreen(
                                             shape = paneShape
                                         },
                                 ) {
-                                    if (tab == GitTab.Log) {
-                                        Timeline(state, actions, timelineList)
-                                    } else {
-                                        StatusPage(
-                                            state = state,
-                                            actions = actions,
-                                            changesList = changesList,
-                                            pendingCount = pendingCount,
-                                            clearHaze = clearHaze,
-                                            onNeedStage = { snack.show("先点右侧 + 暂存要提交的文件") },
-                                            onOpenCommit = { rect -> sheet = GitSheet.Commit(rect) },
-                                        )
-                                    }
+                                    page(tab)
                                 }
                             }
                         } else if (ui == UiStyle.Ink) {
@@ -372,26 +368,15 @@ fun GitScreen(
                                         .swapIn(tabSwap)
                                         .growSwap(tabGrow, c.bg, c.fg),
                                 ) {
-                                    if (state.tab == GitTab.Log) {
-                                        Timeline(state, actions, timelineList)
-                                    } else {
-                                        StatusPage(
-                                            state = state,
-                                            actions = actions,
-                                            changesList = changesList,
-                                            pendingCount = pendingCount,
-                                            clearHaze = clearHaze,
-                                            showCommitBar = false,
-                                        )
-                                    }
+                                    page(state.tab)
                                 }
                                 GitCommitBarOverlay(
                                     visible = state.tab == GitTab.Status && hasChanges,
                                     state = state,
                                     pendingCount = pendingCount,
                                     clearHaze = clearHaze,
-                                    onNeedStage = { snack.show("先点右侧 + 暂存要提交的文件") },
-                                    onOpenCommit = { rect -> sheet = GitSheet.Commit(rect) },
+                                    onNeedStage = needStage,
+                                    onOpenCommit = openCommit,
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )
                             }
@@ -407,19 +392,7 @@ fun GitScreen(
                                 },
                                 label = "gitTabs",
                             ) { tab ->
-                                if (tab == GitTab.Log) {
-                                    Timeline(state, actions, timelineList)
-                                } else {
-                                    StatusPage(
-                                        state = state,
-                                        actions = actions,
-                                        changesList = changesList,
-                                        pendingCount = pendingCount,
-                                        clearHaze = clearHaze,
-                                        onNeedStage = { snack.show("先点右侧 + 暂存要提交的文件") },
-                                        onOpenCommit = { rect -> sheet = GitSheet.Commit(rect) },
-                                    )
-                                }
+                                page(tab)
                             }
                         }
                     }
@@ -551,71 +524,28 @@ fun GitScreen(
         }
     }
     when (val confirm = state.confirm ?: closingConfirm) {
-        is GitConfirm.Busy -> {
-            var confirming by remember(confirm) { mutableStateOf(false) }
-            ClaudercDialog(
-                onDismiss = { dismissAfterClose(confirm, confirming) },
-                onClosing = { closeUnansweredConfirm(confirm, confirming) },
-                title = busyTitle(confirm.unsure),
-                text = busyText(confirm.sessionName, confirm.unsure, baseName(confirm.dir), confirm.op.verb),
-                buttons = {
-                    val close = inkMorphClose()
-                    val submit = inkMorphConfirm()
-                    val isClosing = LocalMorphClosing.current
-                    TextAction("取消", onClick = {
-                        if (!isClosing()) {
-                            close?.invoke(null) ?: actions.onDismissConfirm()
-                        }
-                    })
-                    TextAction("仍然${confirm.op.verb}", onClick = {
-                        if (!isClosing()) {
-                            if (submit != null) {
-                                confirming = true
-                                submit { actions.onConfirm(confirm) }
-                            } else actions.onConfirm(confirm)
-                        }
-                    })
-                },
-            )
-        }
-        is GitConfirm.Upstream -> {
-            var confirming by remember(confirm) { mutableStateOf(false) }
-            ClaudercDialog(
-                onDismiss = { dismissAfterClose(confirm, confirming) },
-                onClosing = { closeUnansweredConfirm(confirm, confirming) },
-                title = "${confirm.branch} 还没有上游",
-                body = {
-                    Text(
-                        buildAnnotatedString {
-                            append("推送到 ")
-                            withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)) { append("origin/${confirm.branch}") }
-                            append(" 并设为上游。")
-                        },
-                        fontSize = Clauderc.fontSizes.label,
-                        color = c.fg2,
-                        lineHeight = 1.65.em,
-                    )
-                },
-                buttons = {
-                    val close = inkMorphClose()
-                    val push = inkMorphConfirm()
-                    val isClosing = LocalMorphClosing.current
-                    TextAction("取消", onClick = {
-                        if (!isClosing()) {
-                            close?.invoke(null) ?: actions.onDismissConfirm()
-                        }
-                    })
-                    TextAction("推送", onClick = {
-                        if (!isClosing()) {
-                            if (push != null) {
-                                confirming = true
-                                push { actions.onConfirm(confirm) }
-                            } else actions.onConfirm(confirm)
-                        }
-                    })
-                },
-            )
-        }
+        is GitConfirm.Busy -> GitConfirmDialog(
+            confirm, actions, ::dismissAfterClose, ::closeUnansweredConfirm,
+            title = busyTitle(confirm.unsure),
+            text = busyText(confirm.sessionName, confirm.unsure, baseName(confirm.dir), confirm.op.verb),
+            button = "仍然${confirm.op.verb}",
+        )
+        is GitConfirm.Upstream -> GitConfirmDialog(
+            confirm, actions, ::dismissAfterClose, ::closeUnansweredConfirm,
+            title = "${confirm.branch} 还没有上游", button = "推送",
+            body = {
+                Text(
+                    buildAnnotatedString {
+                        append("推送到 ")
+                        withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)) { append("origin/${confirm.branch}") }
+                        append(" 并设为上游。")
+                    },
+                    fontSize = Clauderc.fontSizes.label,
+                    color = c.fg2,
+                    lineHeight = 1.65.em,
+                )
+            },
+        )
         null -> Unit
     }
 
@@ -646,6 +576,43 @@ fun GitScreen(
             }
         }
     }
+}
+
+@Composable
+private fun GitConfirmDialog(
+    confirm: GitConfirm, actions: GitActions,
+    onDismiss: (GitConfirm, Boolean) -> Unit, onClosing: (GitConfirm, Boolean) -> Unit,
+    title: String, button: String, text: String? = null, body: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    var confirming by remember(confirm) { mutableStateOf(false) }
+    ClaudercDialog(
+        onDismiss = { onDismiss(confirm, confirming) }, onClosing = { onClosing(confirm, confirming) },
+        title = title, text = text, body = body,
+        buttons = {
+            val close = inkMorphClose()
+            val submit = inkMorphConfirm()
+            val isClosing = LocalMorphClosing.current
+            TextAction("取消", onClick = {
+                if (!isClosing()) {
+                    close?.invoke(null) ?: actions.onDismissConfirm()
+                }
+            })
+            TextAction(button, onClick = {
+                if (!isClosing()) {
+                    if (submit != null) {
+                        confirming = true
+                        submit { actions.onConfirm(confirm) }
+                    } else actions.onConfirm(confirm)
+                }
+            })
+        },
+    )
+}
+
+private fun dirSubtitle(dir: String?, machineName: String?) = when {
+    dir == null -> "选择目录"
+    !machineName.isNullOrEmpty() -> "$machineName · ${shortPath(dir)}"
+    else -> shortPath(dir)
 }
 
 /**
@@ -717,11 +684,7 @@ private fun PlateGitHeader(
             val wherePress = remember { MutableInteractionSource() }
             val whereHit by pressProgress(wherePress, PressKind.Title)
             val whereColor = lerp(c.fg2, c.bg, whereHit)
-            val whereLabel = when {
-                dir == null -> "选择目录"
-                !machineName.isNullOrEmpty() -> "$machineName · ${shortPath(dir)}"
-                else -> shortPath(dir)
-            }
+            val whereLabel = dirSubtitle(dir, machineName)
             Row(
                 Modifier
                     .pressShrink(wherePress, PressKind.Title)
@@ -808,11 +771,7 @@ private fun ClearGitHeader(
                     modifier = Modifier.size(26.dp).rotate(chevTurn),
                 )
             }
-            val sub = when {
-                dir == null -> "选择目录"
-                !machineName.isNullOrEmpty() -> "$machineName · ${shortPath(dir)}"
-                else -> shortPath(dir)
-            }
+            val sub = dirSubtitle(dir, machineName)
             Text(
                 sub,
                 modifier = Modifier
@@ -875,11 +834,7 @@ private fun TileGitHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val sub = when {
-                dir == null -> "选择目录"
-                !machineName.isNullOrEmpty() -> "$machineName · ${shortPath(dir)}"
-                else -> shortPath(dir)
-            }
+            val sub = dirSubtitle(dir, machineName)
             val wherePress = remember { MutableInteractionSource() }
             Row(
                 Modifier
@@ -1081,47 +1036,31 @@ private fun Tabs(
         }
         return
     }
-    val filled = ui != UiStyle.Clear
     val spans = remember { mutableStateMapOf<GitTab, Pair<Int, Int>>() }
-    val track = when (ui) {
-        UiStyle.Tile -> Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp1).tileSurface(c.card, 999.dp).padding(4.dp)
-        UiStyle.Ink -> Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp1).inkSurface(c.float, c.edge, 999.dp).padding(4.dp)
-        UiStyle.Plate -> Modifier.padding(horizontal = 18.dp)
-        UiStyle.Clear -> Modifier.padding(horizontal = sp.page)
-    }
+    val track = Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp1).tileSurface(c.card, 999.dp).padding(4.dp)
     Column {
         Box(track) {
-            val indicator: @Composable (Modifier) -> Unit = { place ->
+            Box(Modifier.matchParentSize()) {
                 spans[state.tab]?.let { (left, width) ->
                     val x by animateIntAsState(left, Motion.enter(), label = "underlineX")
                     val w by animateIntAsState(width, Motion.enter(), label = "underlineWidth")
-                    val at = place.offset { IntOffset(x, 0) }.width(with(LocalDensity.current) { w.toDp() })
-                    when (ui) {
-                        UiStyle.Tile -> Box(at.fillMaxHeight().clip(CircleShape).background(c.accent).testTag("tabUnderline"))
-                        UiStyle.Ink -> Box(at.fillMaxHeight().clip(CircleShape).background(c.inverse).testTag("tabUnderline"))
-                        UiStyle.Plate -> Box(at.fillMaxHeight().padding(vertical = 4.dp).background(c.fg, RectangleShape).testTag("tabUnderline"))
-                        UiStyle.Clear -> Box(at.height(2.dp).background(c.fg).testTag("tabUnderline"))
-                    }
+                    val at = Modifier.offset { IntOffset(x, 0) }.width(with(LocalDensity.current) { w.toDp() })
+                    Box(at.fillMaxHeight().clip(CircleShape).background(c.accent).testTag("tabUnderline"))
                 }
             }
-            if (filled) Box(Modifier.matchParentSize()) { indicator(Modifier) }
-            Row(if (filled) Modifier.fillMaxWidth() else Modifier, horizontalArrangement = Arrangement.spacedBy(if (ui == UiStyle.Tile || ui == UiStyle.Ink) 4.dp else if (filled) 0.dp else sp.sp8)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(GitTab.Log to "时间线", GitTab.Status to "改动").forEach { (tab, label) ->
                     val on = state.tab == tab
                     val tabPress = remember { MutableInteractionSource() }
                     Column(
                         Modifier
-                            .then(if (filled) Modifier.weight(1f) else Modifier.width(IntrinsicSize.Max))
+                            .weight(1f)
                             .onPlaced { spans[tab] = it.positionInParent().x.roundToInt() to it.size.width }
                             .pressShrink(tabPress, PressKind.Segment)
-                            .then(if (filled) Modifier.clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape) else Modifier)
+                            .clip(CircleShape)
                             .clickable(
                                 tabPress,
-                                controlPress(
-                                    PressKind.Segment,
-                                    if (on && ui == UiStyle.Ink) PressTone.Primary else PressTone.Normal,
-                                    corner = if (filled && ui != UiStyle.Plate) 100.dp else if (ui == UiStyle.Plate) 0.dp else 12.dp,
-                                ),
+                                controlPress(PressKind.Segment, PressTone.Normal, corner = 100.dp),
                                 role = Role.Tab,
                             ) { onTab(tab) }
                             .semantics { selected = on },
@@ -1132,28 +1071,14 @@ private fun Tabs(
                                 append(label)
                                 if (tab == GitTab.Status && count != null && count > 0) append("($count)")
                             },
-                            modifier = Modifier.padding(top = if (ui == UiStyle.Tile || ui == UiStyle.Ink) 9.dp else 12.dp, bottom = if (ui == UiStyle.Tile || ui == UiStyle.Ink) 9.dp else if (filled) 14.dp else 12.dp),
-                            fontSize = if (ui == UiStyle.Plate) 13.sp else Clauderc.fontSizes.label,
-                            fontFamily = if (ui == UiStyle.Plate) MonoFamily else null,
-                            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = when {
-                                on && ui == UiStyle.Tile -> c.onAccent
-                                on && ui == UiStyle.Ink -> c.onInverse
-                                on && ui == UiStyle.Plate -> c.bg
-                                on -> c.fg
-                                else -> c.fg2
-                            },
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            fontSize = Clauderc.fontSizes.label,
+                            fontWeight = FontWeight.Medium,
+                            color = if (on) c.onAccent else c.fg2,
                         )
-                        if (!filled) Spacer(Modifier.height(2.dp))
                     }
                 }
             }
-            if (!filled) indicator(Modifier.align(Alignment.BottomStart))
-        }
-        when (ui) {
-            UiStyle.Clear -> Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-            UiStyle.Plate -> Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(2.dp).background(c.fg))
-            UiStyle.Tile, UiStyle.Ink -> Unit
         }
     }
 }

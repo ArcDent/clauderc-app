@@ -76,9 +76,10 @@ class WarmupScreenTest {
         compose.onNodeWithTag("tileUsageCard").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("额度与用量").assertIsDisplayed()
-        compose.onNodeWithText("lin@example.com · Max 5x").assertIsDisplayed()
-        compose.onNodeWithText("周额度刷新后预热").assertIsDisplayed()
-        compose.onNodeWithText("5 小时窗口到期就续上").assertIsDisplayed()
+        compose.onNodeWithText("lin@example.com").assertIsDisplayed()
+        compose.onNodeWithText("Max 5x").assertIsDisplayed()
+        compose.onNodeWithText("每周重置时预热").assertIsDisplayed()
+        compose.onNodeWithText("5 小时到期时续上").assertIsDisplayed()
         compose.onNodeWithText("上次 22:41 成功").assertIsDisplayed()
 
         compose.onNodeWithTag("warmupSwitchWeekly").performClick()
@@ -125,7 +126,8 @@ class WarmupScreenTest {
 
         compose.onNodeWithTag("inkMachinePill").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("lin@example.com · Max 5x").assertIsDisplayed()
+        compose.onNodeWithText("lin@example.com").assertIsDisplayed()
+        compose.onNodeWithText("Max 5x").assertIsDisplayed()
         // Peer has no last record: only shows 「在 工作室 Mac mini 上开着」, never borrows local's 22:41.
         compose.onNodeWithText("在 工作室 Mac mini 上开着").assertIsDisplayed()
         compose.onNodeWithText("上次 22:41 成功", substring = true).assertDoesNotExist()

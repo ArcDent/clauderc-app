@@ -72,6 +72,10 @@ agents)
 	else
 		list='[]'
 	fi
+	if [ -f "$FAKE_CLAUDE_DIR/agents.hold" ]; then
+		: >"$FAKE_CLAUDE_DIR/agents.read"
+		while [ -f "$FAKE_CLAUDE_DIR/agents.hold" ]; do sleep 0.01; done
+	fi
 	if [ -f "$FAKE_CLAUDE_DIR/agents.delay" ]; then
 		# Detach sleep from stdout so killing this shell ends the output.
 		sleep "$(cat "$FAKE_CLAUDE_DIR/agents.delay")" </dev/null >/dev/null 2>&1

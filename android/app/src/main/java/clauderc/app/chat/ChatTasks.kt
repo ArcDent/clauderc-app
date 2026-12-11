@@ -51,8 +51,6 @@ import clauderc.app.ui.components.LocalGlassSource
 import clauderc.app.ui.theme.PressRow
 import clauderc.app.ui.theme.PressIndication
 import clauderc.app.ui.components.glassPane
-import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
@@ -74,12 +72,7 @@ internal fun TaskBar(tasks: List<ChatTask>, modifier: Modifier = Modifier, inIsl
     val ui = Clauderc.style
     val plate = ui == UiStyle.Plate
     var open by rememberSaveable { mutableStateOf(false) }
-    val surface = if (inIsland) Modifier else when (ui) {
-        UiStyle.Clear -> Modifier.clip(RoundedCornerShape(20.dp)).glassPane(LocalGlassSource.current)
-        UiStyle.Plate -> Modifier.background(c.bg).border(1.5.dp, c.fg)
-        UiStyle.Tile -> Modifier.tileSurface(c.card, 18.dp)
-        UiStyle.Ink -> Modifier.inkSurface(c.float, c.edge, 18.dp)
-    }
+    val surface = if (inIsland) Modifier else Modifier.clip(RoundedCornerShape(20.dp)).glassPane(LocalGlassSource.current)
     val size = if (plate) 12.sp else Clauderc.fontSizes.label
     val family = if (plate) MonoFamily else null
     val weight = if (plate) FontWeight.Bold else null

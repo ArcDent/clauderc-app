@@ -29,11 +29,7 @@ class ProfileNameStore(private val store: DataStore<Preferences>) {
     fun collapsed(machineId: String): Flow<Set<String>> = store.data.map { it[foldKey(machineId)].orEmpty() }
 
     suspend fun setCollapsed(machineId: String, profileId: String, collapsed: Boolean) {
-        store.edit { prefs ->
-            val k = foldKey(machineId)
-            val next = prefs[k].orEmpty().let { if (collapsed) it + profileId else it - profileId }
-            if (next.isEmpty()) prefs.remove(k) else prefs[k] = next
-        }
+        setFolded(foldKey(machineId), profileId, collapsed)
     }
 
     private fun dirFoldPrefix(machineId: String) = "collapsedDirs|$machineId|"
@@ -47,11 +43,7 @@ class ProfileNameStore(private val store: DataStore<Preferences>) {
     }
 
     suspend fun setDirCollapsed(machineId: String, profileId: String, cwd: String, collapsed: Boolean) {
-        store.edit { prefs ->
-            val k = stringSetPreferencesKey(dirFoldPrefix(machineId) + profileId)
-            val next = prefs[k].orEmpty().let { if (collapsed) it + cwd else it - cwd }
-            if (next.isEmpty()) prefs.remove(k) else prefs[k] = next
-        }
+        setFolded(stringSetPreferencesKey(dirFoldPrefix(machineId) + profileId), cwd, collapsed)
     }
 
     private fun forkFoldKey(machineId: String) = stringSetPreferencesKey("collapsedForks|$machineId")
@@ -60,10 +52,13 @@ class ProfileNameStore(private val store: DataStore<Preferences>) {
     fun collapsedForks(machineId: String): Flow<Set<String>> = store.data.map { it[forkFoldKey(machineId)].orEmpty() }
 
     suspend fun setForksCollapsed(machineId: String, sessionId: String, collapsed: Boolean) {
+        setFolded(forkFoldKey(machineId), sessionId, collapsed)
+    }
+
+    private suspend fun setFolded(key: Preferences.Key<Set<String>>, id: String, collapsed: Boolean) {
         store.edit { prefs ->
-            val k = forkFoldKey(machineId)
-            val next = prefs[k].orEmpty().let { if (collapsed) it + sessionId else it - sessionId }
-            if (next.isEmpty()) prefs.remove(k) else prefs[k] = next
+            val next = prefs[key].orEmpty().let { if (collapsed) it + id else it - id }
+            if (next.isEmpty()) prefs.remove(key) else prefs[key] = next
         }
     }
 

@@ -43,7 +43,7 @@ func readImageLines(id, mediaType string, data []byte) []string {
 func imagesOf(t *testing.T, lines []string) []protocol.ToolImage {
 	t.Helper()
 	tr := parseLines(t, lines...)
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		if it.Tool != nil && it.Tool.Result != nil {
 			return it.Tool.Result.Images
 		}

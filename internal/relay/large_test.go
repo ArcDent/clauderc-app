@@ -64,8 +64,8 @@ type rateConn struct {
 }
 
 func (c *rateConn) Read(b []byte) (int, error) {
-	if len(b) > wsWriteChunk {
-		b = b[:wsWriteChunk]
+	if len(b) > protocol.WSWriteChunk {
+		b = b[:protocol.WSWriteChunk]
 	}
 	n, err := c.Conn.Read(b)
 	if n > 0 {
@@ -77,7 +77,7 @@ func (c *rateConn) Read(b []byte) (int, error) {
 func (c *rateConn) Write(b []byte) (int, error) {
 	total := 0
 	for len(b) > 0 {
-		chunk := b[:min(len(b), wsWriteChunk)]
+		chunk := b[:min(len(b), protocol.WSWriteChunk)]
 		c.w.wait(len(chunk))
 		n, err := c.Conn.Write(chunk)
 		total += n
@@ -230,7 +230,7 @@ func TestLargeMessageOnRateLimitedConnSurvivesHeartbeats(t *testing.T) {
 				agentErr <- err
 				return
 			}
-			if err := writeMessage(ctx, agentWS, reply); err != nil {
+			if err := protocol.WriteMessage(ctx, agentWS, reply); err != nil {
 				agentErr <- err
 				return
 			}

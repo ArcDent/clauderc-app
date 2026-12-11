@@ -125,51 +125,36 @@ data class Loadable<T>(val value: T? = null, val error: String? = null)
 private fun isTransient(e: RemoteException) =
     e.code == ErrorCode.MACHINE_OFFLINE || e.code == ErrorCode.MACHINE_BUSY || e.code == ErrorCode.TIMEOUT
 
-class CommitViewModel(machineId: String, dir: String, hash: String, relay: Relay) : ViewModel() {
-    private val _state = MutableStateFlow(Loadable<GitShowResponse>())
-    val state: StateFlow<Loadable<GitShowResponse>> = _state.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            var terminal = false
-            relay.stateOf(machineId).collect { conn ->
-                if (conn != ConnectionState.Connected || _state.value.value != null || terminal) return@collect
-                _state.value = Loadable()
-                try {
-                    _state.value = Loadable(relay.call(Method.GIT_SHOW, machineId, GitShowRequest(dir, hash), GitShowRequest.serializer(), GitShowResponse.serializer()))
-                } catch (e: RemoteException) {
-                    if (!isTransient(e)) terminal = true
-                    _state.value = Loadable(error = e.message ?: "读不到这个提交")
-                } catch (e: Exception) {
-                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                    _state.value = Loadable(error = e.message ?: "读不到这个提交")
-                }
+private fun <T> ViewModel.readOnce(relay: Relay, machineId: String, failure: String, request: suspend () -> T): StateFlow<Loadable<T>> {
+    val state = MutableStateFlow(Loadable<T>())
+    viewModelScope.launch {
+        var terminal = false
+        relay.stateOf(machineId).collect { conn ->
+            if (conn != ConnectionState.Connected || state.value.value != null || terminal) return@collect
+            state.value = Loadable()
+            try {
+                state.value = Loadable(request())
+            } catch (e: RemoteException) {
+                if (!isTransient(e)) terminal = true
+                state.value = Loadable(error = e.message ?: failure)
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                state.value = Loadable(error = e.message ?: failure)
             }
         }
+    }
+    return state.asStateFlow()
+}
+
+class CommitViewModel(machineId: String, dir: String, hash: String, relay: Relay) : ViewModel() {
+    val state = readOnce(relay, machineId, "读不到这个提交") {
+        relay.call(Method.GIT_SHOW, machineId, GitShowRequest(dir, hash), GitShowRequest.serializer(), GitShowResponse.serializer())
     }
 }
 
 class DiffViewModel(machineId: String, request: GitDiffRequest, relay: Relay) : ViewModel() {
-    private val _state = MutableStateFlow(Loadable<GitDiffResponse>())
-    val state: StateFlow<Loadable<GitDiffResponse>> = _state.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            var terminal = false
-            relay.stateOf(machineId).collect { conn ->
-                if (conn != ConnectionState.Connected || _state.value.value != null || terminal) return@collect
-                _state.value = Loadable()
-                try {
-                    _state.value = Loadable(relay.call(Method.GIT_DIFF, machineId, request, GitDiffRequest.serializer(), GitDiffResponse.serializer()))
-                } catch (e: RemoteException) {
-                    if (!isTransient(e)) terminal = true
-                    _state.value = Loadable(error = e.message ?: "读不到差异")
-                } catch (e: Exception) {
-                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                    _state.value = Loadable(error = e.message ?: "读不到差异")
-                }
-            }
-        }
+    val state = readOnce(relay, machineId, "读不到差异") {
+        relay.call(Method.GIT_DIFF, machineId, request, GitDiffRequest.serializer(), GitDiffResponse.serializer())
     }
 }
 
@@ -486,15 +471,11 @@ private fun CommitFileRow(f: CommitFile, modifier: Modifier = Modifier, onClick:
     }
 }
 
-/**
- * Background and text color of a diff line (demo.html .dline):
- * background is always transparent — deletions and additions are distinguished by bordered boxes + 3dp left rail + text colour.
- */
-fun diffLineColors(kind: DiffKind, c: ClaudercColors): Pair<Color, Color> = when (kind) {
-    DiffKind.Add -> Color.Transparent to c.addFg
-    DiffKind.Del -> Color.Transparent to c.delFg
-    DiffKind.Hunk -> Color.Transparent to c.fg3
-    DiffKind.Context -> Color.Transparent to c.fg
+fun diffLineColor(kind: DiffKind, c: ClaudercColors): Color = when (kind) {
+    DiffKind.Add -> c.addFg
+    DiffKind.Del -> c.delFg
+    DiffKind.Hunk -> c.fg3
+    DiffKind.Context -> c.fg
 }
 
 /** Maximum expanded display characters per diff line before truncating with an omitted-count suffix. */
@@ -864,7 +845,7 @@ internal fun Modifier.diffGroupFrame(add: Boolean, openTop: Boolean, openBottom:
 @Composable
 private fun DiffLineRow(l: DiffLine, inGroup: Boolean, groupColor: Color?) {
     val c = Clauderc.colors
-    val (_, fg) = diffLineColors(l.kind, c)
+    val fg = diffLineColor(l.kind, c)
     val oldSep = groupColor?.copy(alpha = 0.22f) ?: c.line.copy(alpha = 0.55f)
     val newSep = groupColor?.copy(alpha = 0.36f) ?: c.line
     // 6dp outer group margin + 6dp inner start padding == 12dp context/header start padding -> exact column alignment!

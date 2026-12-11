@@ -200,8 +200,3 @@ val CookieShape: Shape = androidx.compose.foundation.shape.GenericShape { size, 
     val cy = size.height / 2f
     addPath(buildCookiePath(cx, cy, minOf(cx, cy) * 0.87f, ampFrac = 0.11f, lobes = 8))
 }
-
-/** A crisp vertical accent/ink divider line along the left edge. */
-fun Modifier.leftRail(color: Color, width: Dp): Modifier = drawBehind {
-    drawRect(color, Offset.Zero, Size(width.toPx(), size.height))
-}

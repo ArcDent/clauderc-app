@@ -60,7 +60,7 @@ data class ReleaseInfo(
 
 enum class UpdateBannerAction(val label: String) {
     OpenReleases("打开发布页"), Retry("重试"), Redownload("重新下载"),
-    RetryInstall("重试"), RetryVerify("重试"),
+    RetryInstall("重试"),
 }
 
 data class UpdateBanner(
@@ -89,7 +89,6 @@ fun interface ApkVerifier {
 interface UpdateHost {
     fun installedVersionCode(): Long
     fun canRequestPackageInstalls(): Boolean
-    fun archiveVersionCode(file: File): Long?
     fun openUnknownSourcesSettings(): Boolean
     fun openApkInstaller(apkFile: File): Boolean
     fun openBrowser(url: String): Boolean
@@ -297,7 +296,7 @@ class UpdateController(
                 }
             }
             UpdateBannerAction.Redownload -> redownload()
-            UpdateBannerAction.Retry, UpdateBannerAction.RetryVerify -> retry()
+            UpdateBannerAction.Retry -> retry()
         }
     }
 
@@ -643,7 +642,7 @@ class UpdateController(
 
     private fun showChecksumFailure(token: Int, e: IOException) {
         val message = (e as? RateLimited)?.message ?: "取不到校验清单"
-        showBanner(token, UpdatePhase.Available, message, UpdateBannerAction.RetryVerify, keepRelease = true)
+        showBanner(token, UpdatePhase.Available, message, UpdateBannerAction.Retry, keepRelease = true)
     }
 
     private fun saveVerified(value: VerifiedUpdate?) {

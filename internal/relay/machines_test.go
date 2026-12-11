@@ -188,27 +188,43 @@ func assertJSON(t *testing.T, got []byte, want string) {
 // A machine that drops and reconnects at once must end up online: the
 // old connection's offline event may not arrive after the new online one.
 func TestQuickReconnectEndsOnline(t *testing.T) {
-	r := startRelay(t, nil)
+	ended := make(chan struct{}, 2)
+	r := startRelayWrapped(t, func(o *relay.Options) {
+		o.HeartbeatInterval = time.Minute // only the reconnect probes the old connection
+	}, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			next.ServeHTTP(w, req)
+			if req.URL.Path == protocol.PathAgentWS {
+				ended <- struct{}{}
+			}
+		})
+	})
 	r.pairDevice(t, "d-1", "tok-1")
 	p := r.phone(t, "tok-1")
+	listMachines(t, p) // the phone is registered before the first broadcast
 	dial := func() *websocket.Conn {
 		c, status := r.dial(t, agentQuery, enrollKey)
 		if status != http.StatusSwitchingProtocols {
 			t.Fatalf("status %d", status)
 		}
-		c.CloseRead(context.Background())
 		return c
 	}
 	cur := dial()
+	last := statusEvent(t, p)
+	if !last.Online || last.ConnID == "" {
+		t.Fatalf("first machine.status = %+v, want online with non-empty connId", last)
+	}
 	for i := 0; i < 30; i++ {
-		cur.CloseNow()
+		previous := last.ConnID
+		old := cur
+		// On the first reconnect the old socket stays open without answering the probe.
+		if i != 0 {
+			old.CloseNow()
+		}
 		cur = dial()
-		// The new connection's online event may come well after the old
-		// one's offline event, so wait for it rather than for a quiet
-		// moment; then anything that still follows must not be an offline.
-		var last protocol.Machine
+		cur.CloseRead(context.Background())
 		deadline := time.After(5 * time.Second)
-		for !last.Online {
+		for !last.Online || last.ConnID == "" || last.ConnID == previous {
 			select {
 			case env := <-p.msgs:
 				last = machineEvent(env)
@@ -216,16 +232,18 @@ func TestQuickReconnectEndsOnline(t *testing.T) {
 				t.Fatalf("round %d: no online event, last %+v", i, last)
 			}
 		}
-		for drained := false; !drained; {
-			select {
-			case env := <-p.msgs:
-				last = machineEvent(env)
-			case <-time.After(50 * time.Millisecond):
-				drained = true
-			}
+		if i == 0 {
+			old.CloseNow()
 		}
-		if !last.Online {
-			t.Fatalf("round %d: last event %+v, want online", i, last)
+		select {
+		case <-ended:
+		case <-deadline:
+			t.Fatalf("round %d: old agent handler did not finish", i)
+		}
+		// Any late offline from the old handler must reach the phone before this reply.
+		p.send(protocol.Envelope{V: 1, Kind: protocol.KindRequest, ID: "r-list", Method: protocol.MethodMachinesList, Body: json.RawMessage(`{}`)})
+		if env := p.next(); env.Kind != protocol.KindResponse || env.ID != "r-list" {
+			t.Fatalf("round %d: last event %+v, want online", i, machineEvent(env))
 		}
 		if m, _ := r.machine("m-1"); !m.Online {
 			t.Fatalf("round %d: m-1 offline", i)

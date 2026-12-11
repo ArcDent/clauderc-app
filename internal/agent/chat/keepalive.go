@@ -162,7 +162,7 @@ func (h *Handler) keepAlive(ctx context.Context, req protocol.Envelope) protocol
 	if json.Unmarshal(req.Body, &b) != nil || b.SessionID == "" {
 		return failWith(req, errBadRequest)
 	}
-	unlock, err := h.lockAutoResume(ctx, b.SessionID)
+	unlock, err := h.lockSession(ctx, h.autoResuming, b.SessionID)
 	if err != nil {
 		return failWith(req, err)
 	}
@@ -412,7 +412,7 @@ func (h *Handler) checkKeep(ctx context.Context, id string, e keepEntry, live ma
 		}
 	}
 	if result.Skipped == "" {
-		release, err := h.lockSend(ctx, id)
+		release, err := h.lockSession(ctx, h.sending, id)
 		if err != nil {
 			return
 		}

@@ -13,7 +13,6 @@ object Symbols {
     val AccountTreeFilled by lazy { symbol("account_tree_filled", SymbolPaths.accountTreeFilled) }
     val Add by lazy { symbol("add", SymbolPaths.add) }
     val AltRoute by lazy { symbol("alt_route", SymbolPaths.altRoute) }
-    val Animation by lazy { symbol("animation", SymbolPaths.animation) }
     val ArrowBack by lazy { symbol("arrow_back", SymbolPaths.arrowBack) }
     val ArrowUpward by lazy { symbol("arrow_upward", SymbolPaths.arrowUpward) }
     val Backspace by lazy { symbol("backspace", SymbolPaths.backspace) }
@@ -31,7 +30,6 @@ object Symbols {
     val Close by lazy { symbol("close", SymbolPaths.close) }
     val CloudOff by lazy { symbol("cloud_off", SymbolPaths.cloudOff) }
     val Computer by lazy { symbol("computer", SymbolPaths.computer) }
-    val ComputerFilled by lazy { symbol("computer_filled", SymbolPaths.computerFilled) }
     val ContentCopy by lazy { symbol("content_copy", SymbolPaths.contentCopy) }
     val History by lazy { symbol("history", SymbolPaths.history) }
     /** history at weight 400, as the rewind button of 清玻 and 贴纸 draws it. */
@@ -55,7 +53,6 @@ object Symbols {
     val KeyboardArrowUp by lazy { symbol("keyboard_arrow_up", SymbolPaths.keyboardArrowUp) }
     val KeyboardReturn by lazy { symbol("keyboard_return", SymbolPaths.keyboardReturn) }
     val Mail by lazy { symbol("mail", SymbolPaths.mail) }
-    val Menu by lazy { symbol("menu", "M120-240v-80h720v80H120Zm0-200v-80h720v80H120Zm0-200v-80h720v80H120Z") }
     val MoreVert by lazy { symbol("more_vert", SymbolPaths.moreVert) }
     val OpenInBrowser by lazy { symbol("open_in_browser", SymbolPaths.openInBrowser) }
     val Palette by lazy { symbol("palette", SymbolPaths.palette) }
@@ -73,14 +70,12 @@ object Symbols {
     val Remove by lazy { symbol("remove", "M220-450v-60h520v60H220Z") }
     val Settings by lazy { symbol("settings", SymbolPaths.settings) }
     val SettingsFilled by lazy { symbol("settings_filled", SymbolPaths.settingsFilled) }
-    val Style by lazy { symbol("style", SymbolPaths.style) }
     val SystemUpdate by lazy { symbol("system_update", SymbolPaths.systemUpdate) }
     val Terminal by lazy { symbol("terminal", SymbolPaths.terminal) }
     val Upload by lazy { symbol("upload", SymbolPaths.upload) }
     val Visibility by lazy { symbol("visibility", SymbolPaths.visibility) }
     val VisibilityOff by lazy { symbol("visibility_off", SymbolPaths.visibilityOff) }
     val Wallpaper by lazy { symbol("wallpaper", SymbolPaths.wallpaper) }
-    val Warning by lazy { symbol("warning", SymbolPaths.warning) }
 }
 
 // Material Symbols SVGs use viewBox "0 -960 960 960".

@@ -103,7 +103,6 @@ import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.Symbols
-import clauderc.app.ui.theme.styled
 import java.util.Base64
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -1064,7 +1063,7 @@ private fun SaveButton(ready: Boolean, saving: Boolean, saved: Boolean, onSave: 
         darkPressAlpha = 0.24f,
     ) { hit ->
         val iconTint = if (Clauderc.style == UiStyle.Plate) lerp(tint, Color.Black, hit.value) else tint
-        swap.Icons(Symbols.Download.styled, iconTint, iconSize = 24.dp, tickSize = 24.dp)
+        swap.Icons(Symbols.Download, iconTint, iconSize = 24.dp, tickSize = 24.dp)
         AnimatedVisibility(saving, enter = fadeIn(tween(m.durS, late, m.easeEmph)), exit = fadeOut(tween(m.durS, easing = m.easeEmphIn))) {
             Spinner(size = 18.dp, color = tint, kind = SpinKind.Burst)
         }

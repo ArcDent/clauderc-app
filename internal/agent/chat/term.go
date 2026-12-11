@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 
@@ -63,7 +63,6 @@ type termView struct {
 
 	mu      sync.Mutex
 	conn    *attach.Conn
-	held    bool
 	clients map[string]string // client -> subID
 	rev     int64
 	last    protocol.TermScreen // the screen last pushed
@@ -123,7 +122,7 @@ func (h *Handler) termOpen(ctx context.Context, req protocol.Envelope) protocol.
 		}
 		vctx, cancel := context.WithCancel(context.Background())
 		fresh = &termView{
-			h: h, id: target.ID, conn: conn, held: true, ctx: vctx, cancel: cancel,
+			h: h, id: target.ID, conn: conn, ctx: vctx, cancel: cancel,
 			done: make(chan struct{}), clients: map[string]string{}, rev: 1,
 			last: screenOf(target.ID, conn),
 		}
@@ -182,23 +181,13 @@ func (h *Handler) termClose(req protocol.Envelope) protocol.Envelope {
 // also cancels an in-flight term.open of this client for this session.
 func (h *Handler) leaveTerm(client, id, subID string) {
 	h.mu.Lock()
-	if subID == "" {
-		for a := range h.opening {
-			if a.kind == openTerm && a.client == client && a.id == id {
-				a.canceled = true
-				a.cancel()
-			}
-		}
-	}
+	h.cancelOpen(openTerm, client, id, subID)
 	var stop *termView
 	if v := h.terms[id]; v != nil {
 		v.mu.Lock()
-		if cur, ok := v.clients[client]; ok && (subID == "" || cur == subID) {
-			delete(v.clients, client)
-			if len(v.clients) == 0 {
-				delete(h.terms, id)
-				stop = v
-			}
+		if removeClient(v.clients, client, subID) {
+			delete(h.terms, id)
+			stop = v
 		}
 		v.mu.Unlock()
 	}
@@ -264,11 +253,9 @@ func (v *termView) ensureConn(ctx context.Context) (*attach.Conn, error) {
 		v.mu.Unlock()
 		return c, nil
 	}
-	hadHeld := v.held
-	v.held = false
 	v.conn = nil
 	v.mu.Unlock()
-	if hadHeld {
+	if c != nil {
 		v.h.pool.Release(v.id)
 	}
 	if v.ctx.Err() != nil {
@@ -293,7 +280,6 @@ func (v *termView) ensureConn(ctx context.Context) (*attach.Conn, error) {
 		return nil, attach.ErrClosed
 	}
 	v.conn = nc
-	v.held = true
 	v.mu.Unlock()
 	return nc, nil
 }
@@ -319,23 +305,17 @@ func (v *termView) run() {
 		v.pushMu.Lock()
 		s := screenOf(v.id, conn)
 		v.mu.Lock()
-		changed := !sameScreen(s, v.last)
-		if changed {
-			v.last = s
-			v.rev++
-			s.Rev = v.rev
+		if sameScreen(s, v.last) {
+			v.mu.Unlock()
+			v.pushMu.Unlock()
+			continue
 		}
-		clients := make([]string, 0, len(v.clients))
-		for c := range v.clients {
-			clients = append(clients, c)
-		}
+		v.last = s
+		v.rev++
+		s.Rev = v.rev
+		clients := slices.Collect(maps.Keys(v.clients))
 		v.mu.Unlock()
-		if changed {
-			sort.Strings(clients)
-			for _, c := range clients {
-				_ = agent.PushEvent(v.h.opts.Push, c, protocol.EventTermScreen, s)
-			}
-		}
+		v.h.pushAll(clients, protocol.EventTermScreen, s)
 		v.pushMu.Unlock()
 	}
 }
@@ -346,12 +326,11 @@ func (v *termView) stop() {
 	<-v.done
 	v.reattachMu.Lock()
 	v.mu.Lock()
-	held := v.held
-	v.held = false
+	conn := v.conn
 	v.conn = nil
 	v.mu.Unlock()
 	v.reattachMu.Unlock()
-	if held {
+	if conn != nil {
 		v.h.pool.Release(v.id)
 	}
 }
@@ -360,11 +339,10 @@ func (v *termView) stop() {
 func (v *termView) discard() {
 	v.cancel()
 	v.mu.Lock()
-	held := v.held
-	v.held = false
+	conn := v.conn
 	v.conn = nil
 	v.mu.Unlock()
-	if held {
+	if conn != nil {
 		v.h.pool.Release(v.id)
 	}
 }

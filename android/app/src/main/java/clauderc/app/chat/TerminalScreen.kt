@@ -113,7 +113,6 @@ private const val TermLine = 1.4f
 fun TerminalScreen(state: TermUiState, onBack: () -> Unit, onKey: (String) -> Unit, snack: SnackState = remember { SnackState() }) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val card = Clauderc.look.cards
     Box(Modifier.fillMaxSize().page()) {
         Column(Modifier.fillMaxSize()) {
             AppBar(

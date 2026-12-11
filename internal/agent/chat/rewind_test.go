@@ -197,7 +197,7 @@ func TestRewindChangedTargetOrDraft(t *testing.T) {
 	at := func(text string) string {
 		return strings.Replace(strings.Replace(list, "  ❯ (current)", "    (current)", 1), "\n    "+text, "\n  ❯ "+text, 1)
 	}
-	for _, change := range []string{"quote", "picked", "picked then changed", "draft", "suggestion then original", "clipped", "hidden", "summary", "clear lines", "draft after clear line"} {
+	for _, change := range []string{"quote", "picked", "picked then changed", "draft", "suggestion then original", "clipped", "hidden", "summary", "clear lines", "clear lines after slow echo", "draft after clear line"} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
 			options := read("rewind-options")
@@ -220,7 +220,7 @@ func TestRewindChangedTargetOrDraft(t *testing.T) {
 				after = "─── ↑ 2 more ───\n  " + rewindTwo + "\n────────"
 			case "summary":
 				after = handbackInput("[Pasted text #1 +0 lines]")
-			case "clear lines", "draft after clear line":
+			case "clear lines", "clear lines after slow echo", "draft after clear line":
 				head, tail, _ := strings.Cut(rewindTwo, "，")
 				after = handbackInput(head + "，\n  " + tail)
 				remaining = handbackInput(head + "，")
@@ -229,6 +229,9 @@ func TestRewindChangedTargetOrDraft(t *testing.T) {
 				}
 				clear = `:`
 				line = `if [ "${n:-0}" -eq 5 ]; then if [ -z "$once" ]; then once=1; cat "$d/8"; else cat "$d/0"; fi; fi`
+				if change == "clear lines after slow echo" {
+					line = strings.Replace(line, `cat "$d/8"`, `sleep 0.35; cat "$d/8"`, 1)
+				}
 			}
 			drawMove := `cat "$d/5"`
 			if change == "picked then changed" {
@@ -254,7 +257,7 @@ func TestRewindChangedTargetOrDraft(t *testing.T) {
 			switch change {
 			case "hidden", "clipped", "summary":
 				want = "已经回溯，但没能清空电脑上的输入框，原消息还留在那里"
-			case "clear lines":
+			case "clear lines", "clear lines after slow echo":
 				want = ""
 				keys += "\x03\x15\x15"
 			case "draft after clear line":

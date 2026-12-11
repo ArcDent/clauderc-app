@@ -59,15 +59,7 @@ func (t *Transcript) branch(r *record) []int {
 	if !prompt {
 		return nil
 	}
-	var changed []int
-	for i, src := range t.src {
-		if left[src] && t.items[i].Kind != protocol.ItemRemoved {
-			t.remove(i)
-			changed = append(changed, i)
-		}
-	}
-	t.forget(changed)
-	return changed
+	return t.forget(left)
 }
 
 // stamp gives the user items the record being fed added or delivered
@@ -85,12 +77,20 @@ func (t *Transcript) stamp(changed []int) {
 	}
 }
 
-// forget drops what points at the removed items: their tool calls, the
-// command waiting for output, the queue, and the latest tool call, which
-// becomes the latest one still shown.
-func (t *Transcript) forget(removed []int) {
+// forget removes the items of the records left behind and drops what points
+// at them: their tool calls, the command waiting for output, the queue, and
+// the latest tool call, which becomes the latest one still shown. It
+// returns the indexes of the removed items.
+func (t *Transcript) forget(left map[string]bool) []int {
+	var removed []int
+	for i, src := range t.src {
+		if left[src] && t.items[i].Kind != protocol.ItemRemoved {
+			t.remove(i)
+			removed = append(removed, i)
+		}
+	}
 	if len(removed) == 0 {
-		return
+		return nil
 	}
 	gone := map[int]bool{}
 	for _, i := range removed {
@@ -114,6 +114,7 @@ func (t *Transcript) forget(removed []int) {
 			}
 		}
 	}
+	return removed
 }
 
 // isPrompt reports whether r is a message the user sent: a user record
@@ -155,14 +156,7 @@ func (t *Transcript) Rewind(uuid string) []int {
 		if u != uuid {
 			continue
 		}
-		var changed []int
-		for i, src := range t.src {
-			if left[src] && t.items[i].Kind != protocol.ItemRemoved {
-				t.remove(i)
-				changed = append(changed, i)
-			}
-		}
-		t.forget(changed)
+		changed := t.forget(left)
 		t.leaf = parent
 		return changed
 	}

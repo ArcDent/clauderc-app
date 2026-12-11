@@ -423,7 +423,8 @@ func TestWarmupLearnsUnknownReset(t *testing.T) {
 
 func TestWarmupTimeoutKillsProcessGroup(t *testing.T) {
 	was := warmupTimeout
-	warmupTimeout = 500 * time.Millisecond
+	// Both fake processes must start and write a heartbeat before the timeout.
+	warmupTimeout = 3 * time.Second
 	t.Cleanup(func() { warmupTimeout = was })
 	f := newWarmupFixture(t)
 	writeAccount(t, filepath.Join(f.fakeDir, "mode"), "hang")

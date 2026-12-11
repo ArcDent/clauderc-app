@@ -5,7 +5,6 @@ import clauderc.app.net.ConnectionState
 import clauderc.app.net.Relay
 import clauderc.app.net.RelayLink
 import clauderc.app.protocol.Machine
-import clauderc.app.protocol.SessionList
 import clauderc.app.ui.components.AppNotice
 import clauderc.app.ui.components.LocalAppNotice
 import clauderc.app.ui.components.SnackHost
@@ -66,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigation.NavController
@@ -151,10 +151,6 @@ import kotlinx.serialization.Serializable
 @Serializable data class TermRoute(val machineId: String, val sessionId: String, val notice: String? = null)
 @Serializable data class CommitRoute(val machineId: String, val dir: String, val hash: String)
 @Serializable data class DiffRoute(val machineId: String, val dir: String, val path: String, val hash: String? = null, val staged: Boolean = false)
-
-/** True when any currently online machine has a session waiting for the user (drives the 会话 tab's dot & pending controls). */
-internal fun hasPendingOnline(machines: List<Machine>?, sessions: Map<String, SessionList>): Boolean =
-    collectPendingOnline(machines, sessions).isNotEmpty()
 
 /** Root-level 浮墨 shell actions: push-aside drawer + in-place morph panels for pairing & creating sessions. */
 internal data class InkShellActions(
@@ -353,6 +349,28 @@ internal fun InkDrawerPages(
 }
 
 @Composable
+private inline fun <reified VM : ViewModel> rememberPanelViewModel(vararg keys: Any?, crossinline factory: () -> VM): VM {
+    val store = remember(*keys) { ViewModelStore() }
+    DisposableEffect(store) { onDispose { store.clear() } }
+    return remember(store) {
+        ViewModelProvider(store, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = factory() as T
+        })[VM::class.java]
+    }
+}
+
+private fun AppContainer.pairViewModel() = PairViewModel(
+    pairing, deviceName(),
+    onPaired = { credentials.add(it) },
+    paired = { credentials.all().map { it.relay }.toSet() },
+    appScope = scope, onNotice = ::notice,
+)
+
+private fun AppContainer.createSessionViewModel(machineId: String) =
+    CreateSessionViewModel(machineId, fleet, connection, profileNames, scope, ::notice)
+
+@Composable
 private fun InkPairMorphHost(
     container: AppContainer,
     anchor: Rect?,
@@ -360,24 +378,7 @@ private fun InkPairMorphHost(
     onDismiss: () -> Unit,
     onPairedDone: () -> Unit,
 ) {
-    val store = remember { ViewModelStore() }
-    DisposableEffect(store) { onDispose { store.clear() } }
-    val vm = remember(store) {
-        ViewModelProvider(
-            store,
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = PairViewModel(
-                    container.pairing,
-                    deviceName(),
-                    onPaired = { container.credentials.add(it) },
-                    paired = { container.credentials.all().map { it.relay }.toSet() },
-                    appScope = container.scope,
-                    onNotice = container::notice,
-                ) as T
-            },
-        )[PairViewModel::class.java]
-    }
+    val vm = rememberPanelViewModel { container.pairViewModel() }
     val state by vm.state.collectAsStateWithLifecycle()
     PairMorphPanel(
         state = state,
@@ -404,24 +405,7 @@ private fun InkCreateMorphHost(
     anchor: Rect?,
     onDismiss: () -> Unit,
 ) {
-    val store = remember(machineId) { ViewModelStore() }
-    DisposableEffect(store) { onDispose { store.clear() } }
-    val vm = remember(store) {
-        ViewModelProvider(
-            store,
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = CreateSessionViewModel(
-                    machineId,
-                    container.fleet,
-                    container.connection,
-                    container.profileNames,
-                    container.scope,
-                    container::notice,
-                ) as T
-            },
-        )[CreateSessionViewModel::class.java]
-    }
+    val vm = rememberPanelViewModel(machineId) { container.createSessionViewModel(machineId) }
     val state by vm.state.collectAsStateWithLifecycle()
     var createdId by remember(vm) { mutableStateOf<String?>(null) }
     val reportCreated: () -> Unit = {
@@ -441,7 +425,6 @@ private fun InkCreateMorphHost(
         onClose = onDismiss,
         onSubmit = vm::submit,
         onDir = vm::setDir,
-        onPickDir = vm::pickDir,
         onShowAllDirs = vm::showAllDirs,
         onName = vm::setName,
         onPrompt = vm::setPrompt,
@@ -476,16 +459,7 @@ private fun ClaudercPages(
     ClaudercNavHost(nav, startDestination = HomeRoute, instantPop = instantPop) {
         composable<PairRoute> {
             LightSystemBars()
-            val vm = viewModel {
-                PairViewModel(
-                    container.pairing,
-                    deviceName(),
-                    onPaired = { container.credentials.add(it) },
-                    paired = { container.credentials.all().map { it.relay }.toSet() },
-                    appScope = container.scope,
-                    onNotice = container::notice,
-                )
-            }
+            val vm = viewModel { container.pairViewModel() }
             val state by vm.state.collectAsStateWithLifecycle()
             LaunchedEffect(state) {
                 when (state) {
@@ -509,7 +483,7 @@ private fun ClaudercPages(
         }
         composable<CreateRoute> { entry ->
             val r = entry.toRoute<CreateRoute>()
-            val vm = viewModel { CreateSessionViewModel(r.machineId, container.fleet, container.connection, container.profileNames, container.scope, container::notice) }
+            val vm = viewModel { container.createSessionViewModel(r.machineId) }
             CreateSessionPage(vm, nav, entry)
         }
         composable<ChatRoute> { entry ->
@@ -558,7 +532,7 @@ internal fun CreateSessionPage(vm: CreateSessionViewModel, nav: NavHostControlle
         vm.created.collect { id -> nav.navigateWhenResumed(entry, ChatRoute(machineId, id)) { popUpTo<CreateRoute> { inclusive = true } } }
     }
     CreateSessionScreen(
-        state, { vm.leave(); nav.popFrom(entry) }, vm::submit, vm::setDir, vm::pickDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+        state, { vm.leave(); nav.popFrom(entry) }, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
         onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
         onPreset = vm::pickPreset, onUrl = vm::setUrl, onKey = vm::setKey, onToggleKey = vm::toggleKey,
         onToggleModels = vm::toggleModels, onModel = vm::setModel, onDismissNote = vm::dismissNote,
@@ -682,12 +656,7 @@ internal fun HomeTabsContent(
     val chosen by selection.machineId.collectAsStateWithLifecycle()
     val onMachineTab = tab == MainTab.Sessions || tab == MainTab.Git
     LaunchedEffect(machines, chosen, onMachineTab) { selection.syncMachines(machines, onMachineTab) }
-    val machineList = machines
-    val machineId = if (chosen != null && (machineList == null || machineList.any { it.id == chosen })) {
-        chosen
-    } else {
-        machineList?.firstOrNull { it.online }?.id
-    }
+    val machineId = selection.effectiveMachine(machines, chosen)
     val shift = with(LocalDensity.current) { 24.dp.roundToPx() }
 
     Box(Modifier.fillMaxSize().page().let { if (haze != null) it.hazeSource(haze) else it }) {
@@ -712,6 +681,12 @@ internal fun HomeTabsContent(
     }
 }
 
+private fun Selection.openPending(pending: PendingEntry, nav: NavHostController, from: LifecycleOwner?) {
+    selectMachine(pending.machineId)
+    val route = ChatRoute(pending.machineId, pending.session.id)
+    if (from != null) nav.navigateFrom(from, route) else nav.navigate(route)
+}
+
 /**
  * The glass bar is its own layer over the pages, as in the mockup: it drops away when a deeper page
  * opens and springs back once home is current again. During the back gesture home is not current
@@ -728,12 +703,7 @@ private fun HomeNavBar(container: AppContainer, nav: NavHostController, haze: Ha
         visible = onHome,
         haze = haze,
         modifier = modifier,
-        onOpenPending = { pending ->
-            container.selection.selectMachine(pending.machineId)
-            val current = entry
-            if (current != null) nav.navigateFrom(current, ChatRoute(pending.machineId, pending.session.id))
-            else nav.navigate(ChatRoute(pending.machineId, pending.session.id))
-        },
+        onOpenPending = { container.selection.openPending(it, nav, entry) },
         onPair = { nav.navigate(PairRoute) { launchSingleTop = true } },
         onOfflineMachine = { m -> container.notice("${m.name} 已离线，联网后才能查看会话") },
     )
@@ -847,12 +817,7 @@ private fun SettingsTab(container: AppContainer, nav: NavHostController, onPair:
         onPair = onPair,
         onClearAll = { container.scope.launch { clearPairings(container.credentials::clear, container::notice) } },
         pendingCount = pending.size,
-        onOpenPending = {
-            pending.firstOrNull()?.let { next ->
-                container.selection.selectMachine(next.machineId)
-                nav.navigateFrom(home, ChatRoute(next.machineId, next.session.id))
-            }
-        },
+        onOpenPending = { pending.firstOrNull()?.let { container.selection.openPending(it, nav, home) } },
         onOpenDrawer = inkShell?.openDrawer,
         onPairAt = inkShell?.let { shell -> { rect -> shell.openPair(rect, false) } },
         machine = activeMachine,
@@ -928,10 +893,7 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
             if (m.online) container.selection.selectMachine(m.id)
             else container.notice("${m.name} 已离线，联网后才能查看会话")
         },
-        onOpenPending = { entry ->
-            container.selection.selectMachine(entry.machineId)
-            nav.navigateFrom(home, ChatRoute(entry.machineId, entry.session.id))
-        },
+        onOpenPending = { container.selection.openPending(it, nav, home) },
         onOpenDrawer = inkShell?.openDrawer,
         onCreateAt = inkShell?.let { shell -> { rect -> shell.openCreate(machineId, rect) } },
         onPairAt = inkShell?.let { shell -> { rect -> shell.openPair(rect, true) } },
@@ -1005,16 +967,7 @@ private fun GitTab(container: AppContainer, machineId: String, nav: NavHostContr
         vm, container.connection, machineId, nav,
         machines = machines.orEmpty(),
         pendingCount = pending.size,
-        onOpenPending = {
-            pending.firstOrNull()?.let { next ->
-                container.selection.selectMachine(next.machineId)
-                nav.navigateFrom(home, ChatRoute(next.machineId, next.session.id))
-            }
-        },
-        onSelectMachine = { m ->
-            if (m.online) container.selection.selectMachine(m.id)
-            else container.notice("${m.name} 已离线，联网后才能查看仓库")
-        },
+        onOpenPending = { pending.firstOrNull()?.let { container.selection.openPending(it, nav, home) } },
     )
 }
 
@@ -1027,7 +980,6 @@ internal fun GitTabContent(
     machines: List<Machine> = emptyList(),
     pendingCount: Int = 0,
     onOpenPending: () -> Unit = {},
-    onSelectMachine: (Machine) -> Unit = {},
 ) {
     val home = LocalLifecycleOwner.current
     val ui = Clauderc.style
@@ -1059,7 +1011,6 @@ internal fun GitTabContent(
         onOpenDrawer = inkShell?.openDrawer,
         machines = machines,
         currentMachineId = machineId,
-        onSelectMachine = onSelectMachine,
         actions = GitActions(
             onRefresh = vm::refresh,
             onPickDir = vm::setDir,
@@ -1122,17 +1073,8 @@ private fun InkCommitMorphHost(
     onOpenParent: (String) -> Unit,
     onOpenFileAt: (clauderc.app.protocol.CommitFile, Rect?) -> Unit,
 ) {
-    val store = remember(machineId, dir, hash) { ViewModelStore() }
-    DisposableEffect(store) { onDispose { store.clear() } }
-    val vm = remember(store) {
-        ViewModelProvider(
-            store,
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    CommitViewModel(machineId, dir, hash, relay) as T
-            },
-        )[CommitViewModel::class.java]
+    val vm = rememberPanelViewModel(machineId, dir, hash) {
+        CommitViewModel(machineId, dir, hash, relay)
     }
     val state by vm.state.collectAsStateWithLifecycle()
     CommitMorphPanel(
@@ -1168,17 +1110,8 @@ internal fun InkDiffMorphHost(
         }
         if (inIndex && inWorktree) target.staged else inIndex
     }
-    val store = remember(machineId, target.dir, target.path, target.hash, staged) { ViewModelStore() }
-    DisposableEffect(store) { onDispose { store.clear() } }
-    val vm = remember(store) {
-        ViewModelProvider(
-            store,
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    DiffViewModel(machineId, GitDiffRequest(target.dir, target.path, target.hash, staged), relay) as T
-            },
-        )[DiffViewModel::class.java]
+    val vm = rememberPanelViewModel(machineId, target.dir, target.path, target.hash, staged) {
+        DiffViewModel(machineId, GitDiffRequest(target.dir, target.path, target.hash, staged), relay)
     }
     val state by vm.state.collectAsStateWithLifecycle()
     DiffMorphPanel(

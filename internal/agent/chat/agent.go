@@ -2,7 +2,8 @@ package chat
 
 import (
 	"context"
-	"sort"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -138,23 +139,13 @@ func (h *Handler) allAgentItems(ctx context.Context, sessionID, agentID string) 
 // an in-flight open of this client for this subagent.
 func (h *Handler) leaveAgent(client, key, subID string) {
 	h.mu.Lock()
-	if subID == "" {
-		for a := range h.opening {
-			if a.kind == openAgentChat && a.client == client && a.id == key {
-				a.canceled = true
-				a.cancel()
-			}
-		}
-	}
+	h.cancelOpen(openAgentChat, client, key, subID)
 	var stop *agentChat
 	if c := h.agents[key]; c != nil {
 		c.mu.Lock()
-		if cur, ok := c.clients[client]; ok && (subID == "" || cur == subID) {
-			delete(c.clients, client)
-			if len(c.clients) == 0 {
-				delete(h.agents, key)
-				stop = c
-			}
+		if removeClient(c.clients, client, subID) {
+			delete(h.agents, key)
+			stop = c
 		}
 		c.mu.Unlock()
 	}
@@ -298,13 +289,7 @@ func (c *agentChat) pushState() {
 
 func (c *agentChat) pushAll(method protocol.Method, body any) {
 	c.mu.Lock()
-	clients := make([]string, 0, len(c.clients))
-	for cl := range c.clients {
-		clients = append(clients, cl)
-	}
+	clients := slices.Collect(maps.Keys(c.clients))
 	c.mu.Unlock()
-	sort.Strings(clients)
-	for _, cl := range clients {
-		_ = agent.PushEvent(c.h.opts.Push, cl, method, body)
-	}
+	c.h.pushAll(clients, method, body)
 }

@@ -2949,6 +2949,13 @@ svg.hs { display: none; flex: none; overflow: visible; }
 .kc-cache > .kc-busy, [data-kc-form].kc-working .kc-cache > .kc-count { opacity: 0; pointer-events: none; }
 [data-kc-form].kc-working .kc-cache > .kc-busy { opacity: 1; pointer-events: auto; }
 .wu-note.wu-clash { color: var(--c-acc); transition: color var(--d-m); }
+/* 第二十三轮：「账号」用正文色加粗，邮箱和套餐各套一个框、靠右排，圆角取这套内层圆角的一半、底色用这套的浅底，印版是直角实线框；账号和两个预热开关三行拉开，开关文字加粗。 */
+.wu-account .mk { color: var(--c-fg); font-size: 13.5px; font-weight: 600; }
+.wu-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.wu-tag { max-width: 100%; padding: 2px 8px; border-radius: calc(var(--u-ri) / 2); background: var(--u-well); box-shadow: inset 0 0 0 1px var(--u-bdr); font-size: 13px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-look="plate"] .wu-tag { background: none; box-shadow: inset 0 0 0 1.5px var(--c-fg); font-weight: 600; }
+.wu-account .meta-row, .wu-row { padding: 10px 0; }
+.wu-row > span { font-weight: 600; }
 /* 第二十二轮：浮墨里工作中的圈换成正文色提高对比度，整圈淡淡画满，亮的一段一直绕圈走，表示 Claude 正在工作、缓存一直在续；其余三套不带这段。 */
 .kc-run { opacity: 0; stroke-dasharray: 24 76; transition: opacity var(--d-m); }
 :root[data-look="ink"] .kc-bar .kc-run { animation: ink-kc-run calc(1.6s * var(--slow)) linear infinite; }
@@ -2994,9 +3001,8 @@ svg.hs { display: none; flex: none; overflow: visible; }
       </div>
     </div>
     <div>
-      <h2>第二十二轮</h2>
+      <h2>第二十三轮</h2>
       <div class="rrow">
-        <button class="rbtn" id="rv-work">让 Claude 工作或停下</button>
         <button class="rbtn" id="rv-both">两台都开着预热</button>
       </div>
     </div>
@@ -5718,23 +5724,6 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function endTimedKeep() {
       RC.sessions.forEach(function (s) { if (s.keep && s.keep.until && s.keep.until <= cacheNow()) keepOff(s, "时长到了"); });
     }
-    // 第二十二轮：审阅栏让开着的聊天页里 Claude 开始或停下工作，看顶栏的圈在画满和倒计时之间过渡。
-    A.demoWork = function (ctx) {
-      var top = ctx.stack.top();
-      var s = top && top.classList.contains("chat") ? K.session(RC, top.dataset.s) : null;
-      if (!s) { ctx.toast("先打开一个会话的聊天页"); return; }
-      if (s.state === "stop") { ctx.toast("会话已停止，先发一条消息唤醒"); return; }
-      if (s.state === "need") { ctx.toast("先处理待确认"); return; }
-      var ws = top.querySelector(".work-sec"), work = s.state !== "work";
-      s.state = work ? "work" : "idle";
-      s.detail = work ? "正在跑 go test ./..." : "";
-      if (work) s.startedAt = Date.now();
-      else { s.agents = null; s.time = "刚刚"; }
-      if (ws) ws.classList.toggle("on", work);
-      A.cacheActivity(s);
-      ctx.refresh(false);
-      ctx.toast(work ? "Claude 开始工作" : "这轮回复结束");
-    };
     var cacheTimer;
     A.startCacheClock = function () {
       clearTimeout(cacheTimer);
@@ -5812,7 +5801,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     // 第二十一轮：预热按账号保存，另一台只能查看开关和结果。
     A.accountHTML = function (m) {
       if (!m.account) return "";
-      return '<div class="wu-account"><div class="meta-row"><span class="mk">账号</span><span class="mv">' + esc(m.account.email + " · " + m.account.plan) + '</span></div></div>';
+      return '<div class="wu-account"><div class="meta-row"><span class="mk">账号</span><span class="mv wu-tags"><span class="wu-tag">' + esc(m.account.email) + '</span><span class="wu-tag">' + esc(m.account.plan) + '</span></span></div></div>';
     };
     // 第二十二轮：同一账号两台都开着时，w.both 按目标机分别记开关；另一台就是 both 里不是 m 的那台。
     function warmPeer(m, w) {
@@ -5831,7 +5820,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       if (!m.account) return "";
       var w = RC.warm[m.account.id], sw = warmSwitches(m, w);
       return '<div class="wu-form" data-wu="' + m.id + '">' +
-        [["weekly", "周额度刷新后预热"], ["five", "5 小时窗口到期就续上"]].map(function (pair) {
+        [["weekly", "每周重置时预热"], ["five", "5 小时到期时续上"]].map(function (pair) {
           return '<label class="meta-row wu-row' + (warmAway(m, w) ? " wu-away" : "") + '"><span>' + pair[1] + '</span>' +
             '<button type="button" class="toggle' + (sw[pair[0]] ? " on" : "") + '" role="switch" aria-checked="' + !!sw[pair[0]] + '" data-wu-key="' + pair[0] + '"></button></label>';
         }).join("") + '<div class="f-note wu-note' + (warmPeer(m, w) ? " wu-clash" : "") + '"><span class="kc-value">' + esc(warmNote(m, w)) + '</span></div></div>';
@@ -9491,12 +9480,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   }
 
   /* ---------- 审阅栏 ---------- */
-  var R22_ITEMS = [
-    "功能改叫「缓存自动续期」：聊天页顶栏的圈点开是「缓存自动续期」面板；5 分钟缓存的会话点了提示「5 分钟缓存的会话不能自动续期」",
-    "Claude 工作中，聊天页顶栏也留着这个圈：画满一圈、不写分钟数，开着自动续期时照样带箭头，点开照样能设；浮墨里圈换成正文色，亮的一段一直绕圈走，表示正在工作；面板第一行写「工作中，回复结束后开始倒计时」，下面只写上次结果和到点关的时刻",
-    "打开「修复重连」看工作中的样子；或者打开任一会话点「让 Claude 工作或停下」，看分钟数淡出、圈补满，停下后「60」淡入",
-    "会话列表不变：工作中的行照旧不显示倒计时；会话停止中顶栏也不显示",
-    "切到工作室 Mac mini 或 MacBook Pro，点「两台都开着预热」，再打开额度与用量，浮墨在状态面板里：本机开关亮着、能关，下面用提醒色写「在 X 上也开着，只能留一台」；点没开的那个开关提示「已在 X 开着」；本机全关后回到只显示另一台开关的样子"
+  var R23_ITEMS = [
+    "打开额度与用量：素卡、清玻、印版点首页的用量，浮墨点顶栏中间打开状态面板",
+    "「账号」改成正文色加粗；邮箱和套餐分开，各套一个框，靠右和开关对齐：素卡、浮墨、清玻是浅底小圆角，印版是直角实线框",
+    "账号和两个预热开关三行之间拉开；开关文字精简成「每周重置时预热」「5 小时到期时续上」，加粗",
+    "切到工作室 Mac mini 或 MacBook Pro 点「两台都开着预热」，看变淡的开关行和下面的提醒色说明"
   ];
   var LOOK_INFO = {
     tile: { name: "素卡", acc: "主题色", lead: "暖灰底上的白色大圆角块，打开就是这台目标机的概览和会话。" },
@@ -9525,7 +9513,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       pnavBtn.textContent = S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏";
     }
     byId("rv-slow").classList.toggle("on", K.slow > 1);
-    byId("rv-list").innerHTML = R22_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
+    byId("rv-list").innerHTML = R23_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
   }
 
   function goSettings() {
@@ -9661,7 +9649,6 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       drawReview();
       api.toast(S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏");
     }
-    else if (t.id === "rv-work") A.demoWork(api);
     else if (t.id === "rv-both") A.warmBoth(api);
     else if (t.id === "rv-slow") { K.setSlow(K.slow === 1); drawReview(); }
     else if (t.id === "rv-reset") {

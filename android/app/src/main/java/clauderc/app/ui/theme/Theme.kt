@@ -65,20 +65,14 @@ fun palette(
     dark: Boolean,
     accent: Color? = null,
     plateInk: PlateInk = PlateInk.Black,
-): ClaudercColors = when (style) {
-    UiStyle.Plate -> platePalette(plateInk, dark)
-    UiStyle.Clear -> {
-        val base = if (dark) ClearDarkColors else ClearLightColors
-        if (accent == null) base else base.copy(accent = accent, onAccent = onAccent(accent), lane2 = accent)
+): ClaudercColors {
+    val base = when (style) {
+        UiStyle.Plate -> return platePalette(plateInk, dark)
+        UiStyle.Clear -> if (dark) ClearDarkColors else ClearLightColors
+        UiStyle.Tile -> if (dark) TileDarkColors else TileLightColors
+        UiStyle.Ink -> if (dark) InkDarkColors else InkLightColors
     }
-    UiStyle.Tile -> {
-        val base = if (dark) TileDarkColors else TileLightColors
-        if (accent == null) base else base.copy(accent = accent, onAccent = onAccent(accent), lane2 = accent)
-    }
-    UiStyle.Ink -> {
-        val base = if (dark) InkDarkColors else InkLightColors
-        if (accent == null) base else base.copy(accent = accent, onAccent = onAccent(accent), lane2 = accent)
-    }
+    return if (accent == null) base else base.copy(accent = accent, onAccent = onAccent(accent), lane2 = accent)
 }
 
 private fun platePalette(ink: PlateInk, dark: Boolean): ClaudercColors {
@@ -145,23 +139,14 @@ fun ClaudercTheme(
     val c = palette(style, darkTheme, accent, plateInk)
     val sizes = ClaudercFontSizes()
     val spacing = ClaudercSpacing()
-    val scheme = if (darkTheme) {
-        darkColorScheme(
-            primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.fg,
-            surface = c.bg, onSurface = c.fg, onSurfaceVariant = c.fg2, surfaceContainerLow = c.sheet,
-            surfaceContainer = c.surface, surfaceContainerHigh = c.sheet, outline = c.surface2,
-            outlineVariant = c.line, error = c.danger, scrim = c.scrim,
-            inverseSurface = c.inverse, inverseOnSurface = c.onInverse,
-        )
-    } else {
-        lightColorScheme(
-            primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.fg,
-            surface = c.bg, onSurface = c.fg, onSurfaceVariant = c.fg2, surfaceContainerLow = c.sheet,
-            surfaceContainer = c.surface, surfaceContainerHigh = c.sheet, outline = c.surface2,
-            outlineVariant = c.line, error = c.danger, scrim = c.scrim,
-            inverseSurface = c.inverse, inverseOnSurface = c.onInverse,
-        )
-    }
+    val base = if (darkTheme) darkColorScheme(primary = c.accent) else lightColorScheme(primary = c.accent)
+    val scheme = base.copy(
+        onPrimary = c.onAccent, background = c.bg, onBackground = c.fg,
+        surface = c.bg, onSurface = c.fg, onSurfaceVariant = c.fg2, surfaceContainerLow = c.sheet,
+        surfaceContainer = c.surface, surfaceContainerHigh = c.sheet, outline = c.surface2,
+        outlineVariant = c.line, error = c.danger, scrim = c.scrim,
+        inverseSurface = c.inverse, inverseOnSurface = c.onInverse,
+    )
     val loops = remember { LoopClock() }
     LaunchedEffect(loops) { loops.run() }
     CompositionLocalProvider(

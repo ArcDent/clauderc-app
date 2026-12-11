@@ -58,6 +58,7 @@ import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,7 +120,6 @@ class UpdateTest {
 
         override fun installedVersionCode(): Long = versionCode
         override fun canRequestPackageInstalls(): Boolean = canInstall
-        override fun archiveVersionCode(file: File): Long? = file.readText().toLongOrNull()
         override fun openUnknownSourcesSettings(): Boolean { settingsOpened++; return true }
         override fun openApkInstaller(apkFile: File): Boolean {
             beforeInstall(apkFile)
@@ -229,13 +229,19 @@ class UpdateTest {
         assertEquals("clauderc-android", req.headers["User-Agent"])
     }
 
+    private suspend fun UpdateController.awaitIdleWithToast(toasts: List<String>): UpdateState = withTimeout(5_000) {
+        // The toast callback runs after Idle and does not emit another state.
+        while (toasts.isEmpty()) delay(10)
+        state.first { it.phase == UpdatePhase.Idle }
+    }
+
     @Test fun sameVersionShowsAlreadyLatestToast() = runBlocking {
         server.enqueue(MockResponse.Builder().code(200).body(releaseJson("v1.3.7")).build())
-        val toasts = mutableListOf<String>()
+        val toasts = CopyOnWriteArrayList<String>()
         val c = controller(host = FakeHost(versionCode = 1030799L), toasts = toasts)
 
         c.check()
-        val s = c.awaitState { it.phase == UpdatePhase.Idle && toasts.isNotEmpty() }
+        val s = c.awaitIdleWithToast(toasts)
 
         assertNull(s.release)
         assertNull(s.banner)
@@ -245,11 +251,11 @@ class UpdateTest {
     @Test fun newerPrereleaseAndHigherTestBuildShowNewerThanReleaseToast() = runBlocking {
         for (installed in listOf(1040001L, 9999999L)) {
             server.enqueue(MockResponse.Builder().code(200).body(releaseJson("v1.3.7")).build())
-            val toasts = mutableListOf<String>()
+            val toasts = CopyOnWriteArrayList<String>()
             val c = controller(host = FakeHost(versionCode = installed), toasts = toasts)
 
             c.check()
-            c.awaitState { it.phase == UpdatePhase.Idle && toasts.isNotEmpty() }
+            c.awaitIdleWithToast(toasts)
             assertEquals(listOf("已装的版本比最新正式版还新"), toasts)
         }
     }
@@ -918,7 +924,7 @@ class UpdateTest {
             c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
             val failed = c.awaitState { it.banner != null }
             assertEquals(UpdatePhase.Available, failed.phase)
-            assertEquals(UpdateBanner("取不到校验清单", UpdateBannerAction.RetryVerify), failed.banner)
+            assertEquals(UpdateBanner("取不到校验清单", UpdateBannerAction.Retry), failed.banner)
             val file = updatesDir.walk().single { it.isFile && it.extension == "apk" && it !in host.installedApks }
             assertTrue(file.readBytes().contentEquals(apkBytes))
             assertTrue(host.installedApks.isEmpty())
@@ -956,7 +962,7 @@ class UpdateTest {
         c.check()
         c.awaitState { it.phase == UpdatePhase.Available }
         c.download()
-        assertEquals(UpdateBannerAction.RetryVerify, c.awaitState { it.banner != null }.banner?.action)
+        assertEquals(UpdateBannerAction.Retry, c.awaitState { it.banner != null }.banner?.action)
         c.cleanUpOnStart()
         val old = updatesDir.walk().single { it.extension == "apk" }
 
@@ -1224,7 +1230,7 @@ class UpdateTest {
             server.enqueue(MockResponse.Builder().code(code).addHeader("retry-after", "61").build())
             c.check(); c.awaitState { it.phase == UpdatePhase.Available }; c.download()
             val failed = c.awaitState { it.banner != null }
-            assertEquals(UpdateBanner("GitHub 暂时限流，约 2 分钟后再试", UpdateBannerAction.RetryVerify), failed.banner)
+            assertEquals(UpdateBanner("GitHub 暂时限流，约 2 分钟后再试", UpdateBannerAction.Retry), failed.banner)
             val file = updatesDir.walk().single { it.extension == "apk" }
             assertTrue(file.readBytes().contentEquals(apkBytes))
             repeat(3) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }

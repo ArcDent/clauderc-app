@@ -22,7 +22,6 @@ import clauderc.app.testing.machine
 import clauderc.app.testing.profileNames
 import clauderc.app.testing.sampleSessions
 import clauderc.app.ui.components.WarmupUiState
-import clauderc.app.ui.components.accountDisplay
 import clauderc.app.ui.components.warmupNote
 import java.time.Instant
 import java.time.ZoneOffset
@@ -416,11 +415,9 @@ class WarmupTest {
         assertEquals("在 工作室 Mac mini 上开着", warmupNote(state.peerMachineName, state.last, z))
     }
 
-    @Test fun accountDisplayAndWarmupNoteFormatEveryCase() {
+    @Test fun warmupNoteFormatsEveryCase() {
         val z = ZoneOffset.UTC
         val at = Instant.parse("2026-12-08T22:41:00Z")
-        assertEquals("lin@example.com · Max 5x", accountDisplay(account1))
-        assertEquals("lin@example.com", accountDisplay(Account("acc-1", "lin@example.com")))
 
         assertEquals("", warmupNote(null, null, z))
         assertEquals("在 工作室 Mac mini 上开着", warmupNote("工作室 Mac mini", null, z))

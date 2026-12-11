@@ -23,7 +23,6 @@ import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.BarTitle
 import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.GlassNavBar
-import clauderc.app.ui.components.Hero
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.NavTab
 import clauderc.app.ui.components.PillButton
@@ -48,7 +47,8 @@ class ThemeRenderTest {
             ClaudercTheme(darkTheme = dark, style = style, plateInk = plateInk, plateNav = plateNav) {
                 Column(Modifier.fillMaxSize().background(Clauderc.colors.bg).testTag("root")) {
                     AppBar(title = { BarTitle("clauderc 协议") })
-                    Hero("会话") { StatusGlyph(Glyph.On); androidx.compose.material3.Text("relay.example.com") }
+                    StatusGlyph(Glyph.On)
+                    androidx.compose.material3.Text("relay.example.com")
                     StatusGlyph(Glyph.Need)
                     StatusGlyph(Glyph.Work)
                     StatusGlyph(Glyph.Idle)

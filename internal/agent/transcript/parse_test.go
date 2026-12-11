@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,6 +29,11 @@ func parseFile(t *testing.T, path string) *transcript.Transcript {
 		t.Fatal(err)
 	}
 	return tr
+}
+
+func allItems(tr *transcript.Transcript) []transcript.Item {
+	items, _ := tr.Page(0, math.MaxInt)
+	return items
 }
 
 // want describes one expected item of testdata/session.jsonl.
@@ -62,7 +69,7 @@ func TestParseSample(t *testing.T) {
 		{kind: protocol.ItemTool, text: "读取 README.md", tool: "Read", result: "1\t# proj\n2\thello"},
 		{kind: protocol.ItemTool, text: "mcp__gsearch__search", tool: "mcp__gsearch__search", result: "no results"},
 	}
-	items := tr.Items()
+	items := allItems(tr)
 	if len(items) != len(wants) {
 		for i, it := range items {
 			t.Logf("%d: %s %q", i, it.Kind, it.Text)
@@ -162,7 +169,7 @@ func TestParseQueuedMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := tr.Items()
+	items := allItems(tr)
 	last := items[len(items)-1]
 	if last.Kind != protocol.ItemUser || !last.Queued || last.Text != "第二条消息：只回复 SECOND" || last.Seq != 16 {
 		t.Fatalf("last item before the formal entry = %+v, want queued user seq 16", last)
@@ -182,7 +189,7 @@ func TestParseInterrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		got = append(got, string(it.Kind)+":"+it.Text)
 	}
 	want := []string{"user:继续用这个 开做吧", "interrupted:", "interrupted:", "user:那边已经改完了"}
@@ -206,12 +213,21 @@ func TestParseQueueRemoved(t *testing.T) {
 		`{"type":"queue-operation","operation":"remove","content":"第四条"}`,
 		`{"type":"user","message":{"role":"user","content":"第五条"}}`,
 	}
-	tr, err := transcript.Parse(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := transcript.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendTo(t, path, strings.Join(lines, "\n")+"\n")
+	items, err := f.Poll()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, it := range tr.Items() {
+	for _, it := range items {
 		s := fmt.Sprintf("%d %s %s", it.Seq, it.Kind, it.Text)
 		if it.Queued {
 			s += " queued"
@@ -245,7 +261,7 @@ func TestParseQueueAbsorbed(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		if it.Kind == protocol.ItemTool {
 			continue
 		}
@@ -277,7 +293,7 @@ func TestParseSkillAndLocalCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		s := fmt.Sprintf("%d %s %s", it.Seq, it.Kind, it.Text)
 		if c := it.Command; c != nil {
 			s += fmt.Sprintf(" name=%s args=%s out=%q", c.Name, c.Args, c.Output)
@@ -310,7 +326,7 @@ func jsonString(s string) string {
 // notices returns "title|text" for every notice item.
 func notices(tr *transcript.Transcript) []string {
 	var out []string
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		if it.Kind == protocol.ItemNotice {
 			out = append(out, it.Title+"|"+it.Text)
 		}
@@ -320,7 +336,7 @@ func notices(tr *transcript.Transcript) []string {
 
 func userTexts(tr *transcript.Transcript) []string {
 	var out []string
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		if it.Kind == protocol.ItemUser {
 			out = append(out, it.Text)
 		}
@@ -550,7 +566,7 @@ func TestParsePeerMessage(t *testing.T) {
 			if got := notices(tr); len(got) != 0 {
 				t.Fatalf("notices %q, want none", got)
 			}
-			items := tr.Items()
+			items := allItems(tr)
 			if len(items) != 1 || items[0].Kind != protocol.ItemUser || items[0].Text != text || items[0].Queued {
 				t.Fatalf("items %+v, want the delivered user message", items)
 			}
@@ -566,7 +582,7 @@ func TestParseBashCommand(t *testing.T) {
 		`{"type":"user","message":{"role":"user","content":"<bash-stdout>\u001b[2mOn branch main\u001b[22m</bash-stdout><bash-stderr></bash-stderr>"}}`,
 	}
 	tr := parseLines(t, lines...)
-	items := tr.Items()
+	items := allItems(tr)
 	if len(items) != 1 {
 		t.Fatalf("got %d items, want 1", len(items))
 	}
@@ -584,7 +600,7 @@ func TestParseBashCommand(t *testing.T) {
 	t.Run("one record", func(t *testing.T) {
 		line := `{"type":"user","message":{"role":"user","content":"<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout>"}}`
 		tr := parseLines(t, line)
-		items := tr.Items()
+		items := allItems(tr)
 		if len(items) != 1 || items[0].Command == nil || items[0].Command.Args != "ls" || items[0].Command.Output != "a.txt" {
 			t.Fatalf("items %+v, want one command ls with output", items)
 		}
@@ -596,14 +612,14 @@ func TestParseBashCommand(t *testing.T) {
 		const content = `"<bash-input>pwd</bash-input><bash-stdout>/tmp</bash-stdout><bash-stderr></bash-stderr>"`
 		enqueue := `{"type":"queue-operation","operation":"enqueue","content":` + content + `}`
 		tr := parseLines(t, enqueue)
-		items := tr.Items()
+		items := allItems(tr)
 		if len(items) != 1 || items[0].Kind != transcript.ItemCommand || items[0].Command == nil || items[0].Command.Args != "pwd" || items[0].Command.Output != "/tmp" || !items[0].Queued {
 			t.Fatalf("items %+v, want one queued command pwd with output", items)
 		}
 		tr = parseLines(t, enqueue,
 			`{"type":"queue-operation","operation":"dequeue"}`,
 			`{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":`+content+`}}`)
-		items = tr.Items()
+		items = allItems(tr)
 		if len(items) != 1 || items[0].Command == nil || items[0].Command.Args != "pwd" || items[0].Queued {
 			t.Fatalf("items %+v, want the one command, no longer queued", items)
 		}
@@ -616,7 +632,7 @@ func TestParseBashCommand(t *testing.T) {
 			`{"type":"user","message":{"role":"user","content":"<bash-input>true</bash-input>"}}`,
 			`{"type":"user","message":{"role":"user","content":"<bash-stdout></bash-stdout><bash-stderr></bash-stderr>"}}`,
 			`{"type":"user","message":{"role":"user","content":"<local-command-stdout>stale</local-command-stdout>"}}`)
-		items := tr.Items()
+		items := allItems(tr)
 		if len(items) != 1 || items[0].Command == nil || items[0].Command.Args != "true" || items[0].Command.Output != "" {
 			t.Fatalf("items %+v, want ! true without output", items)
 		}

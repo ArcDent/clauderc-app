@@ -777,13 +777,16 @@ class InkTransitionTest {
         var dirFilter by mutableStateOf<String?>(null)
         compose.setContent {
             ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                SessionsScreen(
-                    state = state,
-                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                    dirFilter = dirFilter,
-                    onSelectDirFilter = { dirFilter = it },
-                    initialInkTab = InkListTab.All,
-                )
+                // In the app the root drawer host paints the page background under the sessions list.
+                Box(Modifier.fillMaxSize().background(bg)) {
+                    SessionsScreen(
+                        state = state,
+                        onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                        dirFilter = dirFilter,
+                        onSelectDirFilter = { dirFilter = it },
+                        initialInkTab = InkListTab.All,
+                    )
+                }
             }
         }
         compose.waitForIdle()
@@ -976,7 +979,8 @@ class InkTransitionTest {
         compose.setContent {
             ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
                 when (page) {
-                    0 -> SessionsScreen(sessState, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = InkListTab.All)
+                    // In the app the root drawer host paints the page background under the sessions list.
+                    0 -> Box(Modifier.fillMaxSize().background(bg)) { SessionsScreen(sessState, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = InkListTab.All) }
                     1 -> ChatScreen(chatState, ChatActions())
                     2 -> AgentScreen(agentState, AgentHeader("读代码", "Explore"), ChatActions())
                     3 -> TerminalScreen(termState, onBack = {}, onKey = {})

@@ -95,6 +95,9 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 
+/** Bottom space so the last row clears the floating nav bar (.screen.has-nav .content). */
+val NavClearance = 92.dp
+
 /** A session on an online machine currently waiting for the user's permission, answer or reply. */
 data class PendingEntry(
     val machineId: String,
@@ -291,25 +294,7 @@ fun InkHubSheet(
             fontSize = 13.sp,
             color = c.fg2,
         )
-        machines.forEach { m ->
-            val list = sessions[m.id]?.sessions
-            val count = list?.size
-            val wait = list?.count(::needsYou) ?: 0
-            val sub = when {
-                !m.online -> "离线 · 最后在线 ${TimeText.clock(m.lastSeenAt)}"
-                count == null -> if (m.claudeVersion.isNotEmpty()) "在线 · claude ${m.claudeVersion}" else "在线"
-                wait > 0 -> "在线 · $count 个会话 · $wait 个待确认"
-                else -> "在线 · $count 个会话"
-            }
-            MenuItem(
-                text = m.name,
-                onClick = { dismissThen { onSelectMachine(m) } },
-                icon = Symbols.Computer,
-                supporting = sub,
-                checked = m.id == currentMachineId,
-                muted = !m.online,
-            )
-        }
+        MachineSwitcherItems(machines, sessions, currentMachineId) { m -> dismissThen { onSelectMachine(m) } }
         // Dashed circle + 「添加目标机」 matching demo.html .pm .dashed
         Row(
             Modifier
@@ -528,7 +513,12 @@ fun MachineSwitcherSheet(
 ) {
     ClaudercSheet(onDismiss = onDismiss) {
         SheetHead("目标机")
-        MachineSwitcherItems(machines, sessions, currentMachineId, onDismiss, onSelectMachine, onPair)
+        MachineSwitcherItems(machines, sessions, currentMachineId) { m -> onDismiss(); onSelectMachine(m) }
+        MenuItem(
+            text = "配对新的目标机",
+            onClick = { onDismiss(); onPair() },
+            icon = Symbols.QrCodeScanner,
+        )
         Spacer(Modifier.height(Clauderc.spacing.sp2))
     }
 }
@@ -538,9 +528,7 @@ private fun MachineSwitcherItems(
     machines: List<Machine>,
     sessions: Map<String, SessionList>,
     currentMachineId: String?,
-    onDismiss: () -> Unit,
     onSelectMachine: (Machine) -> Unit,
-    onPair: () -> Unit,
 ) {
     machines.forEach { m ->
         val list = sessions[m.id]?.sessions
@@ -554,18 +542,13 @@ private fun MachineSwitcherItems(
         }
         MenuItem(
             text = m.name,
-            onClick = { onDismiss(); onSelectMachine(m) },
+            onClick = { onSelectMachine(m) },
             icon = Symbols.Computer,
             supporting = sub,
             checked = m.id == currentMachineId,
             muted = !m.online,
         )
     }
-    MenuItem(
-        text = "配对新的目标机",
-        onClick = { onDismiss(); onPair() },
-        icon = Symbols.QrCodeScanner,
-    )
 }
 
 /**

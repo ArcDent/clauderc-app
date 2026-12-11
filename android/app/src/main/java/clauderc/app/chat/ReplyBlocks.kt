@@ -106,7 +106,6 @@ import clauderc.app.ui.theme.pressProgress
 import androidx.compose.ui.graphics.lerp
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.pressShrink
-import clauderc.app.ui.theme.styled
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -662,7 +661,7 @@ private fun CopyCodeButton(code: String) {
             .semantics { contentDescription = "复制代码" },
         contentAlignment = Alignment.Center,
     ) {
-        swap.Icons(Symbols.ContentCopy.styled, tint, iconSize = 17.dp, tickSize = 18.dp)
+        swap.Icons(Symbols.ContentCopy, tint, iconSize = 17.dp, tickSize = 18.dp)
     }
 }
 

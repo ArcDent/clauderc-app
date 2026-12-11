@@ -85,9 +85,6 @@ import clauderc.app.git.GitScreen
 import clauderc.app.git.GitTab
 import clauderc.app.git.GitUiState
 import clauderc.app.git.Loadable
-import clauderc.app.machines.MachineRow
-import clauderc.app.machines.MachinesScreen
-import clauderc.app.machines.MachinesUiState
 import clauderc.app.net.ConnectionState
 import clauderc.app.net.RelayLink
 import clauderc.app.pair.PairScreen
@@ -318,7 +315,7 @@ class ScreensTest {
                             onSelect = {},
                             hazeState = null,
                             pendingCount = 2,
-                            onPendingOrb = if (look == UiStyle.Ink) ({}) else null,
+                            onPendingOrbAt = if (look == UiStyle.Ink) ({ _ -> }) else null,
                         )
                     }
                 }
@@ -386,16 +383,6 @@ class ScreensTest {
         compose.mainClock.autoAdvance = false
         shot("01-pair") { PairScreen(PairUiState.Scanning, {}, {}, scanner = { _, _ -> }) }
         shot("02-pair-expired") { PairScreen(PairUiState.Expired, {}, {}, scanner = { _, _ -> }) }
-        val machines = MachinesUiState(
-            listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
-            listOf(
-                MachineRow(machine("m-1", "工作室 Mac mini"), 6, 2),
-                MachineRow(machine("m-2", "MacBook Pro"), 2, 0),
-                MachineRow(machine("m-3", "dev-linux", online = false, lastSeen = T0.minusSeconds(36_000)), null, 0),
-            ),
-        )
-        shot("03-machines", nav = 0) { MachinesScreen(machines, {}, {}) }
-        shot("03-machines-dark", isDark = true, nav = 0) { MachinesScreen(machines, {}, {}) }
         val sessions = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(sampleSessions, mapOf("api.anthropic.com" to "官方")), usage = sampleUsage())
         shot("04-sessions", nav = 0) { SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}) }
         val expired = sessions.copy(usage = sampleUsage().copy(stale = UsageStale.Expired, fetchedAt = Instant.now().minusSeconds(5_400)))
@@ -735,8 +722,8 @@ class ScreensTest {
         for ((tail, isDark, s) in styleVariants) {
             shot("17-sessions-draft$tail", isDark, nav = 0, look = s, fresh = true) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}) }
             shot("17-chat-draft$tail", isDark, look = s, fresh = true) { ChatScreen(chat, ChatActions()) }
-            shot("18-trust-sheet$tail", isDark, look = s, fresh = true, open = {}) { CreateSessionScreen(create, {}, {}, {}, {}, {}, {}, {}) }
-            shot("18-trust-busy$tail", isDark, look = s, fresh = true, open = {}) { CreateSessionScreen(create.copy(trusting = true), {}, {}, {}, {}, {}, {}, {}) }
+            shot("18-trust-sheet$tail", isDark, look = s, fresh = true, open = {}) { CreateSessionScreen(create, {}, {}, {}, {}, {}, {}) }
+            shot("18-trust-busy$tail", isDark, look = s, fresh = true, open = {}) { CreateSessionScreen(create.copy(trusting = true), {}, {}, {}, {}, {}, {}) }
         }
     }
 
@@ -1293,14 +1280,6 @@ class ScreensTest {
     /** Each style's pages in light and dark, the same ones the demo shows (design/ui-mockup/demo.html). */
     @Test fun stylePages() {
         compose.mainClock.autoAdvance = false
-        val machines = MachinesUiState(
-            listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
-            listOf(
-                MachineRow(machine("m-1", "工作室 Mac mini"), 6, 2),
-                MachineRow(machine("m-2", "MacBook Pro"), 2, 0),
-                MachineRow(machine("m-3", "dev-linux", online = false, lastSeen = T0.minusSeconds(36_000)), null, 0),
-            ),
-        )
         val sessions = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(sampleSessions, mapOf("api.anthropic.com" to "官方")), usage = sampleUsage())
         val items = listOf(
             ChatItem(1, ItemKind.USER, text = "给 internal/protocol 加上消息信封的编解码，版本号不是 1 时返回错误。"),
@@ -1370,7 +1349,14 @@ class ScreensTest {
                 shot("$name-02b-drawer-dark", isDark = true, nav = 0, look = s, fresh = true, open = {
                     compose.onNodeWithTag("inkDrawerButton").performClick()
                 }) {
-                    SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending)
+                    var open by remember { mutableStateOf(false) }
+                    InkDrawerPages(
+                        open = open, machine = sessions.machine, dirs = sessions.groups.orEmpty().flatMap { it.dirs }.distinctBy { it.cwd },
+                        totalSessions = sampleSessions.sessions.size, selection = remember { Selection() }, nav = androidx.navigation.compose.rememberNavController(),
+                        onScanPairAt = {}, onClose = { open = false },
+                    ) { _, _ ->
+                        SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending, onOpenDrawer = { open = true })
+                    }
                 }
                 shot("$name-02c-hub-morph-dark", isDark = true, nav = 0, look = s, fresh = true, open = {}) {
                     SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending)
@@ -1443,11 +1429,11 @@ class ScreensTest {
                 shot("$name-03b-chat-other$tail", isDark, look = s, fresh = true, open = {
                     compose.onNodeWithText("其他").performClick()
                 }) { ChatScreen(chat.copy(pending = question), ChatActions()) }
-                shot("$name-04d-create-form$tail", isDark, look = s) { CreateSessionScreen(createForm, {}, {}, {}, {}, {}, {}, {}) }
+                shot("$name-04d-create-form$tail", isDark, look = s) { CreateSessionScreen(createForm, {}, {}, {}, {}, {}, {}) }
             }
-            shot("$name-04-create$tail", isDark, look = s) { CreateSessionScreen(create, {}, {}, {}, {}, {}, {}, {}) }
-            shot("$name-04b-create-custom$tail", isDark, look = s) { CreateSessionScreen(createCustom, {}, {}, {}, {}, {}, {}, {}) }
-            shot("$name-04c-create-note$tail", isDark, look = s) { CreateSessionScreen(createNote, {}, {}, {}, {}, {}, {}, {}) }
+            shot("$name-04-create$tail", isDark, look = s) { CreateSessionScreen(create, {}, {}, {}, {}, {}, {}) }
+            shot("$name-04b-create-custom$tail", isDark, look = s) { CreateSessionScreen(createCustom, {}, {}, {}, {}, {}, {}) }
+            shot("$name-04c-create-note$tail", isDark, look = s) { CreateSessionScreen(createNote, {}, {}, {}, {}, {}, {}) }
             shot("$name-05-git$tail", isDark, nav = 1, look = s) { GitScreen(git, GitActions(), pendingCount = 2) }
             shot("$name-06-status$tail", isDark, nav = 1, look = s) { GitScreen(git.copy(tab = GitTab.Status, busySession = "clauderc 协议"), GitActions(), pendingCount = 2) }
             if (!isDark || s == UiStyle.Ink) {
@@ -1744,6 +1730,22 @@ class ScreensTest {
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
                 SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays, initialInkTab = allTab)
+            }
+        }
+        shot(
+            "r23-usage-clear", isDark = false, nav = 0, look = UiStyle.Clear, fresh = true,
+            open = { compose.onNodeWithTag("clearUsageGrid").performClick() },
+        ) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
+            }
+        }
+        shot(
+            "r23-usage-plate", isDark = false, nav = 0, look = UiStyle.Plate, fresh = true,
+            open = { compose.onNodeWithTag("plateUsageBlock").performClick() },
+        ) {
+            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
             }
         }
         val expiredWarnChat = chatState.copy(cache = SessionCache(now.minusSeconds(10 * minute), CacheTtl.OneHour))

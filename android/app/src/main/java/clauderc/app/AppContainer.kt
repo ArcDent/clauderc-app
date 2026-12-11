@@ -59,11 +59,6 @@ class Selection {
         }
     }
 
-    fun openSessions(machineId: String) {
-        selectMachine(machineId)
-        tab.value = MainTab.Sessions
-    }
-
     /** Picks a directory from 浮墨's drawer and switches to 会话 in one step; a specific directory lands on 「全部」. */
     fun openSessionDir(dir: String?) {
         sessionDir.value = dir
@@ -83,8 +78,7 @@ class Selection {
      * The machine shown by the 会话 and git tabs: the fixed choice if it still exists in [machines],
      * otherwise the first online machine.
      */
-    fun effectiveMachine(machines: List<Machine>?): String? {
-        val current = machineId.value
+    fun effectiveMachine(machines: List<Machine>?, current: String? = machineId.value): String? {
         if (current != null && (machines == null || machines.any { it.id == current })) return current
         return machines?.firstOrNull { it.online }?.id
     }

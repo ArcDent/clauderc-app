@@ -15,7 +15,7 @@ func toolsByID(t *testing.T) (map[string]*protocol.ToolCall, []byte) {
 	tr := parseFile(t, "testdata/tools.jsonl")
 	byID := map[string]*protocol.ToolCall{}
 	var items []protocol.ChatItem
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		items = append(items, it.ChatItem)
 		if it.Tool != nil {
 			byID[it.Tool.ToolUseID] = it.Tool
@@ -108,7 +108,7 @@ func TestStructuredSkipsSharedRecord(t *testing.T) {
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/a"}},{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/b"}}]}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1\ta"},{"type":"tool_result","tool_use_id":"t2","content":"1\tb"}]},"toolUseResult":{"type":"text","file":{"numLines":1}}}`,
 	)
-	for _, it := range tr.Items() {
+	for _, it := range allItems(tr) {
 		if it.Tool != nil && it.Tool.Result != nil && it.Tool.Result.Lines != 0 {
 			t.Errorf("%s got lines %d from a shared record", it.Tool.ToolUseID, it.Tool.Result.Lines)
 		}

@@ -228,7 +228,7 @@ class MotionTest {
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
                 CreateSessionScreen(
-                    state, onClose = {}, onSubmit = {}, onDir = {}, onPickDir = {},
+                    state, onClose = {}, onSubmit = {}, onDir = {},
                     onShowAllDirs = { state = state.copy(showAllDirs = true) }, onName = {}, onPrompt = {},
                 )
             }

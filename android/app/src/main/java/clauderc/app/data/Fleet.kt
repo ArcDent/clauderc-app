@@ -83,17 +83,18 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
             _machines.value = merged
             val known = merged.mapTo(HashSet()) { it.id }
             sessionRevs.keys.retainAll(known)
-            for (m in merged) {
-                val prev = prevById[m.id]
-                val connChanged = m.connId != null && prev?.connId != null && m.connId != prev.connId
-                if (!m.online || (prev != null && !prev.online && m.online) || connChanged) {
-                    sessionRevs.remove(m.id)
-                }
-            }
+            for (m in merged) resetSessionRevLocked(m, prevById[m.id])
             _sessions.update { cur -> cur.filterKeys { it in known } }
             merged
         }
         machines.filter { it.online }.forEach { m -> scope.launch { refresh(m.id) } }
+    }
+
+    private fun resetSessionRevLocked(m: Machine, prev: Machine?) {
+        val connChanged = m.connId != null && prev?.connId != null && m.connId != prev.connId
+        if (!m.online || (prev != null && !prev.online && m.online) || connChanged) {
+            sessionRevs.remove(m.id)
+        }
     }
 
     private fun onEvent(env: Envelope) {
@@ -106,10 +107,7 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
                     arrived?.add(m)
                     _machinesFailed.value = false
                     _machines.update { it.orEmpty().updated(m) }
-                    val connChanged = m.connId != null && prev?.connId != null && m.connId != prev.connId
-                    if (!m.online || (prev != null && !prev.online && m.online) || connChanged) {
-                        sessionRevs.remove(m.id)
-                    }
+                    resetSessionRevLocked(m, prev)
                 }
                 // A machine that comes back lost its subscriptions together with its connection.
                 if (m.online) scope.launch { refresh(m.id) }

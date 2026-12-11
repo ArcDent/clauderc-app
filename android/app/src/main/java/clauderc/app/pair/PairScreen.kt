@@ -92,7 +92,6 @@ fun PairScreen(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val failed = state !is PairUiState.Scanning && state !is PairUiState.Pairing && state !is PairUiState.Paired && state !is PairUiState.Known
     // The camera opens once the page has slid in: opening it during the slide made the page stutter.
     var cameraReady by remember { mutableStateOf(false) }
     val cameraDelay = Clauderc.motion.durM.toLong()
@@ -140,7 +139,7 @@ fun PairScreen(
             darkPressAlpha = 0.22f,
         )
         AnimatedVisibility(
-            visible = failed,
+            visible = state.failed,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = Motion.panelIn,
             exit = Motion.panelOut,
@@ -170,7 +169,6 @@ fun PairMorphPanel(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val failed = state !is PairUiState.Scanning && state !is PairUiState.Pairing && state !is PairUiState.Paired && state !is PairUiState.Known
     var cameraReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(320)
@@ -213,7 +211,7 @@ fun PairMorphPanel(
                     }
                 }
             }
-            if (!failed) {
+            if (!state.failed) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(sp.sp2),
                     verticalAlignment = Alignment.CenterVertically,
@@ -248,16 +246,24 @@ private fun FailureInline(state: PairUiState, onRescan: () -> Unit) {
     ) {
         Text(title, color = c.fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            buildAnnotatedString {
-                body.forEachIndexed { i, part ->
-                    if (i % 2 == 1) withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)) { append(part) } else append(part)
-                }
-            },
+            failureBody(body),
             color = c.fg2,
             fontSize = Clauderc.fontSizes.label,
             lineHeight = 1.55.em,
         )
         PillButton("重新扫描", onClick = onRescan, style = PillStyle.Ink, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+    }
+}
+
+private val PairUiState.failed: Boolean
+    get() = this !is PairUiState.Scanning && this !is PairUiState.Pairing && this !is PairUiState.Paired && this !is PairUiState.Known
+
+@Composable
+private fun failureBody(body: List<String>) = buildAnnotatedString {
+    val c = Clauderc.colors
+    // Odd parts are addresses, shown in mono.
+    body.forEachIndexed { i, part ->
+        if (i % 2 == 1) withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)) { append(part) } else append(part)
     }
 }
 
@@ -275,15 +281,7 @@ private fun failureCopy(state: PairUiState): Pair<String, List<String>> = when (
 private fun FailureSheet(state: PairUiState, onRescan: () -> Unit) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val (title, body) = when (state) {
-        PairUiState.Expired -> "二维码已过期" to listOf("生成已超过 5 分钟，在目标机上重新生成一个。")
-        PairUiState.Used -> "二维码无效" to listOf("它可能已经被用过，每个二维码只能用一次。")
-        PairUiState.Redeemed -> "二维码已经用过" to listOf("请在目标机上重新生成一个。")
-        is PairUiState.Insecure -> "地址没有加密" to listOf("二维码里的地址是 ", state.address, "。\n只能连接 ", "https://", " 或 ", "wss://", " 地址。")
-        PairUiState.RateLimited -> "尝试太频繁" to listOf("1 分钟内失败次数过多，稍后再扫。")
-        is PairUiState.Failed -> "配对失败" to listOf(state.message)
-        else -> "" to emptyList()
-    }
+    val (title, body) = failureCopy(state)
     Column(
         Modifier
             .fillMaxWidth()
@@ -295,12 +293,7 @@ private fun FailureSheet(state: PairUiState, onRescan: () -> Unit) {
     ) {
         Text(title, color = c.fg, fontSize = Clauderc.fontSizes.headline)
         Text(
-            buildAnnotatedString {
-                // Odd parts are addresses, shown in mono.
-                body.forEachIndexed { i, part ->
-                    if (i % 2 == 1) withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)) { append(part) } else append(part)
-                }
-            },
+            failureBody(body),
             color = c.fg2,
             fontSize = Clauderc.fontSizes.label,
             lineHeight = 1.65.em,

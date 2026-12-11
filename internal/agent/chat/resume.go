@@ -224,24 +224,6 @@ var (
 	errNoReset    = &opError{protocol.CodeInvalidParams, "读不到这次限额的重置时间"}
 )
 
-// lockAutoResume serializes chat.autoResume per session so an earlier edit
-// waiting on usage.get cannot re-enable auto-resume after a later turn-off.
-func (h *Handler) lockAutoResume(ctx context.Context, id string) (func(), error) {
-	h.mu.Lock()
-	ch := h.autoResuming[id]
-	if ch == nil {
-		ch = make(chan struct{}, 1)
-		h.autoResuming[id] = ch
-	}
-	h.mu.Unlock()
-	select {
-	case ch <- struct{}{}:
-		return func() { <-ch }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
 // autoResume serves chat.autoResume.
 func (h *Handler) autoResume(ctx context.Context, req protocol.Envelope) protocol.Envelope {
 	var body protocol.ChatAutoResumeRequest
@@ -252,7 +234,7 @@ func (h *Handler) autoResume(ctx context.Context, req protocol.Envelope) protoco
 	if err != nil {
 		return failWith(req, err)
 	}
-	unlock, err := h.lockAutoResume(ctx, target.ID)
+	unlock, err := h.lockSession(ctx, h.autoResuming, target.ID)
 	if err != nil {
 		return failWith(req, err)
 	}

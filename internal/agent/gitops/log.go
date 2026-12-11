@@ -3,6 +3,7 @@ package gitops
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,9 +106,9 @@ func layout(commits []protocol.Commit) {
 	var lanes []string // lanes[i] is the hash lane i leads to, "" when free
 	for i := range commits {
 		c := &commits[i]
-		lane := index(lanes, c.Hash)
+		lane := slices.Index(lanes, c.Hash)
 		if lane < 0 {
-			lane = index(lanes, "")
+			lane = slices.Index(lanes, "")
 			if lane < 0 {
 				lane = len(lanes)
 				lanes = append(lanes, "")
@@ -122,7 +123,7 @@ func layout(commits []protocol.Commit) {
 		}
 		lanes[lane] = ""
 		for k, p := range c.Parents {
-			to := index(lanes, p)
+			to := slices.Index(lanes, p)
 			switch {
 			case to > lane && k == 0:
 				// Pull the line already waiting for p over into this lane,
@@ -139,7 +140,7 @@ func layout(commits []protocol.Commit) {
 				to = lane
 				lanes[lane] = p
 			default:
-				to = index(lanes, "")
+				to = slices.Index(lanes, "")
 				if to < 0 {
 					to = len(lanes)
 					lanes = append(lanes, "")
@@ -156,13 +157,4 @@ func layout(commits []protocol.Commit) {
 			return ea.From < eb.From || ea.From == eb.From && ea.To < eb.To
 		})
 	}
-}
-
-func index(lanes []string, hash string) int {
-	for i, h := range lanes {
-		if h == hash {
-			return i
-		}
-	}
-	return -1
 }

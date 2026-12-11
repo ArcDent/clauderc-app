@@ -27,9 +27,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.Fleet
 import clauderc.app.data.UiStyle
 import clauderc.app.machines.PendingEntry
-import clauderc.app.machines.MachineRow
-import clauderc.app.machines.MachinesScreen
-import clauderc.app.machines.MachinesUiState
 import clauderc.app.net.RelayLink
 import clauderc.app.net.ConnectionState
 import clauderc.app.net.RemoteException
@@ -65,47 +62,11 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
-/** Tasks 12.1, 12.2 and 12.4: what the machine and session pages show and do. */
+/** What the session pages show and do. */
 @RunWith(AndroidJUnit4::class)
 class ListScreensTest {
     @get:Rule val compose = createComposeRule()
     @get:Rule val tmp = TemporaryFolder()
-
-    private val opened = mutableListOf<String>()
-
-    private fun machines() {
-        compose.setContent {
-            ClaudercTheme(darkTheme = false) {
-                MachinesScreen(
-                    MachinesUiState(
-                        relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
-                        rows = listOf(
-                            MachineRow(machine("m-1", "工作室 Mac mini"), sessions = 6, pending = 2),
-                            MachineRow(machine("m-2", "dev-linux", online = false), sessions = null, pending = 0),
-                        ),
-                    ),
-                    onOpen = { opened += it },
-                    onAdd = {},
-                )
-            }
-        }
-    }
-
-    @Test fun machinesShowOnlineCountsAndOfflineLastSeen() {
-        machines()
-        compose.onNodeWithText("relay.example.com").assertIsDisplayed()
-        compose.onNodeWithText("6 个会话 · 2 个等你").assertIsDisplayed()
-        compose.onNode(hasText("离线 · 最后在线", substring = true)).assertIsDisplayed()
-        compose.onNodeWithText("工作室 Mac mini").performClick()
-        assertEquals(listOf("m-1"), opened)
-    }
-
-    @Test fun tappingAnOfflineMachineOnlyShowsAHint() {
-        machines()
-        compose.onNodeWithText("dev-linux").performClick()
-        compose.onNodeWithText("dev-linux 已离线，联网后才能查看会话").assertIsDisplayed()
-        assertTrue(opened.isEmpty())
-    }
 
     private var refreshes = 0
     private val stopped = mutableListOf<Session>()
@@ -214,7 +175,7 @@ class ListScreensTest {
                         badFields = setOf(CreateField.Dir),
                         note = FormNote("目标机上没有这个目录", 1),
                     ),
-                    onClose = {}, onSubmit = {}, onDir = {}, onPickDir = { picked += it },
+                    onClose = {}, onSubmit = {}, onDir = { picked += it },
                     onShowAllDirs = {}, onName = {}, onPrompt = {},
                 )
             }
@@ -232,7 +193,7 @@ class ListScreensTest {
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
                 CreateSessionScreen(
-                    state, onClose = {}, onSubmit = {}, onDir = {}, onPickDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
+                    state, onClose = {}, onSubmit = {}, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
                     onPreset = { state = state.copy(preset = it) }, onToggleKey = { state = state.copy(keyShown = !state.keyShown) },
                 )
             }
@@ -253,7 +214,7 @@ class ListScreensTest {
             ClaudercTheme(darkTheme = false) {
                 CreateSessionScreen(
                     state = CreateUiState(),
-                    onClose = {}, onSubmit = {}, onDir = {}, onPickDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
+                    onClose = {}, onSubmit = {}, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
                 )
             }
         }
@@ -327,7 +288,7 @@ class ListScreensTest {
                 ClaudercTheme(darkTheme = false) {
                     val state by vm.state.collectAsState()
                     CreateSessionScreen(
-                        state, {}, vm::submit, vm::setDir, vm::pickDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+                        state, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
                         onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
                     )
                 }
@@ -414,39 +375,6 @@ class ListScreensTest {
                 store.clear()
                 scope.cancel()
             }
-        }
-    }
-
-    @Test fun firstMachineListFailureOffersRetryImmediately() {
-        val relay = FakeRelay()
-        var fail = true
-        relay.on(Method.MACHINES_LIST) {
-            if (fail) throw RemoteException(ErrorCode.INTERNAL, "failed")
-            ProtocolJson.encodeToJsonElement(
-                MachinesListResponse.serializer(),
-                MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))),
-            )
-        }
-        relay.respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
-        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
-        val links = kotlinx.coroutines.flow.MutableStateFlow(listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)))
-        try {
-            val fleet = Fleet(relay, scope)
-            val vm = clauderc.app.machines.MachinesViewModel(fleet, links)
-            compose.setContent {
-                val s by vm.state.collectAsState()
-                ClaudercTheme(darkTheme = false) {
-                    MachinesScreen(s, onOpen = {}, onAdd = {}, onRetry = vm::retry)
-                }
-            }
-            compose.waitForIdle()
-            compose.onNodeWithText("读不到目标机列表").assertIsDisplayed()
-            fail = false
-            compose.onNodeWithText("重试").performClick()
-            compose.waitForIdle()
-            compose.onNodeWithText("工作室 Mac mini").assertIsDisplayed()
-        } finally {
-            scope.cancel()
         }
     }
 
@@ -663,18 +591,25 @@ class ListScreensTest {
     }
 
     @Test fun inkDrawerFiltersDirectoriesAndOffersScanOrb() {
-        var pickedDir by mutableStateOf<String?>(null)
+        val selection = clauderc.app.Selection()
+        var open by mutableStateOf(false)
         var paired = 0
         val groups = groupSessions(sampleSessions, emptyMap())
         compose.setContent {
             ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                SessionsScreen(
-                    state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groups),
-                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                    dirFilter = pickedDir,
-                    onSelectDirFilter = { pickedDir = it },
-                    onPair = { paired++ },
-                )
+                val machine = machine("m-1", "工作室 Mac mini")
+                clauderc.app.InkDrawerPages(
+                    open = open, machine = machine, dirs = dirGroups(sampleSessions.sessions), totalSessions = sampleSessions.sessions.size,
+                    selection = selection, nav = androidx.navigation.compose.rememberNavController(),
+                    onScanPairAt = { paired++; open = false }, onClose = { open = false },
+                ) { _, _ ->
+                    SessionsScreen(
+                        state = SessionsUiState(machine, groups),
+                        onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                        dirFilter = selection.sessionDir.collectAsState().value, initialInkTab = selection.sessionTab.collectAsState().value,
+                        onOpenDrawer = { open = true },
+                    )
+                }
             }
         }
         compose.waitForIdle()
@@ -691,7 +626,7 @@ class ListScreensTest {
         compose.onNodeWithText("全部目录").assertIsDisplayed()
         compose.onNode(hasText(firstDir.title) and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("inkDrawer"))).performClick()
         compose.waitForIdle()
-        assertEquals(firstDir.cwd, pickedDir)
+        assertEquals(firstDir.cwd, selection.sessionDir.value)
     }
 
     @Test fun changingStylesOnlyAppliesTheRememberedDirectoryInInk() {

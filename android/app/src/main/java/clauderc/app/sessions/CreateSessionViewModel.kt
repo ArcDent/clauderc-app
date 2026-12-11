@@ -163,7 +163,6 @@ class CreateSessionViewModel(
     }
 
     fun setDir(text: String) = edit { it.copy(dir = text, badFields = it.badFields - CreateField.Dir) }
-    fun pickDir(dir: String) = setDir(dir)
     fun showAllDirs() = _state.update { it.copy(showAllDirs = true) }
     fun setName(text: String) = _state.update { it.copy(name = text) }
     fun setPrompt(text: String) = _state.update { it.copy(prompt = text) }

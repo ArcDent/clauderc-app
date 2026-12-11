@@ -92,7 +92,6 @@ import clauderc.app.ui.theme.Lift
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.page
-import clauderc.app.ui.theme.styled
 import kotlinx.coroutines.delay
 
 /** Shows /Users/me/x and /home/me/x as ~/x; requests always carry the full path. */
@@ -126,7 +125,6 @@ fun CreateSessionMorphPanel(
     onClose: () -> Unit,
     onSubmit: () -> Unit,
     onDir: (String) -> Unit,
-    onPickDir: (String) -> Unit,
     onShowAllDirs: () -> Unit,
     onName: (String) -> Unit,
     onPrompt: (String) -> Unit,
@@ -188,7 +186,6 @@ fun CreateSessionMorphPanel(
                     state = state,
                     compact = true,
                     onDir = onDir,
-                    onPickDir = onPickDir,
                     onShowAllDirs = onShowAllDirs,
                     onName = onName,
                     onPrompt = onPrompt,
@@ -222,7 +219,6 @@ fun CreateSessionScreen(
     onClose: () -> Unit,
     onSubmit: () -> Unit,
     onDir: (String) -> Unit,
-    onPickDir: (String) -> Unit,
     onShowAllDirs: () -> Unit,
     onName: (String) -> Unit,
     onPrompt: (String) -> Unit,
@@ -247,7 +243,6 @@ fun CreateSessionScreen(
                 state = state,
                 compact = false,
                 onDir = onDir,
-                onPickDir = onPickDir,
                 onShowAllDirs = onShowAllDirs,
                 onName = onName,
                 onPrompt = onPrompt,
@@ -269,7 +264,6 @@ private fun CreateSessionFields(
     state: CreateUiState,
     compact: Boolean,
     onDir: (String) -> Unit,
-    onPickDir: (String) -> Unit,
     onShowAllDirs: () -> Unit,
     onName: (String) -> Unit,
     onPrompt: (String) -> Unit,
@@ -309,10 +303,10 @@ private fun CreateSessionFields(
                     UnderlineField(state.dir, onDir, mono = true, error = CreateField.Dir in state.badFields, placeholder = "/path/to/project")
                     Column(Modifier.testTag("dirs")) {
                         val head = state.recent.take(5)
-                        head.forEach { DirRow(it, it == state.dir.trim(), onPickDir) }
+                        head.forEach { DirRow(it, it == state.dir.trim(), onDir) }
                         // 「全部 N 个」 grows the rest in with the lift rule instead of popping them in.
                         Lift(visible = state.showAllDirs) {
-                            Column { state.recent.drop(head.size).forEach { DirRow(it, it == state.dir.trim(), onPickDir) } }
+                            Column { state.recent.drop(head.size).forEach { DirRow(it, it == state.dir.trim(), onDir) } }
                         }
                         Lift(visible = !state.showAllDirs && state.recent.size > head.size) {
                             Text(
@@ -400,7 +394,7 @@ private fun ModelsField(state: CreateUiState, field: Modifier, onToggle: () -> U
             Text("模型", Modifier.weight(1f), fontSize = Clauderc.fontSizes.caption, color = c.fg2)
             Text(state.modelsSummary, fontSize = Clauderc.fontSizes.caption, color = c.fg3)
             val turn by animateFloatAsState(if (state.modelsOpen) 180f else 0f, Motion.enter(), label = "models")
-            Icon(Symbols.ExpandMore.styled, contentDescription = null, tint = c.fg3, modifier = Modifier.rotate(turn))
+            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.rotate(turn))
         }
         AnimatedVisibility(state.modelsOpen, enter = Motion.growIn, exit = Motion.growOut) {
             Column(Modifier.padding(top = sp.sp2, bottom = sp.sp1), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
@@ -570,7 +564,7 @@ private fun TrustSheet(
             horizontalArrangement = Arrangement.spacedBy(sp.sp3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Symbols.Folder.styled, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
+            Icon(Symbols.Folder, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
             Text(shortPath(dir), fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)
         }
         // .sheet .btns
@@ -587,8 +581,8 @@ private fun TrustSheet(
 }
 
 @Composable
-private fun DirRow(dir: String, checked: Boolean, onPickDir: (String) -> Unit) =
-    ChoiceRow(baseName(dir), shortPath(dir), checked, titleMono = false, subMono = true) { onPickDir(dir) }
+private fun DirRow(dir: String, checked: Boolean, onDir: (String) -> Unit) =
+    ChoiceRow(baseName(dir), shortPath(dir), checked, titleMono = false, subMono = true) { onDir(dir) }
 
 /** .recent row: a radio, a name and a small second line; the 「档位」 list writes plain words on that line. */
 @Composable

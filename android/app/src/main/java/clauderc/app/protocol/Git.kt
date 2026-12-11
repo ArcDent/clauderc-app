@@ -8,7 +8,6 @@ import kotlinx.serialization.Serializable
 
 /** Mirrors internal/protocol/git.go. */
 object GitLimits {
-    const val LOG_PAGE_SIZE = 100
     const val DIFF_COLLAPSE_LINES = 1000
 }
 

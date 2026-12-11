@@ -337,7 +337,7 @@ class DraftTest {
         compose.waitUntil(5_000) { has("切换模型") }
         compose.onNodeWithText("切换模型").performClick()
         compose.waitUntil(5_000) { runCatching { composerText() == "前面 " }.getOrDefault(false) }
-        assertEquals("前面 ", runBlocking { store.draft("m-1", "s-idle").first() })
+        assertEquals("前面 ", runBlocking { eventually { store.draft("m-1", "s-idle").first { it == "前面 " } } })
     }
 
     @Test fun aHandbackCompletingAfterNavigationAppendsInTheNewComposerOnlyOnce() {
