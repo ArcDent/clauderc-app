@@ -86,6 +86,7 @@ import clauderc.app.ui.theme.ClaudercTheme
 import java.time.Instant
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -969,6 +970,114 @@ class KeepAliveScreenTest {
                 "Tile working ring should stay static (${tileFirst.width}x${tileFirst.height} vs ${tileSecond.width}x${tileSecond.height})",
                 tileFirst.sameAs(tileSecond),
             )
+        } finally {
+            Settings.Global.putFloat(resolver, setting, previous)
+        }
+    }
+
+    @Test fun inkWorkingCacheArrowRidesTheSpinningArcEnd() {
+        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
+        val setting = Settings.Global.ANIMATOR_DURATION_SCALE
+        val previous = Settings.Global.getFloat(resolver, setting, 1f)
+        val now = Instant.parse("2026-12-08T10:00:00Z")
+        val clock = CacheClock(now.toEpochMilli(), now.toEpochMilli())
+        val cache = SessionCache(now.plusSeconds(60 * 60), CacheTtl.OneHour, keepAlive = KeepAlive(KeepAliveMode.Always, 5))
+        var style by mutableStateOf(UiStyle.Ink)
+        var dark by mutableStateOf(true)
+        var working by mutableStateOf(true)
+        var version by mutableStateOf(0)
+        var fg = Color.Unspecified
+        val scale = 4f
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(scale)) {
+                key(version) {
+                    ClaudercTheme(darkTheme = dark, style = style) {
+                        fg = Clauderc.colors.fg
+                        CacheBarButton(cache = cache, clock = clock, onClick = {}, working = working)
+                    }
+                }
+            }
+        }
+        fun nearFg(c: Color): Boolean =
+            abs(c.red - fg.red) < 0.05f && abs(c.green - fg.green) < 0.05f && abs(c.blue - fg.blue) < 0.05f
+        fun gap(a: Double, b: Double): Double {
+            val d = abs(a - b).mod(360.0)
+            return minOf(d, 360.0 - d)
+        }
+        // Degrees clockwise from 12 o'clock, every 2°, where the pixel [radius] dp from the ring centre is ink-bright.
+        fun bright(radius: Float): Set<Int> {
+            val px = compose.onNodeWithTag("chatCacheButton").captureToImage().toPixelMap()
+            val cx = px.width / 2f
+            val cy = px.height / 2f
+            return (0 until 360 step 2).filter { deg ->
+                val a = Math.toRadians(deg - 90.0)
+                val x = (cx + radius * scale * cos(a)).roundToInt().coerceIn(0, px.width - 1)
+                val y = (cy + radius * scale * sin(a)).roundToInt().coerceIn(0, px.height - 1)
+                nearFg(px[x, y])
+            }.toSet()
+        }
+        // The arrowhead pokes out past the ring stroke (radius 10.5, 1dp each side); its outer part centres about 2.5° behind the point it marks.
+        fun arrowAt(): Double {
+            val out = bright(12.3f)
+            assertTrue("no arrowhead outside the ring", out.isNotEmpty())
+            val mean = Math.toDegrees(atan2(out.sumOf { sin(Math.toRadians(it.toDouble())) }, out.sumOf { cos(Math.toRadians(it.toDouble())) })).mod(360.0)
+            out.forEach { assertTrue("second arrowhead at $it° besides the one at $mean°: ${out.sorted()}", gap(it.toDouble(), mean) < 12.0) }
+            return mean + 2.5
+        }
+        // The spinning arc's trailing end; the arrowhead only covers its clockwise end.
+        fun arcTail(): Int {
+            val ring = bright(10.5f)
+            val tails = ring.filter { (it - 2).mod(360) !in ring }
+            assertEquals("expected one bright arc on the dimmed ring, got $ring", 1, tails.size)
+            return tails.single()
+        }
+        fun assertRides(at: String): Double {
+            val head = arcTail() + 360.0 * 0.24
+            val arrow = arrowAt()
+            assertTrue("$at: arrowhead at $arrow° should sit on the arc's clockwise end at ${head.mod(360.0)}°", gap(arrow, head) < 8.0)
+            return arrow
+        }
+        fun shot() = compose.onNodeWithTag("chatCacheButton").captureToImage().asAndroidBitmap()
+
+        try {
+            Settings.Global.putFloat(resolver, setting, 1f)
+            compose.mainClock.advanceTimeBy(400)
+            val first = assertRides("at 400ms")
+            compose.mainClock.advanceTimeBy(400)
+            val second = assertRides("at 800ms")
+            assertTrue("arrowhead should travel a quarter turn in 400ms: $first° -> $second°", gap(second, first + 90.0) < 12.0)
+
+            // Once the reply ends the riding arrowhead fades out and the 12 o'clock one comes back, then nothing moves.
+            compose.runOnUiThread { working = false }
+            compose.mainClock.advanceTimeBy(600)
+            assertTrue("arrowhead should be back at 12 o'clock", gap(arrowAt(), 0.0) < 8.0)
+            val settled = shot()
+            compose.mainClock.advanceTimeBy(400)
+            assertTrue("settled ring should stay still", settled.sameAs(shot()))
+
+            // Reduced motion keeps the arrowhead at 12 o'clock while working.
+            Settings.Global.putFloat(resolver, setting, 0f)
+            compose.runOnUiThread {
+                working = true
+                version++
+            }
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeBy(100)
+            assertTrue("reduced motion should keep the arrowhead at 12 o'clock", gap(arrowAt(), 0.0) < 8.0)
+
+            // Other styles do not spin, so the arrowhead stays at 12 o'clock.
+            Settings.Global.putFloat(resolver, setting, 1f)
+            compose.runOnUiThread {
+                style = UiStyle.Tile
+                dark = false
+                version++
+            }
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.mainClock.advanceTimeBy(600)
+            assertTrue("Tile working ring should keep the arrowhead at 12 o'clock", gap(arrowAt(), 0.0) < 8.0)
         } finally {
             Settings.Global.putFloat(resolver, setting, previous)
         }

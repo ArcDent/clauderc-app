@@ -2958,15 +2958,21 @@ svg.hs { display: none; flex: none; overflow: visible; }
 .wu-row > span { font-weight: 600; }
 /* 第二十二轮：浮墨里工作中的圈换成正文色提高对比度，整圈淡淡画满，亮的一段一直绕圈走，表示 Claude 正在工作、缓存一直在续；其余三套不带这段。 */
 .kc-run { opacity: 0; stroke-dasharray: 24 76; transition: opacity var(--d-m); }
-:root[data-look="ink"] .kc-bar .kc-run { animation: ink-kc-run calc(1.6s * var(--slow)) linear infinite; }
 :root[data-look="ink"] .kc-bar.kc-work { color: var(--c-fg); }
 :root[data-look="ink"] .kc-bar.kc-work .kc-arc { opacity: .3; }
 :root[data-look="ink"] .kc-bar.kc-work .kc-run { opacity: 1; }
-@keyframes ink-kc-run { to { stroke-dashoffset: -100; } }
+/* 第二十四轮：亮弧不再用 CSS 动画，由脚本逐帧摆位，亮弧顺时针那一头另画一支箭头跟着转；进工作中时 12 点那支淡出、前端那支淡入，停下反过来。 */
+.kc-head-a { display: none; }
+:root[data-look="ink"] .kc-bar .kc-head-a { display: inline; opacity: 0; transform: none; }
+:root[data-look="ink"] .kc-bar .kc-head { transition: opacity var(--d-m), transform var(--d-m) var(--ease); }
+:root[data-look="ink"] .kc-bar.kc-work.kc-on .kc-head-a { opacity: 1; }
+:root[data-look="ink"] .kc-bar.kc-work .kc-head:not(.kc-head-a) { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   .kc-pulse .kc-head, .kc-in, .kc-old { animation-duration: 0s; }
-  :root[data-look="ink"] .kc-bar .kc-run { animation: none; opacity: 0; }
+  :root[data-look="ink"] .kc-bar .kc-run { opacity: 0; }
   :root[data-look="ink"] .kc-bar.kc-work .kc-arc { opacity: 1; }
+  :root[data-look="ink"] .kc-bar .kc-head-a { display: none; }
+  :root[data-look="ink"] .kc-bar.kc-work.kc-on .kc-head:not(.kc-head-a) { opacity: 1; }
 }
 </style>
 </head>
@@ -3001,9 +3007,9 @@ svg.hs { display: none; flex: none; overflow: visible; }
       </div>
     </div>
     <div>
-      <h2>第二十三轮</h2>
+      <h2>第二十四轮</h2>
       <div class="rrow">
-        <button class="rbtn" id="rv-both">两台都开着预热</button>
+        <button class="rbtn" id="rv-work">让 Claude 工作或停下</button>
       </div>
     </div>
     <div>
@@ -3090,6 +3096,8 @@ svg.hs { display: none; flex: none; overflow: visible; }
       } else if (id === "s3") {
         settings = { mode: "always", last: { at: now - 2 * minute, ok: false, why: "电脑输入框有字" } };
       } else if (id === "s16") settings = { mode: "always" };
+      // 第二十四轮：「修复重连」开着自动续期，进聊天页就能看到工作中的箭头。
+      else if (id === "s2") settings = { mode: "always" };
       withCache(session, id === "s9" ? null : id === "s22" ? "5m" : "1h", now - age * minute, settings);
     });
 
@@ -5667,7 +5675,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         : "M" + c + " " + top + "A" + r + " " + r + " 0 1 1 " + c + " " + side + "A" + r + " " + r + " 0 1 1 " + c + " " + top;
       var head = "M" + n(c - a * 0.6) + " " + n(top - a * 1.4) + "L" + n(c + a * 1.4) + " " + top + "L" + n(c - a * 0.6) + " " + n(top + a * 1.4) + "Z";
       return '<svg class="kc-glyph" viewBox="0 0 ' + box + " " + box + '" aria-hidden="true"><path class="kc-track" d="' + d + '"/>' +
-        '<path class="kc-arc" pathLength="100" d="' + d + '"/><path class="kc-run" pathLength="100" d="' + d + '"/><path class="kc-head" d="' + head + '"/></svg>';
+        '<path class="kc-arc" pathLength="100" d="' + d + '"/><path class="kc-run" pathLength="100" d="' + d + '"/><path class="kc-head" d="' + head + '"/>' +
+        (look === "ink" && big ? '<g class="kc-turn"><path class="kc-head kc-head-a" d="' + head + '"/></g>' : "") + "</svg>";
     }
     function cacheHTML(s, look, part) {
       if (!s.cache || (part === "row" && (s.stopping || s.state === "work"))) return "";
@@ -5717,6 +5726,39 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     };
     A.cacheActivity = function (s) {
       if (s.cache) { s.cache.expiresAt = cacheNow() + ttlMs(s); A.refreshCache(); }
+    };
+    // 第二十四轮：浮墨顶栏工作中的亮弧和前端那支箭头逐帧摆位。h 是亮弧前端走过的圈数，亮弧是它身后 24% 的一段，1.6 秒一圈。
+    var spinLaps = 0, spinLast = 0;
+    function drawSpin(now) {
+      requestAnimationFrame(drawSpin);
+      var dt = Math.min(100, now - (spinLast || now));
+      spinLast = now;
+      if (document.documentElement.dataset.look !== "ink") return;
+      spinLaps += dt / (1600 * K.slow);
+      var h = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : spinLaps;
+      phone.querySelectorAll(".kc-bar").forEach(function (btn) {
+        var c = btn.querySelector(".kc-glyph").viewBox.baseVal.width / 2, turn = btn.querySelector(".kc-turn");
+        btn.querySelector(".kc-run").style.strokeDashoffset = 24 - 100 * h;
+        if (turn) turn.setAttribute("transform", "rotate(" + 360 * h + " " + c + " " + c + ")");
+      });
+    }
+    requestAnimationFrame(drawSpin);
+    // 第二十四轮：审阅栏让开着的聊天页在工作中和停下之间切换，看箭头进出工作中的过渡。
+    A.demoWork = function (ctx) {
+      var top = ctx.stack.top();
+      var s = top && top.classList.contains("chat") ? K.session(RC, top.dataset.s) : null;
+      if (!s) { ctx.toast("先打开一个会话的聊天页"); return; }
+      if (s.state === "stop") { ctx.toast("会话已停止，先发一条消息唤醒"); return; }
+      if (s.state === "need") { ctx.toast("先处理待确认"); return; }
+      var ws = top.querySelector(".work-sec"), work = s.state !== "work";
+      s.state = work ? "work" : "idle";
+      s.detail = work ? "正在跑 go test ./..." : "";
+      if (work) s.startedAt = Date.now();
+      else { s.agents = null; s.time = "刚刚"; }
+      if (ws) ws.classList.toggle("on", work);
+      A.cacheActivity(s);
+      ctx.refresh(false);
+      ctx.toast(work ? "Claude 开始工作" : "这轮回复结束");
     };
     function keepOff(s, why) {
       s.keep.mode = "off"; s.keep.until = null; s.keep.off = why;
@@ -5855,21 +5897,6 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         w.on = w.weekly || w.five ? m.id : null;
         A.refreshWarm();
       });
-    };
-    // 第二十二轮：审阅栏让同一账号的两台都开着预热，看本机开关能关、新的开启被拦。
-    A.warmBoth = function (ctx) {
-      var m = K.machine(RC, S.machine);
-      var peer = m && m.account && RC.machines.filter(function (x) { return x.id !== m.id && x.account && x.account.id === m.account.id; })[0];
-      if (!peer) { ctx.toast("切到工作室 Mac mini 或 MacBook Pro 再试"); return; }
-      var w = RC.warm[m.account.id];
-      if (w.both) { ctx.toast("已经是两台都开着"); return; }
-      var sw = w.weekly || w.five ? { weekly: w.weekly, five: w.five } : { weekly: false, five: true };
-      w.both = {};
-      w.both[m.id] = { weekly: sw.weekly, five: sw.five };
-      w.both[peer.id] = { weekly: sw.weekly, five: sw.five };
-      w.on = m.id;
-      A.refreshWarm();
-      ctx.toast("两台都开着了，打开额度与用量看");
     };
 
     A.openUsageModal = function (ctx, m, fromEl) {
@@ -9480,11 +9507,10 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   }
 
   /* ---------- 审阅栏 ---------- */
-  var R23_ITEMS = [
-    "打开额度与用量：素卡、清玻、印版点首页的用量，浮墨点顶栏中间打开状态面板",
-    "「账号」改成正文色加粗；邮箱和套餐分开，各套一个框，靠右和开关对齐：素卡、浮墨、清玻是浅底小圆角，印版是直角实线框",
-    "账号和两个预热开关三行之间拉开；开关文字精简成「每周重置时预热」「5 小时到期时续上」，加粗",
-    "切到工作室 Mac mini 或 MacBook Pro 点「两台都开着预热」，看变淡的开关行和下面的提醒色说明"
+  var R24_ITEMS = [
+    "换到浮墨，打开「修复重连」：Claude 在工作、开着缓存自动续期，顶栏缓存圈的箭头长在绕圈那段亮弧的前端，跟着一起转",
+    "点「让 Claude 工作或停下」看进出工作中：进工作中时 12 点的箭头淡出、亮弧前端那支淡入，停下反过来",
+    "配「慢放 5 倍」看得更清楚；另外三套工作中不绕圈，箭头照旧在 12 点"
   ];
   var LOOK_INFO = {
     tile: { name: "素卡", acc: "主题色", lead: "暖灰底上的白色大圆角块，打开就是这台目标机的概览和会话。" },
@@ -9513,7 +9539,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       pnavBtn.textContent = S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏";
     }
     byId("rv-slow").classList.toggle("on", K.slow > 1);
-    byId("rv-list").innerHTML = R23_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
+    byId("rv-list").innerHTML = R24_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
   }
 
   function goSettings() {
@@ -9649,7 +9675,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       drawReview();
       api.toast(S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏");
     }
-    else if (t.id === "rv-both") A.warmBoth(api);
+    else if (t.id === "rv-work") A.demoWork(api);
     else if (t.id === "rv-slow") { K.setSlow(K.slow === 1); drawReview(); }
     else if (t.id === "rv-reset") {
       cancelFakeReply();

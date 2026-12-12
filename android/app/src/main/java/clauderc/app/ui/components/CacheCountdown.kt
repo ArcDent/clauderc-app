@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -81,6 +82,7 @@ import kotlinx.coroutines.delay
 const val DEFAULT_KEEP_ALIVE_LEAD_MINUTES = 5
 private const val MINUTE_MILLIS = 60_000L
 private const val INK_CACHE_RUN_MILLIS = 1_600
+private const val INK_CACHE_RUN_SHARE = 0.24f
 private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /** Supplies the current epoch milliseconds for cache countdowns; tests override it for deterministic clocks. */
@@ -292,7 +294,8 @@ fun CacheSwapText(
 /**
  * Prompt-cache ring (or square in 印版) from demo.html `glyphHTML`:
  * clockwise from 12 o'clock with only the trailing remaining segment drawn so the head always
- * ends at 12 o'clock, plus a triangular arrowhead while keep-alive is on.
+ * ends at 12 o'clock, plus a triangular arrowhead while keep-alive is on. While Claude works the 浮墨
+ * arc spins, carrying its own arrowhead at its clockwise end while the 12 o'clock one fades out.
  */
 @Composable
 fun CacheGlyph(
@@ -335,7 +338,7 @@ fun CacheGlyph(
     if (runActive) loopClock.Use()
     val headAlpha by animateFloatAsState(
         targetValue = if (face.keepAliveOn && !face.expired) 1f else 0f,
-        animationSpec = if (animated) tween(m.durS) else snap(),
+        animationSpec = if (animated) tween(if (ui == UiStyle.Ink && big) m.durM else m.durS) else snap(),
         label = "kcHeadAlpha",
     )
     val headScale by animateFloatAsState(
@@ -393,6 +396,7 @@ fun CacheGlyph(
     val join = if (plate) StrokeJoin.Miter else StrokeJoin.Round
 
     Canvas(modifier.size(boxDp)) {
+        val turn = if (runActive) loopClock.millis.mod(INK_CACHE_RUN_MILLIS) / INK_CACHE_RUN_MILLIS.toFloat() else 0f
         val box = if (big) 26f else 13f
         val u = size.minDimension / box
         val c = box / 2f * u
@@ -464,11 +468,10 @@ fun CacheGlyph(
                 }
             }
             if (runActive && runAlpha > 0.005f) {
-                val turn = loopClock.millis.mod(INK_CACHE_RUN_MILLIS) / INK_CACHE_RUN_MILLIS.toFloat()
                 drawArc(
                     color = tint.copy(alpha = tint.alpha * runAlpha),
                     startAngle = -90f + 360f * turn,
-                    sweepAngle = 360f * 0.24f,
+                    sweepAngle = 360f * INK_CACHE_RUN_SHARE,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
@@ -484,9 +487,20 @@ fun CacheGlyph(
                 lineTo(c - a * 0.6f, top + a * 1.4f)
                 close()
             }
-            val totalScale = headScale * pulse.value
-            scale(scaleX = totalScale, scaleY = totalScale, pivot = Offset(c, top)) {
-                drawPath(head, tint.copy(alpha = tint.alpha * headAlpha))
+            val ride = if (runActive) runAlpha else 0f
+            val restAlpha = headAlpha * (1f - ride)
+            if (restAlpha > 0.005f) {
+                val totalScale = headScale * pulse.value
+                scale(scaleX = totalScale, scaleY = totalScale, pivot = Offset(c, top)) {
+                    drawPath(head, tint.copy(alpha = tint.alpha * restAlpha))
+                }
+            }
+            if (headAlpha * ride > 0.005f) {
+                rotate(360f * (turn + INK_CACHE_RUN_SHARE), pivot = Offset(c, c)) {
+                    scale(scaleX = pulse.value, scaleY = pulse.value, pivot = Offset(c, top)) {
+                        drawPath(head, tint.copy(alpha = tint.alpha * headAlpha * ride))
+                    }
+                }
             }
         }
     }
