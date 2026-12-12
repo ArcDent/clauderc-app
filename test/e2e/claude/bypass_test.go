@@ -28,6 +28,7 @@ func TestCreateBypassDefault(t *testing.T) {
 		}
 	}
 	s := launchIn(t, "bypass_default", noMode)
+	saveSessionScreen(t, s, "attach", "mode-bypassPermissions-341")
 	open := protocol.ChatOpenRequest{SessionID: s.id}
 	var res protocol.ChatOpenResponse
 	s.x.must(t, protocol.MethodChatOpen, open, &res)

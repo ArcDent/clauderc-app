@@ -145,7 +145,7 @@ func TestRewindRowMatches(t *testing.T) {
 }
 
 func TestRewindQuote(t *testing.T) {
-	for name, want := range map[string]string{"rewind-options.txt": rewindTwo, "rewind-options-nocode.txt": "只回复 TWO", "rewind-list.txt": ""} {
+	for name, want := range map[string]string{"rewind-options.txt": rewindTwo, "rewind-options-nocode.txt": "只回复 TWO", "rewind-list.txt": "", "rewind-options-341.txt": rewindQuote341} {
 		if got := RewindQuote(screenOf(t, name)); got != want {
 			t.Errorf("%s: %q, want %q", name, got, want)
 		}
@@ -174,5 +174,72 @@ func TestParseRewind341(t *testing.T) {
 	l, ok = ParseRewindList(s)
 	if !ok || len(l.Rows) != 9 || l.Above != 6 || l.Below != 2 {
 		t.Fatalf("scrolled list = %+v, ok = %v", l, ok)
+	}
+}
+
+const rewindQuote341 = "请调用一次 AskUserQuestion 工具，questions 数组里放两个题：第一题多选（multiSelect 设为\n" +
+	"true）「你喜欢哪些水果？」选项依次只有 苹果、香蕉；第二题单选「你喜欢哪种颜色？」选项依次只有\n" +
+	"红、绿。拿到答案后只复述我的选择"
+
+func TestRewindQuoteMatches(t *testing.T) {
+	message := "请调用一次 AskUserQuestion 工具，questions 数组里放两个题：第一题多选（multiSelect 设为 true）「你喜欢哪些水果？」选项依次只有 苹果、香蕉；第二题单选「你喜欢哪种颜色？」选项依次只有 红、绿。拿到答案后只复述我的选择"
+	for _, c := range []struct {
+		quote, text string
+		want        bool
+	}{
+		{RewindQuote(screenOf(t, "rewind-options-341.txt")), message, true},
+		{rewindTwo, rewindTwo, true},
+		{"打开 ab.txt", "打开 a b.txt", false},
+		{"打开 a b.txt", "打开 ab.txt", false},
+		{"打开 \t ab.txt", "打开  ab.txt", true},
+		{"中\n文消息", "中文消息", true},
+		{"打开 a\nb.txt", "打开 ab.txt", true},
+		{"打开 a\nb…", "打开 ab.txt", true},
+		{"打开 ab…", "打开 a b.txt", false},
+		{"只回复 TWO", "只回复 TWO", true},
+		{"第一行\n第二行", "第一行 第二行", true},
+		{"第一行\n第二行", "第一行\n不同后文", false},
+		{"第一行\n第二行", "第一行 不同后文", false},
+		{"第一行", "第一行\n第二行", true},
+		{"第一", "第一行\n第二行", false},
+		{"把重连退避的上限改成…", "把重连退避的上限改成 60 秒，测试一起改", true},
+		{"继续", "继续写测试", false},
+		{"…", "随便什么", false},
+		{" \n\t", "随便什么", false},
+	} {
+		if got := RewindQuoteMatches(c.quote, c.text); got != c.want {
+			t.Errorf("RewindQuoteMatches(%q, %q) = %v, want %v", c.quote, c.text, got, c.want)
+		}
+	}
+}
+
+func TestRewindQuoteParagraphs(t *testing.T) {
+	screen := screenOf(t, "rewind-options-341.txt")
+	old := "  │ " + strings.ReplaceAll(rewindQuote341, "\n", "\n  │ ") + "\n  │ (27s ago)"
+	screen = strings.Replace(screen, old, "  │ 第一段 ab.txt\n  │\n  │ 最后一段 cd.txt\n  │ (27s ago)\n  │\n  │", 1)
+	quote := RewindQuote(screen)
+	const message = "第一段 ab.txt\n\n最后一段 cd.txt"
+	if quote != message {
+		t.Fatalf("quote = %q, want %q", quote, message)
+	}
+	if !RewindQuoteMatches(quote, message) {
+		t.Error("paragraph quote does not match its full message")
+	}
+	if RewindQuoteMatches(quote, "第一段 ab.txt\n\n最后一段 ef.txt") {
+		t.Error("paragraph quote matched a different last paragraph")
+	}
+}
+
+// Claude Code 2.1.341 cuts the quote at the message's first blank line.
+func TestRewindQuoteCutAtBlankLine341(t *testing.T) {
+	quote := RewindQuote(screenOf(t, "rewind-options-paragraphs-341.txt"))
+	if want := "第一行：只回复 TWO\n第二行：不要解释\n…"; quote != want {
+		t.Fatalf("quote = %q, want %q", quote, want)
+	}
+	if !RewindQuoteMatches(quote, "第一行：只回复 TWO\n第二行：不要解释\n\n第三段：谢谢") {
+		t.Error("cut quote does not match its message")
+	}
+	if RewindQuoteMatches(quote, "第一行：只回复 TWO\n第二行：别的\n\n第三段：谢谢") {
+		t.Error("cut quote matched a message with another second line")
 	}
 }

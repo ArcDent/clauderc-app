@@ -1,0 +1,22 @@
+❯ 先回复一句“我先找找。”，然后依次用 Glob 工具找 *.txt、用 Grep 工具搜 hello、用 Read 工具读 a.txt、用 Bash 运行 sleep
+  4，这几次调用之间不要说话，最后用一句话总结
+
+⏺ 我先找找。
+
+⏺ Searching for 3 patterns, reading 1 file, running 1 shell command · 2s…
+  ⎿  $ sleep 4 (3s)
+     (ctrl+b to run in background)
+
+
+
+
+
+
+
+
+✻ Orchestrating… (8s · ↓ 538 tokens)
+  ⎿  Tip: Name sessions with /rename to find them in /resume
+
+────
+❯ 
+────

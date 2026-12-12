@@ -58,7 +58,9 @@ func TestWarmupClaudeProcess(t *testing.T) {
 		return
 	}
 	if os.Getenv("CLAUDERC_WARMUP_CHILD") == "1" {
-		_ = os.WriteFile(filepath.Join(dir, "child.group"), []byte(strconv.Itoa(syscall.Getpgrp())), 0o600)
+		if alive, err := os.OpenFile(filepath.Join(dir, "child.alive"), os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			defer alive.Close()
+		}
 		_ = os.WriteFile(filepath.Join(dir, "child.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 		for {
 			_ = os.WriteFile(filepath.Join(dir, "heartbeat"), []byte(strconv.FormatInt(time.Now().UnixNano(), 10)), 0o600)
@@ -438,6 +440,17 @@ func TestWarmupTimeoutKillsProcessGroup(t *testing.T) {
 	}
 	t.Cleanup(func() { warmupDeadline = was })
 	f := newWarmupFixture(t)
+	path := filepath.Join(f.fakeDir, "child.alive")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// NewFile lets the explicitly nonblocking FIFO use read deadlines on Darwin.
+	fd, err := syscall.Open(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alive := os.NewFile(uintptr(fd), path)
+	defer alive.Close()
 	writeAccount(t, filepath.Join(f.fakeDir, "mode"), "hang")
 	f.h.Get(context.Background())
 	f.set(t, false, true)
@@ -465,20 +478,12 @@ func TestWarmupTimeoutKillsProcessGroup(t *testing.T) {
 	if last.Outcome != protocol.WarmupFailed || last.Failure != protocol.WarmupTimeout {
 		t.Fatalf("last = %+v", last)
 	}
-	// Read the saved group ID even if the OS has already reaped the child.
-	groupBytes, err := os.ReadFile(filepath.Join(f.fakeDir, "child.group"))
-	if err != nil {
+	if err := alive.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	group, err := strconv.Atoi(string(groupBytes))
-	if err != nil || group <= 0 {
-		t.Fatalf("invalid child process group %q", groupBytes)
-	}
-	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(-group, 0) != syscall.ESRCH; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatal("timeout left a child in the process group running")
-		}
+	if _, err := alive.Read(make([]byte, 1)); err != io.EOF {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatal("timeout left a child in the process group running")
 	}
 	if !strings.Contains(f.logs.text(), "warm-up failed") || !strings.Contains(f.logs.text(), "failure=timeout") {
 		t.Fatal("timeout log missing")

@@ -262,7 +262,7 @@ func (b inputRegion) empty() bool {
 	return b.closed && b.hidden == "" && strings.TrimSpace(b.body) == ""
 }
 
-var scrolledInput = regexp.MustCompile(`^─+ ↑ ([0-9]+) more ─+`)
+var scrolledInput = regexp.MustCompile(`(?i)^─+ ↑ ([0-9]+) more ─+`)
 
 func inputBox(screen string) (inputRegion, bool) {
 	lines := strings.Split(screen, "\n")

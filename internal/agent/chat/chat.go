@@ -1089,7 +1089,7 @@ func screenWorking(screen string) bool {
 		return true
 	}
 	box, _ := inputBox(screen)
-	return box.closed && strings.Contains(strings.Join(lines[box.bottom+1:], "\n"), "esc to interrupt")
+	return box.closed && strings.Contains(strings.ToLower(strings.Join(lines[box.bottom+1:], "\n")), "esc to interrupt")
 }
 
 // awayFromInput reports whether the session is off its input: no input

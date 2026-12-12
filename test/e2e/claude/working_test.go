@@ -81,6 +81,7 @@ func TestWorkingScreen(t *testing.T) {
 	// stale counts the samples in a row at which the chat still passed on a
 	// partial reply the transcript already had.
 	stale, maxStale := 0, 0
+	savedStatus := false
 	beforeWrite := firstEvent
 	for time.Since(start) < 3*time.Minute {
 		var res protocol.ChatOpenResponse
@@ -104,6 +105,10 @@ func TestWorkingScreen(t *testing.T) {
 			stale = 0
 		}
 		sc := screen()
+		if _, working := statusLine(sc.Lines); working && !savedStatus {
+			saveScreenSample(t, s, "chat", "working-status-341", strings.Join(sc.Lines, "\n"))
+			savedStatus = true
+		}
 		joined := strings.Join(sc.Lines, "\n")
 		if joined != last {
 			frames = append(frames, frame{time.Since(start), sc.Lines})

@@ -10,7 +10,7 @@ import (
 
 // modeFooter matches the status line of each permission mode (RESULTS.md,
 // mode_cycle).
-var modeFooter = regexp.MustCompile(`(⏸ manual mode on|⏵⏵ accept edits on|⏸ plan mode on|⏵⏵ auto mode on|⏵⏵ bypass permissions on)`)
+var modeFooter = regexp.MustCompile(`(?i)(⏸ manual mode on|⏵⏵ accept edits on|⏸ plan mode on|⏵⏵ auto mode on|⏵⏵ bypass permissions on)`)
 
 var footerModes = map[string]protocol.PermissionMode{
 	"⏸ manual mode on":         protocol.PermissionDefault,
@@ -27,7 +27,7 @@ func ParseMode(screen string) (protocol.PermissionMode, bool) {
 	if len(hits) == 0 {
 		return "", false
 	}
-	return footerModes[hits[len(hits)-1]], true
+	return footerModes[strings.ToLower(hits[len(hits)-1])], true
 }
 
 // PickerItem is one entry of the /model picker.
@@ -51,7 +51,7 @@ func ParsePicker(screen string) ([]PickerItem, bool) {
 	lines := strings.Split(screen, "\n")
 	start := -1
 	for i, l := range lines {
-		if strings.TrimSpace(l) == "Select model" {
+		if strings.EqualFold(strings.TrimSpace(l), "Select model") {
 			start = i
 		}
 	}
@@ -76,7 +76,9 @@ func ParsePicker(screen string) ([]PickerItem, bool) {
 		if len(items) == 0 {
 			continue
 		}
-		if text == "" {
+		// 2.1.341 ends the list with "▸ More models", a submenu rather than
+		// part of the last description.
+		if text == "" || strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, "❯")), "▸") {
 			break
 		}
 		last := &items[len(items)-1]
@@ -96,18 +98,18 @@ const pickerHint = "s to use this session only"
 func PickerOpen(screen string) bool {
 	title, hint := false, false
 	for _, l := range strings.Split(screen, "\n") {
-		title = title || strings.TrimSpace(l) == "Select model"
-		hint = hint || strings.Contains(l, pickerHint)
+		title = title || strings.EqualFold(strings.TrimSpace(l), "Select model")
+		hint = hint || strings.Contains(strings.ToLower(l), pickerHint)
 	}
 	return title && hint
 }
 
 // confirmOption is the first option of the "Switch model?" dialog
 // (RESULTS.md: "❯ 1. Yes, switch to <model>").
-var confirmOption = regexp.MustCompile(`^\s*(❯\s*)?1\.\s+Yes, switch to\s+(.+?)\s*$`)
+var confirmOption = regexp.MustCompile(`(?i)^\s*(❯\s*)?1\.\s+Yes, switch to\s+(.+?)\s*$`)
 
 // confirmNo is the dialog's second option with the cursor on it.
-var confirmNo = regexp.MustCompile(`^\s*❯\s*2\.\s+No\b`)
+var confirmNo = regexp.MustCompile(`(?i)^\s*❯\s*2\.\s+No\b`)
 
 // confirmSpan is how many lines below its title the dialog's first option
 // may be.
@@ -127,7 +129,7 @@ func ConfirmSelected(screen string) bool { return modelConfirmation(screen, true
 func modelConfirmation(screen string, selected bool) bool {
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		if !strings.HasPrefix(strings.TrimSpace(lines[i]), "Switch model?") {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(lines[i])), "switch model?") {
 			continue
 		}
 		for j := i + 1; j < min(i+1+confirmSpan, len(lines)); j++ {

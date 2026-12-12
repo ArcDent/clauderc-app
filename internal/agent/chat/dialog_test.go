@@ -112,7 +112,10 @@ func TestUnknownDialogIsFlagged(t *testing.T) {
 // Picking option 2 with the cursor on option 3 moves up once and confirms.
 func TestAnswerDialogMovesCursor(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, setup{status: "waiting", state: "blocked", screen: mcpDialog(t)})
+	screen := mcpDialog(t)
+	after := strings.Replace(screen, "    Use this and all future", "  ❯ Use this and all future", 1)
+	after = strings.Replace(after, "  ❯ Continue without", "    Continue without", 1)
+	f := newFixture(t, setup{status: "waiting", state: "blocked", opts: dialogAfterUp(t, after)})
 	f.ok(t, "c1", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: shortID})
 	p := dialogPending(t, f)
 	f.ok(t, "c1", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{
@@ -272,5 +275,65 @@ func TestAnswerUnknownDialogScreen(t *testing.T) {
 				t.Fatalf("error = %+v, keys = %q", r.Error, f.keyLog())
 			}
 		})
+	}
+}
+
+// dialogAfterUp redraws once the up arrow has reached the terminal.
+func dialogAfterUp(t *testing.T, after string) func(*chat.Options) {
+	t.Helper()
+	dir := t.TempDir()
+	first, next := filepath.Join(dir, "first"), filepath.Join(dir, "next")
+	for path, screen := range map[string]string{first: mcpDialog(t), next: after} {
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(screen, "\n", "\r\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return shellAttach(`cat '` + first + `'; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = A ]; then printf '\033[2J\033[H'; cat '` + next + `'; fi; done`)
+}
+
+func TestAnswerDialogRechecksBeforeEnter(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		name := "cursor did not move"
+		cfg := setup{status: "waiting", state: "blocked", screen: mcpDialog(t)}
+		if changed {
+			name = "different dialog"
+			cfg.screen = ""
+			other := strings.Replace(mcpDialog(t), "project: probe", "project: other", 1)
+			other = strings.Replace(other, "    Use this and all future", "  ❯ Use this and all future", 1)
+			other = strings.Replace(other, "  ❯ Continue without", "    Continue without", 1)
+			cfg.opts = dialogAfterUp(t, other)
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, cfg)
+			f.ok(t, "c1", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: shortID})
+			p := dialogPending(t, f)
+			res := f.call(t, "c1", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{
+				SessionID: shortID, ToolUseID: p.ToolUseID, Answers: []protocol.Answer{{Selected: []int{1}}},
+			})
+			if got := strings.TrimPrefix(f.keyLog(), "\f"); res.Error == nil || res.Error.Code != protocol.CodePendingChanged || got != "\x1b[A" {
+				t.Fatalf("error = %+v, keys = %q, want pendingChanged and only an up arrow", res.Error, got)
+			}
+		})
+	}
+}
+
+func TestAnswerDialogWaitsForCursor(t *testing.T) {
+	t.Parallel()
+	screen := mcpDialog(t)
+	after := strings.Replace(screen, "    Use this and all future", "  ❯ Use this and all future", 1)
+	after = strings.Replace(after, "  ❯ Continue without", "    Continue without", 1)
+	first := strings.ReplaceAll(screen, "\n", `\r\n`)
+	next := strings.ReplaceAll(after, "\n", `\r\n`)
+	// The redraw arrives after DialogKeys' 500ms wait for the arrow.
+	opts := shellAttach(`printf '` + first + `'; while :; do c=$(dd bs=1 count=1 2>/dev/null); [ -z "$c" ] && exit; printf '%s' "$c" >> "$FAKE_ATTACH_LOG"; if [ "$c" = A ]; then sleep 0.8; printf '\033[2J\033[H` + next + `'; fi; done`)
+	f := newFixture(t, setup{status: "waiting", state: "blocked", opts: opts})
+	f.ok(t, "c1", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: shortID})
+	p := dialogPending(t, f)
+	f.ok(t, "c1", protocol.MethodChatAnswer, protocol.ChatAnswerRequest{
+		SessionID: shortID, ToolUseID: p.ToolUseID, Answers: []protocol.Answer{{Selected: []int{1}}},
+	})
+	if got, want := strings.TrimPrefix(f.keyLog(), "\f"), "\x1b[A\r"; got != want {
+		t.Errorf("keys %q, want %q", got, want)
 	}
 }

@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Haiku 5.5 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/rewind
+
+
+❯ 只回复 OK
+
+∷ There's an issue with the selected model (claude-haiku-5-5). It may not exist or you may not have access to
+  it. Run /model to pick a different model.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set and takes precedence ov…
+──────────────────────────────────────────────────────────────────────────────────────────── e2e-bypass_default-050f28 ─
+❯ Once fixed, resend your message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Model: Haiku 5.5  Ctx: 0  ⎇ main  (+321,-35)                                                        — t/s · $0.00 ⬆
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents

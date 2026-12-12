@@ -74,7 +74,7 @@ sha256() {
 release=$(find_release)
 if [[ -z "$release" ]]; then
   echo "创建 Release $tag 的草稿"
-  create_flags=(--verify-tag --generate-notes --title "$tag" --draft)
+  create_flags=(--verify-tag --notes-from-tag --title "$tag" --draft)
   if [[ "$PRERELEASE" == true ]]; then
     create_flags+=(--prerelease)
   fi

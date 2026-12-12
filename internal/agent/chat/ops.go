@@ -870,7 +870,7 @@ func (h *Handler) findHandback(t *attach.Term, target discovery.Target, f *trans
 
 func interruptQueued(screen string, f *transcript.Follower) bool {
 	for _, line := range strings.Split(screen, "\n") {
-		if text, ok := strings.CutPrefix(strings.TrimSpace(line), "⎿"); ok && strings.HasPrefix(strings.TrimSpace(text), "Queued ·") {
+		if text, ok := strings.CutPrefix(strings.TrimSpace(line), "⎿"); ok && strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "queued ·") {
 			return true
 		}
 	}
@@ -925,8 +925,9 @@ func interruptMarkers(lines []string) (n int, latest bool) {
 		if strings.HasPrefix(line, "❯") {
 			current = false
 		}
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "⎿"))
-		if line == "Interrupted" || strings.HasPrefix(line, "Interrupted · ") {
+		// 2.1.341 marks it with "∷" instead of "⎿".
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "⎿∷"))
+		if strings.EqualFold(line, "Interrupted") || strings.HasPrefix(strings.ToLower(line), "interrupted · ") {
 			n++
 			latest = latest || current
 		}
