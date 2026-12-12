@@ -20,7 +20,12 @@ func TestKeepAlive(t *testing.T) {
 	var screen protocol.TermScreen
 	s.x.must(t, protocol.MethodTermOpen, protocol.TermOpenRequest{SessionID: s.id}, &screen)
 	defer s.x.call(t, protocol.MethodTermClose, protocol.TermCloseRequest{SessionID: s.id})
+	savedAnswer := false
 	checkScreen := func(sc protocol.TermScreen) {
+		if sc.SessionID == s.id && !savedAnswer && strings.Contains(strings.Join(sc.Lines, "\n"), "f to fork") {
+			saveScreenSample(t, s, "chat", "btw-answer-341", strings.Join(sc.Lines, "\n"))
+			savedAnswer = true
+		}
 		if sc.SessionID == s.id && strings.Contains(strings.Join(sc.Lines, "\n"), "Resume this conversation?") {
 			t.Error("终端出现了恢复会话确认框")
 		}

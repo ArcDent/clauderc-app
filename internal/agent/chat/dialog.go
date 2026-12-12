@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"time"
 
 	"clauderc/internal/agent"
 	"clauderc/internal/agent/attach"
@@ -90,7 +91,26 @@ func (h *Handler) answerDialog(ctx context.Context, req protocol.Envelope, targe
 		if pick < 0 || pick >= len(d.Options) {
 			return &opError{protocol.CodeInvalidParams, "选的选项不存在"}
 		}
-		return t.Send(attach.DialogKeys(d.Cursor, pick))
+		steps := attach.DialogKeys(d.Cursor, pick)
+		if err := t.Send(steps[:len(steps)-1]); err != nil {
+			return err
+		}
+		t.WaitFor(func(screen string) bool {
+			d, ok := attach.ParseDialog(screen)
+			return ok && dialogID(d) == body.ToolUseID && d.Cursor == pick
+		}, 2*time.Second)
+		sent, err := t.SendIf(func(v attach.View) bool {
+			screen := v.Text()
+			d, ok := attach.ParseDialog(screen)
+			return !v.Unreliable && !hasInputBox(screen) && ok && dialogID(d) == body.ToolUseID && d.Cursor == pick
+		}, steps[len(steps)-1])
+		if err != nil {
+			return err
+		}
+		if !sent {
+			return errPendingChanged
+		}
+		return nil
 	})
 	if err != nil {
 		return failWith(req, err)

@@ -1,0 +1,40 @@
+
+⏺ 只回复 ONE
+
+✻ Cooked for 3s · done 10:36 AM
+
+❯ 第一行：只回复 TWO
+  第二行：不要解释
+
+  第三段：谢谢
+
+⏺ TWO
+  喵呜~
+
+✻ Baked for 4s · done 10:36 AM
+
+❯ 只回复 THREE
+
+⏺ THREE
+  喵呜~
+
+✻ Churned for 2s · done 10:36 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore to the point before you sent this message:
+
+  │ 第一行：只回复 TWO
+  │ 第二行：不要解释
+  │ …
+  │ (11s ago)
+
+  The conversation goes back to before this message.
+  The code will be unchanged.
+
+  ❯ 1. Restore conversation
+    2. Summarize from here
+    3. Summarize up to here
+    4. Never mind
+
+  enter to confirm · esc to go back

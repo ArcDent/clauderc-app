@@ -1,0 +1,38 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Haiku 5.5 with low effort
+ ▝▝   ▝▝   ~/rewind
+
+
+❯ 只回复 OK
+
+⏺ OK
+
+✻ Cogitated for 2s · done 9:02 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Switch model?
+  Your next response will be slower and use more tokens
+
+  This conversation is cached for the current model. Switching to Opus 5.5 (default) means the full history gets
+  re-read.
+
+  ❯ 1. Yes, switch to Opus 5.5 (default)
+    2. No, go back
+
+  enter to confirm · esc to cancel

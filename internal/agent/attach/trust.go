@@ -102,11 +102,11 @@ func trustRows(lines []string) (at, yes int, ok bool) {
 	at, yes = -1, -1
 	no := -1
 	for i, l := range lines {
-		flat := strings.ReplaceAll(l, " ", "")
+		flat := strings.ToLower(strings.ReplaceAll(l, " ", ""))
 		switch {
-		case strings.Contains(flat, "Yes,Itrustthisfolder"), strings.Contains(flat, "Yes,proceed"):
+		case strings.Contains(flat, "yes,itrustthisfolder"), strings.Contains(flat, "yes,proceed"):
 			yes = i
-		case strings.Contains(flat, "No,exit"):
+		case strings.Contains(flat, "no,exit"):
 			no = i
 		default:
 			continue

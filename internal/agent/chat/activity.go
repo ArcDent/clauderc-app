@@ -57,10 +57,19 @@ func screenActivity(lines []string) string {
 	return s
 }
 
-// toolBlock matches the first line of a tool call or a folded group of
-// them, which are not reply text: "⏺ Bash(ls)", "⏺ Read 2 files (ctrl+o to
-// expand)".
-var toolBlock = regexp.MustCompile(`^[⏺●] ([\w.:-]+\(|.*\(ctrl\+o to expand\))`)
+// Tool calls as Claude Code draws them: "Bash(ls)", "server - tool (MCP)(…)",
+// "Read 2 files (ctrl+o to expand)", and 2.1.341's folded summaries such as
+// "Searching for 3 patterns, reading 1 file…" or "Ran 1 shell command · 1 failed".
+var (
+	toolCall    = regexp.MustCompile(`^[\w.:-]+\(`)
+	mcpTool     = regexp.MustCompile(`^.+ - .+ \(MCP\)(?:\(|$)`)
+	toolSummary = regexp.MustCompile(`(?i)^[a-z]+(?: for)? [0-9]+ [a-z]+(?: [a-z]+){0,2}(?:, [a-z]+(?: for)? [0-9]+ [a-z]+(?: [a-z]+){0,2})*(?: · [^·…]+)*…?$`)
+)
+
+// Continuations can look like prose, so only block heads accept Name(.
+func toolLine(text string, head bool) bool {
+	return head && toolCall.MatchString(text) || strings.Contains(text, "(ctrl+o to expand)") || mcpTool.MatchString(text) || toolSummary.MatchString(text)
+}
 
 // screenPartial returns the reply Claude Code is drawing on screen: the
 // last block that starts with "⏺" or "●" after the last prompt line, up to the
@@ -89,7 +98,7 @@ func screenPartial(lines []string, previous string, endFenced bool) (partial str
 		}
 		return "", false, false
 	}
-	if toolBlock.MatchString(lines[start]) {
+	if toolLine(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(lines[start], "⏺"), "●"), " "), true) {
 		return "", false, false
 	}
 	text, fenced := formatScreenReply(lines[start:end], true, false)
@@ -110,6 +119,9 @@ func formatScreenReply(block []string, marked, fenced bool) (string, bool) {
 				break
 			}
 			l = strings.TrimPrefix(l, "  ")
+		}
+		if !fenced && (paragraphBreak || i == 0 && !marked) && toolLine(l, false) {
+			break
 		}
 		if l == "" && !fenced {
 			paragraphBreak = true

@@ -1,0 +1,36 @@
+
+  喵呜~
+
+✻ Crunched for 3s · done 9:02 AM
+
+❯ 先回复一句“我先找找。”，然后依次用 Glob 工具找 *.txt、用 Grep 工具搜 hello、用 Read 工具读 a.txt、用 Bash 运行 sleep
+  4，这几次调用之间不要说话，最后用一句话总结
+
+⏺ 我先找找。
+
+⏺ Glob 和 Grep 这两个工具在当前会话里不可用，我用 Bash 的 find 和 grep 代替。
+
+  Searched for 2 patterns, read 1 file, ran 1 shell command
+
+⏺ 工作目录里有一个 a.txt，内容是 "hello"，已读取并完成 4 秒的 sleep。
+
+  Glob 和 Grep 在这个会话里不可用，我用 find 和 grep 代替了。
+
+✻ Churned for 13s · done 9:02 AM
+
+❯ 用 Edit 工具把 a.txt 里的 hello 改成 bye，然后只回复 好了
+
+⏺ Update(a.txt)
+  ⎿  Added 1 line, removed 1 line
+      1 -hello
+      1 +bye
+
+⏺ 好了
+
+✢ Unraveling… (2s · ↓ 158 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────── e2e-toolturn-043001 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Model: Haiku 5.5  Ctx: 64.0k  ⎇ main  (+321,-35) 
+  ⏸ manual mode on · esc to interrupt

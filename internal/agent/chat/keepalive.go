@@ -494,7 +494,8 @@ func (h *Handler) checkKeep(ctx context.Context, id string, e keepEntry, live ma
 // Claude Code 2.1.341 writes the hint as "esc to close".
 func btwAnswer(screen string) bool {
 	for line := range strings.SplitSeq(screen, "\n") {
-		if strings.Contains(strings.ToLower(line), "esc to close") && strings.Contains(line, "f to fork") {
+		line = strings.ToLower(line)
+		if strings.Contains(line, "esc to close") && strings.Contains(line, "f to fork") {
 			return true
 		}
 	}

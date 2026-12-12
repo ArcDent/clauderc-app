@@ -100,6 +100,7 @@ func TestInterruptQueued(t *testing.T) {
 	if !sent.Queued {
 		t.Fatal("第二条消息没有排队")
 	}
+	saveSessionScreen(t, s, "chat", "interrupt-queued-message-341")
 	var res protocol.ChatInterruptResponse
 	s.x.must(t, protocol.MethodChatInterrupt, protocol.ChatInterruptRequest{SessionID: s.id}, &res)
 	if res.Handback != nil {
@@ -107,6 +108,7 @@ func TestInterruptQueued(t *testing.T) {
 	}
 	waitFor(t, 10*time.Second, "中断后第二条消息留在聊天里", func() bool { return hasChatUser(s, second) })
 	interrupted := s.waitUser(interruptMarker, u1+1, 15*time.Second)
+	saveSessionScreen(t, s, "chat", "interrupt-queued-marker-341")
 	u2 := s.waitUser(second, interrupted+1, 30*time.Second)
 	if r := s.reply(u2, 120*time.Second); !strings.Contains(r, "QUEUED_OK") {
 		t.Errorf("第二条消息的回复 %q 不含 QUEUED_OK", r)

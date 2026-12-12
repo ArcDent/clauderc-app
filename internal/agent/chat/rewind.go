@@ -248,7 +248,7 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 		if o.Cursor {
 			from = o.Number
 		}
-		if o.Label == label {
+		if strings.EqualFold(o.Label, label) {
 			to = o.Number
 		}
 	}
@@ -288,16 +288,16 @@ func runRewind(t *attach.Term, msgs []string, k int, label string, conversation 
 			current, _ := attach.ParseRewindOptions(v.Text())
 			quote = attach.RewindQuote(v.Text())
 			picked, cur = current.Picked, optionCursor(current).Label
-			return picked == "" && cur == label && attach.RewindRowMatches(quote, text)
+			return picked == "" && strings.EqualFold(cur, label) && attach.RewindQuoteMatches(quote, text)
 		}, attach.EnterKeys()[0])
 		if err != nil {
 			return leave(err)
 		}
 	}
-	if !attach.RewindRowMatches(quote, text) {
+	if !attach.RewindQuoteMatches(quote, text) {
 		return leave(rewindFailed(fmt.Sprintf("回溯面板要回到的是「%s」之前，不是要回溯的那条消息，已按 Esc 退出", quote)))
 	}
-	if !sent && picked != label {
+	if !sent && !strings.EqualFold(picked, label) {
 		if picked != "" {
 			cur = picked
 		}
@@ -510,7 +510,7 @@ func listShows(screen string, msgs []string) bool {
 		return false
 	}
 	for i, r := range l.Rows {
-		if ups := l.Ups(i); ups > 0 && !attach.RewindRowMatches(r.Text, msgs[len(msgs)-ups]) || ups == 0 && r.Text != attach.RewindCurrent {
+		if ups := l.Ups(i); ups > 0 && !attach.RewindRowMatches(r.Text, msgs[len(msgs)-ups]) || ups == 0 && !strings.EqualFold(r.Text, attach.RewindCurrent) {
 			return false
 		}
 	}
@@ -685,7 +685,7 @@ func (s *session) watchRewind(screen string) {
 		return
 	}
 	w := s.rw
-	if w.label != rewindLabels[protocol.RewindBoth] && w.label != rewindLabels[protocol.RewindConversation] || w.quote == "" {
+	if !strings.EqualFold(w.label, rewindLabels[protocol.RewindBoth]) && !strings.EqualFold(w.label, rewindLabels[protocol.RewindConversation]) || w.quote == "" {
 		s.rw = rewindWatch{}
 		return
 	}
@@ -708,7 +708,7 @@ func (s *session) watchRewind(screen string) {
 	users := branchMessages(f)
 	var match []int
 	for k, it := range users {
-		if attach.RewindRowMatches(w.quote, it.Text) {
+		if attach.RewindQuoteMatches(w.quote, it.Text) {
 			match = append(match, k)
 		}
 	}

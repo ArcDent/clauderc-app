@@ -1,0 +1,38 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Haiku 5.5 with low effort
+ ▝▝   ▝▝   ~/rewind
+
+
+❯ 只回复 OK
+
+⏺ OK
+
+✻ Cooked for 4s · done 8:55 AM
+
+❯ 请写一篇约 2000 字的中文文章，主题是河，直接输出正文，不要使用任何工具
+
+⏺
+
+❯ 第二条消息：只回复 QUEUED_OK
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+
+
+
+
+
+
+
+
+
+
+
+✳ Beaming… (1s · ↓ 99 tokens · thinking with low effort)
+  ⎿  Tip: Use /memory to view and manage Claude memory
+                                                                                                       ○ low · /effort
+────────────────────────────────────────────────────────────────────────────────────────── e2e-interrupt_queued-6e8db8 ─
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Model: Haiku 5.5  Ctx: 51.5k  ⎇ main  (+321,-35) 
+  ⏸ manual mode on · ← for agents · esc to interrupt

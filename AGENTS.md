@@ -74,6 +74,8 @@ APK=release scripts/build.sh 1.0.0   # 签名的正式版 APK，签名配置放�
 
 `scripts/publish-release.sh` 上传附件。新发版先建草稿，草稿重跑时重新上传本次构建的附件，核对齐全且摘要一致后才公开。已公开的 Release 重跑只补缺少的附件，发现任何同名附件内容不同时停止，不上传或删除任何附件。
 
+Release 的说明文字取自附注标签：打标签时用 `git tag -a v1.2.3 -m "这一版的功能和修复"` 写清改动，推上去后草稿的说明就是这段文字；轻量标签没有附注，会退回用标签所指提交的信息。
+
 APK 的 versionName 是标签去掉 `v`；versionCode 由主版本、次版本、修订号和后缀依次拼成，后三段各占两位，正式版后缀是 99，预发布取标签末尾的数字，所以正式版排在同号预发布之后，例如 `v1.2.3` 是 1020399。签名和 npm 用仓库 secrets：没有 `ANDROID_KEYSTORE_BASE64` 等四项就发 debug 版 APK，没有 `NPM_TOKEN` 就跳过 npm。
 
 依赖缓存只由 main 上的 `check.yml` 写，标签上的运行只能读默认分支的缓存。改了依赖版本时，先推 main，等检查跑完再推标签，发版就不用从 Maven Central 重新下载全部依赖。

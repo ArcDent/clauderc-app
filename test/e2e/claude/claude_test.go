@@ -916,6 +916,7 @@ func TestBusySend(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	second := "第二条消息：只回复 SECOND"
 	s.send(second) // chat.send answers once the enqueue record shows up
+	saveSessionScreen(t, s, "chat", "queued-message-341")
 	u2 := s.waitUser(second, u1+1, 240*time.Second)
 	r := s.reply(u2, 120*time.Second)
 	essay, interrupted := false, false
@@ -987,10 +988,20 @@ func TestImage(t *testing.T) {
 
 func TestPermissionMode(t *testing.T) {
 	s := launch(t, "mode_cycle")
+	saveSessionScreen(t, s, "attach", "mode-default-341")
+	saveSessionScreen(t, s, "attach", "input-idle-341")
+	saveSessionScreen(t, s, "chat", "input-idle-341")
+	if os.Getenv("CLAUDERC_E2E_SAVE_SAMPLES") == "1" {
+		for _, mode := range []protocol.PermissionMode{protocol.PermissionPlan, protocol.PermissionAuto, protocol.PermissionDefault} {
+			s.x.must(t, protocol.MethodChatSetPermissionMode, protocol.ChatSetPermissionModeRequest{SessionID: s.id, Mode: mode}, nil)
+			saveSessionScreen(t, s, "attach", "mode-"+string(mode)+"-341")
+		}
+	}
 	if _, e := s.x.call(t, protocol.MethodChatSetPermissionMode, protocol.ChatSetPermissionModeRequest{SessionID: s.id, Mode: protocol.PermissionBypass}); e == nil || e.Code != protocol.CodeInvalidParams || e.Message != "这个会话启动时没开 bypass，切不过去" {
 		t.Errorf("切到 bypassPermissions 返回 %+v，want invalidParams：这个会话启动时没开 bypass，切不过去", e)
 	}
 	s.x.must(t, protocol.MethodChatSetPermissionMode, protocol.ChatSetPermissionModeRequest{SessionID: s.id, Mode: protocol.PermissionAcceptEdits}, nil)
+	saveSessionScreen(t, s, "attach", "mode-acceptEdits-341")
 	m := s.mark()
 	s.send("请用 Write 工具在当前目录创建 edit_ok.txt，内容为 hello，然后只回复 DONE")
 	blocked := false
@@ -1085,6 +1096,7 @@ func TestInterrupt(t *testing.T) {
 		waitFor(t, 15*time.Second, "中断标记写进记录", func() bool {
 			return slices.ContainsFunc(s.entries()[u:], func(e map[string]any) bool { return e["type"] == "user" && text(e) == interruptMarker })
 		})
+		saveSessionScreen(t, s, "chat", "interrupted-341")
 		waitFor(t, 10*time.Second, "聊天出现中断条目", func() bool {
 			return slices.ContainsFunc(open(t, s).Items, func(it protocol.ChatItem) bool { return it.Kind == protocol.ItemInterrupted })
 		})

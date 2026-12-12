@@ -1,0 +1,22 @@
+❯ 先回复一句“我先跑个命令。”，然后用 Bash 工具运行这条命令：sleep 12 && echo ok   跑完后用一句话告诉我结果
+
+⏺ 我先跑个命令。
+
+  Running 1 shell command…
+  ⎿  $ sleep 12 && echo ok
+
+
+
+
+
+
+
+
+
+✽ Whirlpooling… (1s · ↓ 144 tokens)
+  ⎿  Tip: Size a workflow in your prompt: try "use at most 5 agents", or set a default with Dynamic workflow size in
+     /config
+                                                                                                       ○ low · /effort
+────
+❯ 
+────

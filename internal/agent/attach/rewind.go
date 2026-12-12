@@ -107,7 +107,7 @@ func rewindPanel(screen string) []string {
 // panel's top rule, which a message reading "Rewind" is not; -1 for none.
 func rewindTitle(lines []string) int {
 	for i := len(lines) - 1; i > 0; i-- {
-		if strings.TrimSpace(lines[i]) == "Rewind" && strings.HasPrefix(strings.TrimSpace(lines[i-1]), "▔") {
+		if strings.EqualFold(strings.TrimSpace(lines[i]), "Rewind") && strings.HasPrefix(strings.TrimSpace(lines[i-1]), "▔") {
 			return i
 		}
 	}
@@ -123,7 +123,7 @@ func ParseRewindList(screen string) (RewindList, bool) {
 	// even when (current) has scrolled off the bottom.
 	footer := -1
 	for i, line := range slices.Backward(lines) {
-		hint := strings.TrimPrefix(strings.TrimSpace(line), "↑/↓ to navigate · ")
+		hint := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(line)), "↑/↓ to navigate · ")
 		if strings.EqualFold(hint, "Enter to continue · Esc to cancel") {
 			footer = i
 			break
@@ -134,7 +134,7 @@ func ParseRewindList(screen string) (RewindList, bool) {
 	}
 	for i := 0; i < footer; i++ {
 		m := rewindRow.FindStringSubmatch(lines[i])
-		if m == nil || strings.HasPrefix(m[2], "Restore the code") {
+		if m == nil || strings.HasPrefix(strings.ToLower(m[2]), "restore the code") {
 			continue
 		}
 		if more := rewindMore.FindStringSubmatch(m[2]); more != nil && m[1] != "❯ " {
@@ -147,12 +147,12 @@ func ParseRewindList(screen string) (RewindList, bool) {
 			continue
 		}
 		l.Rows = append(l.Rows, RewindRow{Text: m[2], Cursor: m[1] == "❯ "})
-		if m[2] == RewindCurrent {
+		if strings.EqualFold(m[2], RewindCurrent) {
 			break
 		}
 		i++ // the code changes line
 	}
-	if len(l.Rows) == 0 || l.Rows[len(l.Rows)-1].Text != RewindCurrent && l.Below == 0 {
+	if len(l.Rows) == 0 || !strings.EqualFold(l.Rows[len(l.Rows)-1].Text, RewindCurrent) && l.Below == 0 {
 		return RewindList{}, false
 	}
 	return l, true
@@ -162,7 +162,7 @@ func ParseRewindList(screen string) (RewindList, bool) {
 func ParseRewindOptions(screen string) (RewindOptions, bool) {
 	var opts RewindOptions
 	lines := rewindPanel(screen)
-	if !strings.Contains(strings.Join(lines, "\n"), "Restore to the point before") {
+	if !strings.Contains(strings.ToLower(strings.Join(lines, "\n")), "restore to the point before") {
 		return opts, false
 	}
 	for _, l := range lines {
@@ -187,9 +187,9 @@ func RewindShown(screen string) bool {
 	return rewindTitle(strings.Split(screen, "\n")) >= 0
 }
 
-// RewindRowMatches reports whether a list row, or the quote on the second
-// screen, shows the message text: a row cut short with "…" starts the
-// message, any other is the whole message or its whole first line. Line
+// RewindRowMatches reports whether a list row shows the message text:
+// a row cut short with "…" starts the message, any other is the whole
+// message or its whole first line. Line
 // breaks and runs of spaces count as single spaces.
 func RewindRowMatches(row, text string) bool {
 	squeeze := func(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -200,7 +200,7 @@ func RewindRowMatches(row, text string) bool {
 	}
 	r := squeeze(row)
 	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return r != "" && r != RewindCurrent && (r == squeeze(text) || r == squeeze(first))
+	return r != "" && !strings.EqualFold(r, RewindCurrent) && (r == squeeze(text) || r == squeeze(first))
 }
 
 // OpenRewindKeys clears the input and runs /rewind, which opens the panel.
@@ -214,16 +214,54 @@ func UpKeys() []Step    { return []Step{{Keys: keyUp}} }
 func DownKeys() []Step  { return []Step{{Keys: keyDown}} }
 func EnterKeys() []Step { return []Step{{Keys: keyEnter}} }
 
-// RewindQuote is the message the panel's second screen shows the ways
-// back for, its first line as the panel quotes it, or "".
+// RewindQuote is the message quoted on the panel's second screen,
+// without its relative timestamp, or "".
 func RewindQuote(screen string) string {
 	if _, ok := ParseRewindOptions(screen); !ok {
 		return ""
 	}
+	var quote []string
 	for _, l := range rewindPanel(screen) {
-		if q, ok := strings.CutPrefix(strings.TrimSpace(l), "│ "); ok {
-			return strings.TrimSpace(q)
+		line := strings.TrimLeft(l, " \t")
+		q, ok := strings.CutPrefix(line, "│ ")
+		if line == "│" {
+			q, ok = "", true
+		}
+		if ok {
+			quote = append(quote, strings.TrimSpace(q))
+		} else if len(quote) > 0 {
+			break
 		}
 	}
-	return ""
+	for len(quote) > 0 && quote[len(quote)-1] == "" {
+		quote = quote[:len(quote)-1]
+	}
+	if len(quote) > 0 {
+		last := quote[len(quote)-1]
+		if strings.HasPrefix(last, "(") && strings.HasSuffix(last, ")") {
+			quote = quote[:len(quote)-1]
+		}
+	}
+	return strings.Join(quote, "\n")
+}
+
+// RewindQuoteMatches preserves word spaces within each displayed line;
+// only screen wrap boundaries allow missing or added whitespace.
+func RewindQuoteMatches(quote, text string) bool {
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	quote, prefix := strings.CutSuffix(strings.TrimSpace(quote), "…")
+	if strings.TrimSpace(quote) == "" {
+		return false
+	}
+	lines := strings.Split(quote, "\n")
+	for i, line := range lines {
+		lines[i] = regexp.QuoteMeta(squeeze(line))
+	}
+	end := "$"
+	if prefix {
+		end = ""
+	}
+	match := regexp.MustCompile("^" + strings.Join(lines, " ?") + end)
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return match.MatchString(squeeze(text)) || match.MatchString(squeeze(first))
 }

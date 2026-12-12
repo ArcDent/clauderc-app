@@ -93,7 +93,7 @@ func TestFirstRelease(t *testing.T) {
 	}
 	runPublish(t, work, tag, "false", "",
 		notFound(tag), list("[[]]"),
-		call("release", "create", tag, "--verify-tag", "--generate-notes", "--title", tag, "--draft"),
+		call("release", "create", tag, "--verify-tag", "--notes-from-tag", "--title", tag, "--draft"),
 		view(tag, draft),
 		stillDraft(tag), assets(assetList()), upload("SHA256SUMS"),
 		stillDraft(tag), assets(assetList("SHA256SUMS")), upload(agent),
@@ -111,7 +111,7 @@ func TestInterruptedUploadResumesDraft(t *testing.T) {
 	interrupted.Interrupt = true
 	runPublish(t, work, tag, "false", "signal: killed",
 		notFound(tag), list("[[]]"),
-		call("release", "create", tag, "--verify-tag", "--generate-notes", "--title", tag, "--draft"),
+		call("release", "create", tag, "--verify-tag", "--notes-from-tag", "--title", tag, "--draft"),
 		view(tag, draft),
 		stillDraft(tag), assets(assetList()), upload(agent),
 		stillDraft(tag), assets(assetList(agent)), interrupted,

@@ -692,3 +692,61 @@ func TestRewindIsNotFollowedOnTheScreen(t *testing.T) {
 		t.Errorf("messages taken away %v before chat.rewind was done", d)
 	}
 }
+
+func TestRewindLabels341CaseInsensitive(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "attach", "testdata", name+"-341.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	list, options := read("rewind-list"), read("rewind-options")
+	const first = "请调用 AskUserQuestion 工具问我一个多选题（multiSelect 设为 true）：你喜欢哪些水果？选项依次只有：苹果、香蕉，拿到答案后复述我的选择"
+	const message = "请调用一次 AskUserQuestion 工具，questions 数组里放两个题：第一题多选（multiSelect 设为 true）「你喜欢哪些水果？」选项依次只有 苹果、香蕉；第二题单选「你喜欢哪种颜色？」选项依次只有 红、绿。拿到答案后只复述我的选择"
+	const row = "请调用一次 AskUserQuestion 工具，questions 数组里放两个题：第一题多选（multiSelect 设为 true）「你喜欢哪些水…"
+	for _, c := range []struct {
+		name, label string
+		restore     protocol.RewindRestore
+		picked      bool
+	}{
+		{"original", "Restore conversation", protocol.RewindConversation, false},
+		{"upper conversation", "RESTORE CONVERSATION", protocol.RewindConversation, false},
+		{"lower conversation", "restore conversation", protocol.RewindConversation, false},
+		{"upper both", "RESTORE CODE AND CONVERSATION", protocol.RewindBoth, false},
+		{"lower code", "restore code", protocol.RewindCode, false},
+		{"picked upper", "RESTORE CONVERSATION", protocol.RewindConversation, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			current := strings.Replace(list, "(current)", "(CURRENT)", 1)
+			selected := strings.Replace(strings.Replace(current, "❯ (CURRENT)", "  (CURRENT)", 1), "    "+row, "  ❯ "+row, 1)
+			choices := strings.Replace(options, "Restore conversation", c.label, 1)
+			filled := handbackInput(message)
+			if c.restore == protocol.RewindCode {
+				filled = inputScreen
+			}
+			transitions := `A|"$(printf '\r')"|"$(printf '\003')") n=$((${n:-0}+1)); cat "$d/$n" ;;`
+			if c.picked {
+				choices = strings.Replace(choices, "❯ 1. "+c.label, "  1. "+c.label+" ✔", 1)
+				transitions = `A|"$(printf '\r')"|"$(printf '\003')") n=$((${n:-0}+1)); cat "$d/$n"; if [ "$n" = 3 ]; then sleep 1; n=4; cat "$d/4"; fi ;;`
+			}
+			f := newFixture(t, setup{opts: keyScreens(t, inputScreen, transitions, current, selected, choices, filled, inputScreen)})
+			transcript := fmt.Sprintf("{\"type\":\"user\",\"uuid\":\"first\",\"message\":{\"content\":%q}}\n{\"type\":\"user\",\"uuid\":\"second\",\"parentUuid\":\"first\",\"message\":{\"content\":%q}}\n", first, message)
+			if err := os.WriteFile(f.transcript, []byte(transcript), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f.ok(t, "c1", protocol.MethodChatRewind, protocol.ChatRewindRequest{SessionID: shortID, UUID: "second", Restore: c.restore})
+			want := openRewind + up + "\r"
+			if !c.picked {
+				want += "\r"
+			}
+			if c.restore != protocol.RewindCode {
+				want += clearLine
+			}
+			if got := f.keyLog(); got != want {
+				t.Errorf("keys = %q, want %q", got, want)
+			}
+		})
+	}
+}

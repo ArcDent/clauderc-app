@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,6 +131,10 @@ func TestScreenPartial(t *testing.T) {
 		// Mid-draw, with the status line missing, a custom status line
 		// below the reply is not part of it.
 		{"custom status line", "❯ hi\n\n⏺ 第一段。\n\n  喵呜~\n\n ☀ 27.6k │ 5h 17%\n                    ○ low · /effort\n────\n❯ \n────", "第一段。\n\n喵呜~"},
+		{"tool summary inside code", "⏺ Example:\n  ```text\n\n  Running 1 shell command…\n  ```\n────\n❯ ", "Example:\n```text\n\nRunning 1 shell command…\n```"},
+		{"ordinary paragraph", "⏺ Example:\n\n  Running 1 shell command is enough.\n────\n❯ ", "Example:\n\nRunning 1 shell command is enough."},
+		{"call-like prose", "⏺ Example:\n\n  Name(value) is a function.\n────\n❯ ", "Example:\n\nName(value) is a function."},
+		{"tool result rejects whole block", "⏺ Example:\n  ⎿ result\n────\n❯ ", ""},
 		{"text after a tool", "❯ hi\n\n⏺ Bash(ls)\n  ⎿  a.txt\n\n⏺ 目录里只有\n  a.txt。\n\n✻ Whirring… (3s)\n\n────\n❯ ", "目录里只有a.txt。"},
 	} {
 		if got, _, _ := screenPartial(strings.Split(c.screen, "\n"), "", false); got != c.want {
@@ -164,6 +169,8 @@ func TestScreenReplyOverlap(t *testing.T) {
 		{"inside code", "Example:\n```text\n" + overlap + "\n\n", "  " + overlap + "\n\n\n  • literal\n  ```", "Example:\n```text\n" + overlap + "\n\n\n• literal\n```"},
 		{"anchor is too short", "Intro. Short end.", "  Short end. More text.", "Intro. Short end."},
 		{"anchor outside window", overlap + strings.Repeat("x", replyOverlapWindow), "  " + overlap + strings.Repeat("x", replyOverlapWindow) + "more", overlap + strings.Repeat("x", replyOverlapWindow)},
+		{"tool after scrolled reply", "Intro. " + overlap, "  " + overlap + " more\n\n  Running 1 shell command…", "Intro. " + overlap + " more"},
+		{"tool at unmarked start", "Intro. " + overlap, "  Running 1 shell command…", "Intro. " + overlap},
 		{"not the same suffix", "Intro. " + overlap + " tail", "  " + overlap + " different text", "Intro. " + overlap + " tail"},
 		{"cannot start with a continuation", "", "  " + overlap + " more", ""},
 		{"new user input", "Intro. " + overlap, "  " + overlap + " more\n❯ Next", ""},
@@ -279,5 +286,118 @@ func TestReplyFingerprintStopsAtPrefix(t *testing.T) {
 	const prefix = "一二三四五六七八九十12345678901234"
 	if got := replyFingerprint("** " + prefix + "!!!" + strings.Repeat("more", 4000)); got != prefix {
 		t.Errorf("fingerprint = %q, want %q", got, prefix)
+	}
+}
+
+func TestScreenPartialTool341(t *testing.T) {
+	for _, c := range []struct{ sample, want string }{
+		{"shell-00936ms", "我先跑个命令。"},
+		{"shell-00936ms-synthetic", ""},
+		{"shell-01272ms", "我先跑个命令。"},
+		{"shell-01601ms", ""},
+		{"shell-04276ms", ""},
+		{"shell-04608ms", "我先跑个命令。"},
+		{"shell-13948ms", ""},
+		{"shell-14279ms", "命令跑通了，sleep 12 结束后输出 ok。\n\n喵呜~"},
+	} {
+		if got, _, _ := screenPartial(screenSample(t, "tool-341-"+c.sample+".txt"), "", false); got != c.want {
+			t.Errorf("%s: partial = %q, want %q", c.sample, got, c.want)
+		}
+	}
+}
+
+func TestTool341PartialSequence(t *testing.T) {
+	const final = "找到 a.txt，其中第 1 行是 hello，sleep 4 已执行完成。\n\n喵呜~"
+	for _, c := range []struct {
+		name, initial string
+		landed        bool
+	}{
+		{"recorded, empty preview", "", true},
+		{"recorded, retained preview", "我先找找。", true},
+		{"not recorded", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := session{target: discovery.Target{Running: true, Status: "busy"}, partial: c.initial}
+			if c.landed {
+				s.landedReplies = map[string]struct{}{replyFingerprint("我先找找。"): {}}
+			}
+			for _, ms := range []int{1262, 1606, 1935, 3954, 4283, 8354, 9362, 10027, 10367, 10704, 11723} {
+				name := fmt.Sprintf("tool-341-mixed-%05dms.txt", ms)
+				lines := screenSample(t, name)
+				got, _, _ := screenPartial(lines, "", false)
+				want := ""
+				if ms >= 10367 {
+					want = final
+				}
+				if got != want {
+					t.Errorf("%s: screen partial = %q, want %q", name, got, want)
+				}
+				s.updateScreenReply(lines)
+				if ms < 10367 {
+					want = c.initial
+				}
+				if s.partial != want {
+					t.Errorf("%s: retained partial = %q, want %q", name, s.partial, want)
+				}
+			}
+		})
+	}
+}
+
+// The first round's frames include the bullet blinking off before the tool
+// output shows, which used to join the tool summary to the reply above.
+func TestTool341ShellSequence(t *testing.T) {
+	const before, final = "我先跑个命令。", "命令跑通了，sleep 12 结束后输出 ok。\n\n喵呜~"
+	for _, c := range []struct {
+		name, initial string
+		landed        bool
+	}{
+		{"recorded, empty preview", "", true},
+		{"recorded, retained preview", before, true},
+		{"not recorded", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := session{target: discovery.Target{Running: true, Status: "busy"}, partial: c.initial}
+			if c.landed {
+				s.landedReplies = map[string]struct{}{replyFingerprint(before): {}}
+			}
+			for _, ms := range []int{936, 1272, 1601, 4276, 4608, 13948, 14279} {
+				name := fmt.Sprintf("tool-341-shell-%05dms.txt", ms)
+				s.updateScreenReply(screenSample(t, name))
+				if strings.Contains(s.partial, "shell command") {
+					t.Fatalf("%s: partial = %q holds the tool summary", name, s.partial)
+				}
+				want := c.initial
+				switch {
+				case ms == 14279:
+					want = final
+				case !c.landed:
+					want = before
+				}
+				if s.partial != want {
+					t.Errorf("%s: partial = %q, want %q", name, s.partial, want)
+				}
+			}
+		})
+	}
+}
+
+// Frames saved by TestToolTurnPartial, including the bullet still on before
+// the tool output shows and Edit's own Update(...) block.
+func TestScreenPartialToolTurn341(t *testing.T) {
+	const above = "Glob 和 Grep 这两个工具在当前会话里不可用，我用 Bash 的 find 和 grep 代替。"
+	for _, c := range []struct{ sample, want string }{
+		{"running-on", ""},
+		{"mixed-off", above},
+		{"mixed-off-one", above},
+		{"background-hint", ""},
+		{"finished", "工作目录里有一个 a.txt，内容是 \"hello\"，已读取并完成 4 秒的 sleep。\n\nGlob 和 Grep 在这个会话里不可用，我用 find 和 grep 代替了。"},
+		{"update-head", ""},
+		{"update-diff", ""},
+		{"update-reply", "好了"},
+	} {
+		if got, _, _ := screenPartial(screenSample(t, "tool-341-e2e-"+c.sample+".txt"), "", false); got != c.want {
+			t.Errorf("%s: partial = %q, want %q", c.sample, got, c.want)
+		}
 	}
 }
