@@ -21,14 +21,15 @@ import (
 )
 
 // Screen timings of the operations that read the screen.
-const (
+var (
 	pickerTimeout = 10 * time.Second
 	confirmWait   = 1500 * time.Millisecond
 	redrawQuiet   = 400 * time.Millisecond
 	redrawMax     = 4 * time.Second
-	// maxModePresses bounds Shift+Tab presses: the cycle has up to five modes.
-	maxModePresses = 4
 )
+
+// maxModePresses bounds Shift+Tab presses: the cycle has up to five modes.
+const maxModePresses = 4
 
 // opError is a failure with its protocol error code.
 type opError struct {
@@ -754,7 +755,7 @@ func answerSteps(p *protocol.Pending, body protocol.ChatAnswerRequest) ([][]atta
 }
 
 // interruptWait is how long the message may take to come back after Esc.
-const interruptWait = 3 * time.Second
+var interruptWait = 3 * time.Second
 
 // interrupt sends Esc only while the session works and shows its input.
 // Before any output, Claude Code can return the message instead of recording

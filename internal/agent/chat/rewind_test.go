@@ -236,7 +236,7 @@ func TestRewindChangedTargetOrDraft(t *testing.T) {
 			drawMove := `cat "$d/5"`
 			if change == "picked then changed" {
 				after = strings.Replace(moved, rewindTwo, "别的消息", 1)
-				drawMove += `; sleep 0.2; cat "$d/6"`
+				drawMove += `; sleep 0.05; cat "$d/6"`
 			}
 			if change == "suggestion then original" {
 				after = suggestionScreen
@@ -338,7 +338,7 @@ func TestRewindTakesTheMessagesAwayAtOnce(t *testing.T) {
 // on a way back that took the conversation, and only then.
 func TestRewindSeenOnTheScreen(t *testing.T) {
 	t.Parallel()
-	const wait = 1300 * time.Millisecond // the chat reads its screen once a second
+	const wait = 500 * time.Millisecond // allow two of the chat's 250ms screen reads
 	type step struct {
 		keys []protocol.TermKey
 	}
@@ -552,8 +552,8 @@ func TestRewindAfterTheLastEnter(t *testing.T) {
 		removed bool
 		keys    string
 	}{
-		// Restoring files first, Claude Code fills the input box 4 s later.
-		{"slow to fill", []string{fakeattach.RewindDelayEnv(4 * time.Second)}, "", true, openRewind + up + up + "\r" + "\r" + clearLine},
+		// Restoring files first, Claude Code fills the input box 2 s later.
+		{"slow to fill", []string{fakeattach.RewindDelayEnv(2 * time.Second)}, "", true, openRewind + up + up + "\r" + "\r" + clearLine},
 		{"cannot clear", []string{fakeattach.RewindStickyEnv()}, "没能清空电脑上的输入框", true, openRewind + up + up + "\r\r\x03\x15\x15\x15"},
 		// Nothing in the input box tells the conversation went back.
 		{"never filled", []string{fakeattach.RewindDelayEnv(time.Minute)}, "没把这条消息放回电脑上的输入框", false, openRewind + up + up + "\r" + "\r"},

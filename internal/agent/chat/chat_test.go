@@ -32,6 +32,7 @@ var (
 
 func TestMain(m *testing.M) {
 	fakeattach.RunIfFake()
+	chat.UseShortWaits()
 	os.Exit(m.Run())
 }
 

@@ -19,7 +19,7 @@ import (
 // package's rewind.go for its screens), checking the screen at each step.
 
 // Rewind timings.
-const (
+var (
 	rewindPanelTimeout = 10 * time.Second
 	// The panel takes no keys for about a second after it shows up, so it
 	// is let sit that long before the first key.
@@ -28,9 +28,10 @@ const (
 	// rewindMoveWait is how long a cursor move may take to show.
 	rewindMoveWait     = 1500 * time.Millisecond
 	rewindCloseTimeout = 20 * time.Second
-	// rewindLeavePresses bounds the Esc presses that close the panel.
-	rewindLeavePresses = 6
 )
+
+// rewindLeavePresses bounds the Esc presses that close the panel.
+const rewindLeavePresses = 6
 
 // rewindTotal bounds a rewind up to its last Enter. rewindAfter more
 // bound what follows, leaving the panel or clearing the input box, so the
@@ -640,7 +641,7 @@ type rewindWatch struct {
 
 // rewindRestoredGrace is how long after the panel closes the message may
 // take to show in the input box.
-const rewindRestoredGrace = 5 * time.Second
+var rewindRestoredGrace = 5 * time.Second
 
 // restoredQuote reports whether the input box holds the message the
 // panel quoted: the whole quote, without the "…" a long one ends in,

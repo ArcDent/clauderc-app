@@ -827,7 +827,9 @@ func TestModelsClosesThePickerWhenGivenUp(t *testing.T) {
 	defer cancel()
 	go func() {
 		if waitLoggedKey(ctx, f.keys, openPicker) {
-			time.Sleep(150 * time.Millisecond)
+			// Well inside the redraw quiet the picker is read after, so the
+			// read cannot finish first.
+			time.Sleep(20 * time.Millisecond)
 			cancel()
 		}
 	}()

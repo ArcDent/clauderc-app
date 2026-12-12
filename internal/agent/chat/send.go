@@ -170,7 +170,7 @@ func (h *Handler) forkHere(target discovery.Target, body protocol.ChatSendReques
 
 // panelTyped is how long a panel command may take to show in the input
 // after it was pasted.
-const panelTyped = 2 * time.Second
+var panelTyped = 2 * time.Second
 
 // sendPanel sends one of transcript.PanelCommands. Claude Code records it
 // only once its panel closes, so the screen tells: the command must show in

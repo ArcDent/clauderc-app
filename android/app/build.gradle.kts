@@ -66,6 +66,10 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // Two test JVMs split the Robolectric suite; each gets its own heap so
+                // both fit next to the 4 GB Gradle daemon on a CI runner.
+                it.maxParallelForks = 2
+                it.maxHeapSize = "1g"
                 // Robolectric touches FileDescriptor internals, closed by default on JDK 21.
                 it.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
