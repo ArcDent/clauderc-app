@@ -215,6 +215,15 @@ func TestScreenSuggestion(t *testing.T) {
 	}{
 		{"suggestion", "\x1b[2m" + suggestion, "3", prompt, rule},
 		{"wrapped", "\x1b[2m只回复\r\x1b[1B FOUR", "3", prompt, ""},
+		{"gray indexed", "\x1b[38;5;240m" + suggestion, "3", prompt, rule},
+		{"gray truecolor", "\x1b[38;2;95;95;95m" + suggestion, "3", prompt, rule},
+		{"wrapped gray", "\x1b[38;5;240m只回复\r\x1b[1B FOUR", "3", prompt, ""},
+		{"gray then default", "\x1b[38;5;240m只回复\x1b[39m FOUR", "3", prompt + suggestion, rule},
+		{"gray at end", "\x1b[38;5;240m" + suggestion, "14", prompt + suggestion, rule},
+		{"gray after intensity reset", "\x1b[38;5;59;22;48;5;39;58;2;0;22;39m" + suggestion, "3", prompt, rule},
+		{"dim after foreground reset", "\x1b[2;38;5;240;39m" + suggestion, "3", prompt, rule},
+		{"gray then non-gray", "\x1b[38;5;240;38;2;95;94;95m" + suggestion, "3", prompt + suggestion, rule},
+		{"incomplete colors", "\x1b[38m\x1b[38;5m\x1b[38;2;2;2m" + suggestion, "3", prompt + suggestion, rule},
 		{"indexed color", "\x1b[38;5;2m" + suggestion, "3", prompt + suggestion, rule},
 		{"truecolor", "\x1b[48;2;2;2;2;58:5:2m" + suggestion, "3", prompt + suggestion, rule},
 		{"cursor at end", "\x1b[2m" + suggestion, "14", prompt + suggestion, rule},
@@ -232,7 +241,7 @@ func TestScreenSuggestion(t *testing.T) {
 				t.Errorf("view text = %q, want %q", v.Text(), text)
 			}
 			visible := v.Lines
-			if c.name == "wrapped" {
+			if c.name == "wrapped" || c.name == "wrapped gray" {
 				if visible[1] != prompt+"只回复" || visible[2] != " FOUR" {
 					t.Errorf("visible lines = %q", visible)
 				}

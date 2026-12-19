@@ -73,9 +73,16 @@ const (
 	// first-party API itself: otherwise the gateway in claude's own
 	// environment is used with the login, and refused.
 	shortCache
+	// lightTheme starts on the light theme, replacing the account login's
+	// --settings as shortCache does. On a custom endpoint the test sets the
+	// theme in its workspace instead. Sonnet, as Haiku sessions showed no
+	// input suggestions.
+	lightTheme
 )
 
 const shortCacheSettings = `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com","FORCE_PROMPT_CACHING_5M":"1"}}`
+
+const lightThemeSettings = `{"theme":"light","model":"sonnet","env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`
 
 // endpoint is the custom endpoint of CLAUDERC_E2E_BASE_URL and
 // CLAUDERC_E2E_API_KEY; with url empty sessions start on the account login.
@@ -238,6 +245,8 @@ func (x *harness) create(t *testing.T, l launchMode, req protocol.SessionCreateR
 	life := x.life
 	if l == shortCache {
 		life = lifecycle.New(lifecycle.Options{Source: x.src, Dir: x.launch, ExtraFlags: append(slices.Clone(plainFlags), "--settings", shortCacheSettings)})
+	} else if l == lightTheme && endpoint.url == "" {
+		life = lifecycle.New(lifecycle.Options{Source: x.src, Dir: x.launch, ExtraFlags: append(slices.Clone(plainFlags), "--settings", lightThemeSettings)})
 	} else if l == safe {
 		life = x.safeLife
 	} else if l == noMode {
