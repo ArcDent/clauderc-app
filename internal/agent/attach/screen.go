@@ -18,6 +18,8 @@ type Screen struct {
 	rowOutside    bool
 	pending       []byte // an incomplete sequence or UTF-8 character
 	dim, savedDim rune
+	// Claude Code uses a gray foreground instead of dim for light theme suggestions.
+	gray, savedGray rune
 	// Another client can resize the session without resizing this attach's PTY.
 	alternate                bool
 	width, height, parkedRow int
@@ -323,7 +325,7 @@ func (s *Screen) put(r rune) {
 			s.lineFeed()
 		}
 	}
-	s.cells[s.r][s.c] = r | s.dim
+	s.cells[s.r][s.c] = r | s.dim | s.gray
 	if w == 2 {
 		s.cells[s.r][s.c+1] = 0
 	}
@@ -366,6 +368,7 @@ func (s *Screen) escape(data []byte) (int, bool) {
 		s.clearScreen()
 		s.r, s.c = 0, 0
 		s.dim, s.savedDim = 0, 0
+		s.gray, s.savedGray = 0, 0
 		return 2, true
 	default:
 		return 2, true
@@ -378,9 +381,9 @@ func (s *Screen) csi(params string, final byte) {
 		if (final == 'h' || final == 'l') && (params == "?1049" || params == "?47" || params == "?1047") {
 			if params == "?1049" && s.alternate != (final == 'h') {
 				if final == 'h' {
-					s.savedDim = s.dim
+					s.savedDim, s.savedGray = s.dim, s.gray
 				} else {
-					s.dim = s.savedDim
+					s.dim, s.gray = s.savedDim, s.savedGray
 				}
 			}
 			s.alternate = final == 'h'
@@ -530,20 +533,40 @@ func (s *Screen) sgr(args []string) {
 		if err != nil && args[i] != "" {
 			continue
 		}
+		if n >= 30 && n <= 39 || n >= 90 && n <= 97 {
+			s.gray = 0
+		}
 		switch n {
-		case 0, 22:
+		case 0:
+			s.dim, s.gray = 0, 0
+		case 22:
 			s.dim = 0
 		case 2:
 			s.dim = dimCell
 		case 38, 48, 58:
 			i++
-			if i < len(args) {
-				switch args[i] {
-				case "5":
-					i++
-				case "2":
-					i += 3
+			if i >= len(args) {
+				return
+			}
+			switch args[i] {
+			case "5":
+				i++
+				if n == 38 && i < len(args) {
+					color, _ := strconv.Atoi(args[i])
+					if color >= 232 && color <= 255 || color == 59 || color == 102 || color == 145 || color == 188 {
+						s.gray = dimCell
+					}
 				}
+			case "2":
+				if n == 38 && i+3 < len(args) {
+					r, _ := strconv.Atoi(args[i+1])
+					g, _ := strconv.Atoi(args[i+2])
+					b, _ := strconv.Atoi(args[i+3])
+					if r == g && g == b {
+						s.gray = dimCell
+					}
+				}
+				i += 3
 			}
 		}
 	}

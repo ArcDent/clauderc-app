@@ -1147,7 +1147,7 @@ class ChatViewModel(
             if (e.code == ErrorCode.MACHINE_OFFLINE) {
                 markUncertain(out, reopenIfOnline = false)
             } else {
-                fail(out, if (e.code == ErrorCode.NOT_DELIVERED) "消息没有送达，请重试" else e.message ?: "发送失败")
+                fail(out, e.message ?: "发送失败")
             }
         } catch (e: TimeoutCancellationException) {
             markUncertain(out, reopenIfOnline = true)

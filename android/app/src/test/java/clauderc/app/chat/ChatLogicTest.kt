@@ -221,11 +221,11 @@ class ChatLogicTest {
 
     @Test fun aFailedSendTakesTheBubbleBackAndReturnsTheText() = runTest(dispatcher) {
         val vm = viewModel()
-        relay.fail(Method.CHAT_SEND, ErrorCode.NOT_DELIVERED)
+        relay.fail(Method.CHAT_SEND, ErrorCode.NOT_DELIVERED, "电脑输入框没能清空，消息没有发出")
         assertTrue(vm.send("先停一下"))
         assertTrue(vm.state.value.outgoing.isEmpty())
         assertEquals("先停一下", vm.state.value.restore?.text)
-        assertEquals("消息没有送达，请重试", withTimeout(1_000) { vm.messages.first() })
+        assertEquals("电脑输入框没能清空，消息没有发出", withTimeout(1_000) { vm.messages.first() })
     }
 
     /** A view model kept in [store], so clearing the store closes the page as navigation does. */
@@ -275,7 +275,7 @@ class ChatLogicTest {
         assertTrue(s.outgoing.isEmpty())
         assertEquals("看这张图", s.restore?.text)
         assertEquals(1, s.attachments.size)
-        assertEquals("消息没有送达，请重试", withTimeout(1_000) { again.messages.first() })
+        assertEquals("没出现在会话里", withTimeout(1_000) { again.messages.first() })
         // Reported once: a later page has nothing to take back.
         assertNull(viewModel(cache).state.value.restore)
     }

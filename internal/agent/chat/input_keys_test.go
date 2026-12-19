@@ -300,6 +300,45 @@ func TestInputOperationsWaitForFrame(t *testing.T) {
 	}
 }
 
+func TestSendOverGraySuggestion(t *testing.T) {
+	t.Parallel()
+	gray := strings.Replace(suggestionScreen, "\x1b[2m", "\x1b[38;5;240m", 1)
+	box := func(text string) string { return "\x1b[39m" + strings.Replace(inputScreen, "❯ ", "❯ "+text, 1) }
+	for _, name := range []string{"text", "image"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			msg := protocol.ChatSendRequest{SessionID: shortID, Text: "继续"}
+			content := msg.Text
+			var screens []string
+			if name == "image" {
+				msg.Images = []protocol.Image{{MediaType: "image/png", Data: []byte("\x89PNG fake")}}
+				screens = append(screens, box("[Image #1]"))
+				content = "[Image #1] " + msg.Text
+			}
+			// Each bracketed paste ends on the second '~'. Clear keys leave the suggestion in place.
+			opts := keyScreens(t, gray, `"~") n=$((${n:-0}+1)); [ $((n % 2)) -eq 0 ] && cat "$d/$((n / 2))" ;;
+				"$(printf '\r')") printf '%s' '`+userLine(content)+`' >> "$FAKE_ATTACH_TRANSCRIPT" ;;`, append(screens, box(content))...)
+			f := newFixture(t, setup{opts: opts})
+			f.ok(t, "c1", protocol.MethodChatSend, msg)
+			want := "\x1b[200~" + msg.Text + "\x1b[201~\r"
+			if name == "image" {
+				files, err := os.ReadDir(f.uploads)
+				if err != nil || len(files) != 1 {
+					t.Fatalf("uploads = %v, %v", files, err)
+				}
+				want = "\x1b[200~" + filepath.Join(f.uploads, files[0].Name()) + "\x1b[201~\x1b[200~ " + msg.Text + "\x1b[201~\r"
+			}
+			if got := f.keyLog(); got != want {
+				t.Errorf("keys = %q, want %q", got, want)
+			}
+			log, err := os.ReadFile(f.transcript)
+			if err != nil || !strings.HasSuffix(string(log), userLine(content)) {
+				t.Errorf("missing user message %q, read error: %v", content, err)
+			}
+		})
+	}
+}
+
 func TestSendClearsComputerDraft(t *testing.T) {
 	t.Parallel()
 	const paste = "\x1b[200~继续\x1b[201~\r"
