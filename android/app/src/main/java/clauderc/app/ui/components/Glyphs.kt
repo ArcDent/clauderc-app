@@ -4,18 +4,22 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -67,7 +71,8 @@ fun StatusGlyph(glyph: Glyph, modifier: Modifier = Modifier) {
     }
     val base = modifier.size(10.dp).semantics { contentDescription = label }
     when (glyph) {
-        Glyph.Need -> {
+        // Waiting is the one orange thing on 浮墨's pages, so it needs no pulse to be found.
+        Glyph.Need -> if (ui == UiStyle.Ink) WaitDot(base) else {
             val clock = LocalLoopClock.current
             clock.Use()
             val r = 4.dp
@@ -87,20 +92,49 @@ fun StatusGlyph(glyph: Glyph, modifier: Modifier = Modifier) {
                 }
             }
         }
-        Glyph.Work -> SpinningRing(base, c.fg2)
+        Glyph.Work -> if (ui == UiStyle.Ink) {
+            Box(base) {
+                Canvas(Modifier.matchParentSize()) {
+                    val w = 1.5.dp.toPx()
+                    drawCircle(c.surface2, radius = (size.minDimension - w) / 2, style = Stroke(w))
+                }
+                SpinningRing(Modifier.matchParentSize(), c.fg, sweep = 90f)
+            }
+        } else SpinningRing(base, c.fg2)
         Glyph.Idle -> Canvas(base) {
             val w = 1.5.dp.toPx()
-            drawCircle(c.fg3, radius = 4.dp.toPx() - w / 2, style = Stroke(w))
+            drawCircle(c.faint, radius = 4.dp.toPx() - w / 2, style = Stroke(w))
         }
         Glyph.Stop -> Canvas(base) {
             val sz = Size(9.dp.toPx(), 1.5.dp.toPx())
-            drawRoundRect(c.fg3, Offset((size.width - sz.width) / 2, (size.height - sz.height) / 2), sz, CornerRadius(1.dp.toPx()))
+            drawRoundRect(c.faint, Offset((size.width - sz.width) / 2, (size.height - sz.height) / 2), sz, CornerRadius(1.dp.toPx()))
         }
         Glyph.On -> Canvas(base) {
             val onlineColor = if (c.ok.alpha > 0f && ui != UiStyle.Clear) c.ok else c.fg
             drawCircle(onlineColor, radius = 3.5.dp.toPx())
         }
     }
+}
+
+/**
+ * 浮墨's dot of a session waiting for the user, 8dp and still. Where the picked accent is too close to the
+ * page it gets a thin ring in the main colour (demo.html [data-accring]).
+ */
+@Composable
+fun WaitDot(modifier: Modifier = Modifier.size(8.dp)) {
+    val c = Clauderc.colors
+    Canvas(modifier) {
+        drawCircle(c.accent, radius = 4.dp.toPx())
+        if (c.ringedAccent) drawCircle(c.fg, radius = 4.625.dp.toPx(), style = Stroke(1.25.dp.toPx()))
+    }
+}
+
+/** The dot of an online machine; an offline one is an empty circle on 浮墨. */
+@Composable
+internal fun OnlineDot(online: Boolean) {
+    val c = Clauderc.colors
+    if (!online && Clauderc.style == UiStyle.Ink) Box(Modifier.size(7.dp).border(1.5.dp, c.faint, CircleShape))
+    else Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) c.ok else c.fg3))
 }
 
 /** Small loading indicator. Only the ink style selects a hand-drawn shape. */
@@ -121,7 +155,7 @@ fun Spinner(
 }
 
 @Composable
-internal fun SpinningRing(modifier: Modifier, color: Color, stroke: Dp = 1.5.dp) {
+internal fun SpinningRing(modifier: Modifier, color: Color, stroke: Dp = 1.5.dp, sweep: Float = 270f) {
     val clock = LocalLoopClock.current
     clock.Use()
     Canvas(modifier.graphicsLayer { rotationZ = (clock.millis % Motion.SPIN_MILLIS) * 360f / Motion.SPIN_MILLIS }) {
@@ -130,7 +164,7 @@ internal fun SpinningRing(modifier: Modifier, color: Color, stroke: Dp = 1.5.dp)
         drawArc(
             color = color,
             startAngle = 45f,
-            sweepAngle = 270f,
+            sweepAngle = sweep,
             useCenter = false,
             topLeft = Offset(w / 2, w / 2),
             size = box,

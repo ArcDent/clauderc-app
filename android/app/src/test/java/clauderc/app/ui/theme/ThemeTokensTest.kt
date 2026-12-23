@@ -49,7 +49,7 @@ class ThemeTokensTest {
     private fun extras(c: ClaudercColors) = mapOf(
         "--k-ink" to c.ink, "--k-ok" to c.ok,
         "--k-glass" to c.panel, "--k-float" to c.float,
-        "--k-pane" to c.pane, "--k-rimc" to c.rim, "--k-edgec" to c.edge, "--k-lens" to c.lens,
+        "--k-pane" to c.pane, "--k-rimc" to c.rim, "--k-edgec" to c.edge, "--k-lens" to c.lens, "--k-deco" to c.deco,
     )
 
     private fun parseColor(css: String): Int {

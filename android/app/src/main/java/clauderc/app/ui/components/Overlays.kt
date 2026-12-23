@@ -79,7 +79,13 @@ import clauderc.app.ui.theme.Symbols
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun FullScreenDialog(dismissEnabled: Boolean, requestClose: ((() -> Unit)?) -> Unit, content: @Composable () -> Unit) {
+internal fun FullScreenDialog(
+    dismissEnabled: Boolean,
+    requestClose: ((() -> Unit)?) -> Unit,
+    /** Only drawn: touches and the back key already go to the page underneath. */
+    passThrough: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     Dialog(
         onDismissRequest = { if (dismissEnabled) requestClose(null) },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -89,6 +95,7 @@ internal fun FullScreenDialog(dismissEnabled: Boolean, requestClose: ((() -> Uni
             val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
             window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            if (passThrough) window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         }
         content()
     }
@@ -243,7 +250,7 @@ fun MenuItem(
                 )
             }
         }
-        if (checked) Icon(Symbols.Check, contentDescription = "当前", tint = if (ui == UiStyle.Plate) c.fg else c.accent)
+        if (checked) Icon(Symbols.Check, contentDescription = "当前", tint = if (ui == UiStyle.Plate) c.fg else c.action)
     }
 }
 
@@ -392,7 +399,7 @@ fun PopMenuItem(text: String, icon: ImageVector, onClick: () -> Unit, enabled: B
         horizontalArrangement = Arrangement.spacedBy(sp.sp3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) c.fg2 else c.fg3)
+        Icon(icon, contentDescription = null, tint = if (enabled) c.fg2 else c.faint)
         Text(
             text,
             color = if (enabled) c.fg else c.fg3,

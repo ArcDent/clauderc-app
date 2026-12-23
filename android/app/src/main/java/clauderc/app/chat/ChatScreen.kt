@@ -6,6 +6,11 @@ import clauderc.app.ui.components.topHighlight
 import clauderc.app.ui.components.LocalGlassSource
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
+import clauderc.app.ui.components.InkPageBar
+import clauderc.app.ui.components.InkTitlePill
+import clauderc.app.ui.components.inkPillSurface
+import clauderc.app.ui.needsReply
+import clauderc.app.ui.theme.InkMotion
 import dev.chrisbanes.haze.rememberHazeState
 import dev.chrisbanes.haze.hazeSource
 import clauderc.app.ui.components.glassPane
@@ -16,12 +21,13 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.platform.LocalFocusManager
@@ -302,7 +308,11 @@ fun ChatScreen(
     state: ChatUiState,
     actions: ChatActions,
     snack: SnackState = remember { SnackState() },
-    nextPending: PendingEntry? = null,
+    /** The other sessions that wait for the user, the next one first, and how often each has started to. */
+    waiting: List<PendingEntry> = emptyList(),
+    rounds: Map<String, Int> = emptyMap(),
+    /** 浮墨's 「下一个」; the other looks offer the first of [waiting] once this chat's own request is answered. */
+    next: NextUp? = null,
     createdWorktree: String? = null,
     onWorktreeClosed: suspend (String) -> Unit = {},
 ) {
@@ -376,87 +386,24 @@ fun ChatScreen(
         if (ui == UiStyle.Ink) {
             val pillAnchor = rememberAnchorBox()
             val branch = state.session?.branch?.takeIf { it.isNotBlank() }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to c.bg,
-                            0.65f to c.bg,
-                            1f to Color.Transparent,
-                        ),
-                    )
-                    .statusBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            InkPageBar(
+                actions.onBack,
+                end = barCache?.let { cache -> { CacheBarButton(cache = cache, clock = cacheClock, onClick = onTapCache, working = working) } },
             ) {
-                val backPress = remember { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .pressShrink(backPress, PressKind.Icon)
-                        .size(48.dp)
-                        .shadow(if (c.isDark) 0.dp else 8.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
-                        .inkSurface(c.float, c.edge, 24.dp)
-                        .clickable(backPress, controlPress(PressKind.Icon), role = Role.Button, onClick = actions.onBack)
-                        .semantics { contentDescription = "返回" },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Symbols.ArrowBack, contentDescription = null, tint = c.fg, modifier = Modifier.size(20.dp)) }
-
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    val pillPress = remember { MutableInteractionSource() }
-                    Row(
-                        Modifier
-                            .captureAnchor(pillAnchor)
-                            .widthIn(max = 246.dp)
-                            .height(40.dp)
-                            .pressShrink(pillPress, PressKind.Title)
-                            .shadow(if (c.isDark) 0.dp else 8.dp, RoundedCornerShape(20.dp), ambientColor = c.scrim, spotColor = c.scrim)
-                            .inkSurface(c.float, c.edge, 20.dp)
-                            .clickable(pillPress, controlPress(PressKind.Title, corner = 100.dp), role = Role.Button, onClickLabel = "会话控制") {
-                                ctlAnchor = pillAnchor.rect
-                                actions.onLoadModels()
-                                sheet = ChatSheet.Control
-                            }
-                            .padding(start = 14.dp, end = 10.dp)
-                            .testTag("inkChatCtlPill"),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            buildAnnotatedString {
-                                append(title)
-                                if (branch != null) {
-                                    withStyle(SpanStyle(color = c.fg3, fontWeight = FontWeight.Normal)) { append(" · $branch") }
-                                }
-                            },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = c.fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg2, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                if (barCache != null) {
-                    CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, working = working)
-                }
-
-                val termEnabled = state.online && state.state != SessionState.Stopped
-                val termPress = remember { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .pressShrink(termPress, PressKind.Icon)
-                        .size(48.dp)
-                        .shadow(if (c.isDark) 0.dp else 8.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
-                        .inkSurface(c.float, c.edge, 24.dp)
-                        .clickable(termPress, controlPress(PressKind.Icon), enabled = termEnabled, role = Role.Button, onClick = actions.onOpenTerm)
-                        .semantics { contentDescription = "打开终端" },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Symbols.Terminal, contentDescription = null, tint = if (termEnabled) c.fg else c.fg3, modifier = Modifier.size(20.dp)) }
+                val pillPress = remember { MutableInteractionSource() }
+                InkTitlePill(
+                    title, branch, arrow = true,
+                    modifier = Modifier
+                        .captureAnchor(pillAnchor)
+                        .pressShrink(pillPress, PressKind.Title)
+                        .inkPillSurface()
+                        .clickable(pillPress, controlPress(PressKind.Title, corner = 100.dp), role = Role.Button, onClickLabel = "会话控制") {
+                            ctlAnchor = pillAnchor.rect
+                            actions.onLoadModels()
+                            sheet = ChatSheet.Control
+                        }
+                        .testTag("inkChatCtlPill"),
+                )
             }
         } else if (ui == UiStyle.Plate) {
             val dirName = state.session?.cwd?.let(::baseName).orEmpty()
@@ -566,7 +513,7 @@ fun ChatScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
+                                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(16.dp))
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(sp.sp3), verticalAlignment = Alignment.CenterVertically, content = subtitle)
                         }
@@ -609,7 +556,7 @@ fun ChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(sp.sp3),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Symbols.CloudOff, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
+                Icon(Symbols.CloudOff, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
                 Text(state.offlineText, fontSize = Clauderc.fontSizes.label, color = c.fg2)
             }
     }
@@ -651,8 +598,19 @@ fun ChatScreen(
             showNextPrompt = true
         }
     }
+    val nextPending = waiting.firstOrNull()
     var lastNext by remember { mutableStateOf<PendingEntry?>(null) }
     if (nextPending != null) lastNext = nextPending
+
+    val latest = if (ui == UiStyle.Ink) rememberLazyListState().let { list -> remember(list) { ToLatest(list) } } else null
+    if (next != null) {
+        remember(next) { next.returned() }
+        val keyboard = keyboardUp()
+        LaunchedEffect(next, state, waiting, rounds, keyboard, next.busy, next.offer) {
+            val held = state.pending != null || state.answering || state.unknownDialog
+            if (state.opened) next.update(asking = held || state.session?.let(::needsReply) == true, held = held, typing = keyboard, entries = waiting)
+        }
+    }
 
     val dock: @Composable () -> Unit = {
         Column(
@@ -666,7 +624,8 @@ fun ChatScreen(
                     },
                 ),
         ) {
-            Lift(visible = showNextPrompt && state.pending == null && nextPending != null) {
+            if (latest != null) InkHints(next, latest, next?.machineId) { actions.onOpenNextPending(it) }
+            else Lift(visible = showNextPrompt && state.pending == null && nextPending != null) {
                 lastNext?.let { next ->
                     NextPendingBanner(
                         entry = next,
@@ -740,6 +699,7 @@ fun ChatScreen(
                             snack = snack,
                             onRewind = { rewindPanel = RewindPanel(it.seq) },
                             reveal = loadReveal,
+                            latest = latest,
                         )
                     }
                     Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() })) {
@@ -1187,7 +1147,7 @@ private fun InkChatControlPanel(
             }
             ChatControlOptions(state, 22.dp, onSetModel, onSetMode)
             HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 6.dp), thickness = 1.dp, color = c.edge)
-            Text("快捷操作", modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 4.dp), fontSize = 12.5.sp, color = c.fg3)
+            Text("快捷操作", modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 4.dp), fontSize = 13.sp, color = c.fg3)
             InkCtlActionRow(Symbols.AccountTree, "查看 git 仓库", dirName, enabled = canAct) { dismissThen(onOpenGit) }
             InkCtlActionRow(Symbols.Terminal, "打开终端视图", "实时 TUI", enabled = canTerm) { dismissThen(onOpenTerm) }
             InkCtlActionRow(Symbols.CallSplit, "Fork 新会话", "从当前上下文分叉", enabled = canAct) { dismissThen(onFork) }
@@ -1237,7 +1197,7 @@ private fun InkCtlChip(label: String, selected: Boolean, enabled: Boolean, dange
                 color = fg,
                 maxLines = 1,
             )
-            BusyRing(busy, 16.dp, 6.dp, if (Clauderc.style == UiStyle.Ink && !danger) c.accent else fg)
+            BusyRing(busy, 16.dp, 6.dp, if (Clauderc.style == UiStyle.Ink && !danger) c.action else fg)
         }
     }
 }
@@ -1266,12 +1226,12 @@ private fun InkCtlActionRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) c.fg2 else c.fg3, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = if (enabled) c.fg2 else c.faint, modifier = Modifier.size(20.dp))
         Text(title, modifier = Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (enabled) c.fg else c.fg3)
         if (trailing.isNotEmpty()) {
             Text(trailing, fontSize = 13.sp, color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -1336,7 +1296,11 @@ private fun InkChatIsland(
                             .inkSurface(c.float, c.edge, trayRadius)
                     },
                 )
-                .animateContentSize(tween(260, easing = Motion.inkEase))
+                .then(
+                    // 浮墨's island keeps its bottom edge and changes its height once, whatever is swapped in it.
+                    if (tile) Modifier.animateContentSize(tween(260, easing = Motion.inkEase))
+                    else Modifier.animateContentSize(tween(InkMotion.durS, easing = Motion.inkEase), Alignment.BottomStart),
+                )
                 .testTag(if (tile) "tileChatTray" else "inkChatIsland"),
         ) {
             var hasAbove = false
@@ -1365,16 +1329,25 @@ private fun InkChatIsland(
                 targetState = state.pending,
                 contentAlignment = Alignment.BottomStart,
                 contentKey = { it?.toolUseId },
-                transitionSpec = { pendingTransition() },
+                transitionSpec = {
+                    if (tile) pendingTransition()
+                    else fadeIn(tween(InkMotion.durFade, easing = Motion.inkEase)).togetherWith(fadeOut(tween(InkMotion.durFade, easing = Motion.inkEaseIn)))
+                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                },
                 label = "inkIslandPanel",
             ) { pending ->
                 if (pending != null) {
+                    // On 浮墨 a request fades in right where the last one, or the send button, was: a tap meant
+                    // for those must not answer it.
+                    val armed = remember { Animatable(if (tile) 1f else 0f) }
+                    LaunchedEffect(Unit) { armed.animateTo(1f, tween(PANEL_ARM_MS)) }
+                    fun ifArmed(act: () -> Unit) { if (armed.value == 1f) act() }
                     PendingPanel(
                         pending = pending,
                         enabled = enabled,
-                        onAllow = { onAllow(pending.toolUseId) },
-                        onDeny = { onDeny(pending.toolUseId) },
-                        onAnswer = { onAnswer(pending.toolUseId, it) },
+                        onAllow = { ifArmed { onAllow(pending.toolUseId) } },
+                        onDeny = { ifArmed { onDeny(pending.toolUseId) } },
+                        onAnswer = { ifArmed { onAnswer(pending.toolUseId, it) } },
                         inIsland = true,
                     )
                 } else {
@@ -1412,7 +1385,7 @@ private fun InkChatIsland(
                                     .background(c.surface2)
                                     .clickable(attachPress, controlPress(PressKind.Attach, corner = 100.dp), enabled = enabled, role = Role.Button) { onAttach(attachAnchor.rect) },
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(Symbols.Image, contentDescription = "添加图片", tint = if (enabled) c.fg2 else c.fg3, modifier = Modifier.size(20.dp)) }
+                            ) { Icon(Symbols.Image, contentDescription = "添加图片", tint = if (enabled) c.fg2 else c.faint, modifier = Modifier.size(20.dp)) }
                             ComposerField(input, state, actions.onDraft)
                             val canSend = enabled && !state.sending && !state.rewinding && (text.isNotBlank() || state.attachments.isNotEmpty())
                             val sendPress = remember { MutableInteractionSource() }
@@ -1452,13 +1425,19 @@ private fun AnimatedContentTransitionScope<Pending?>.pendingTransition(): Conten
     else (fadeIn(Motion.enter()) togetherWith Motion.panelOut + fadeOut(Motion.exit())).using(room).apply { targetContentZIndex = -1f }
 }
 
+/** How long a new request shows before its buttons answer. */
+private const val PANEL_ARM_MS = 300
+
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun keyboardUp() = WindowInsets.isImeVisible
+
 @Composable
 private fun ClearFocusOnKeyboardHide() {
     // With the keyboard put away there is nothing to type into, so the field lets go and its cursor stops
     // blinking: two frames a second that the phone draws slowly while it idles. A tap takes it back. Only
     // once the keyboard was up: clearing focus as the page opens would stir the input method mid-slide.
-    val keyboard = WindowInsets.isImeVisible
+    val keyboard = keyboardUp()
     val focus = LocalFocusManager.current
     val wasUp = remember { BooleanArray(1) }
     LaunchedEffect(keyboard) {
@@ -1533,7 +1512,7 @@ private fun RowScope.ComposerField(input: MutableState<TextFieldValue>, state: C
         enabled = state.online,
         modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 12.dp).testTag("composer"),
         textStyle = TextStyle(color = c.fg, fontSize = Clauderc.fontSizes.body, lineHeight = 1.4.em),
-        cursorBrush = SolidColor(c.accent),
+        cursorBrush = SolidColor(c.action),
         maxLines = 5,
         decorationBox = { inner ->
             Box {
@@ -1708,10 +1687,12 @@ internal fun MessageList(
     /** Opens the rewind sheet for a user message slid open; null where nothing rewinds. */
     onRewind: ((ChatItem) -> Unit)? = null,
     reveal: SwapIn? = null,
+    /** 浮墨's way back to the newest message, which holds the list's state. */
+    latest: ToLatest? = null,
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val list = rememberLazyListState()
+    val list = latest?.list ?: rememberLazyListState()
     val density = LocalDensity.current
     val slack = with(LocalDensity.current) { 24.dp.toPx() }
     val scroll = remember(list, slack) { ChatScroll(list, slack) }
@@ -1785,6 +1766,24 @@ internal fun MessageList(
     // crossing 6000 chars), map the anchored passage to the new chunk in the same frame so reading stays put.
     val prefixCount = (if (note != null) 1 else 0) + outgoingReversed.size
     val restoredScroll = restoreSplitScroll(list, chunkLayouts, prepared.layoutSnapshots, entries, prefixCount)
+    if (latest != null) {
+        // Back from another page the list knows only how many items were below; what came in since moves that.
+        val room = with(density) { padBottom.toPx() }
+        val spot = rememberSaveable(saver = ReadingSpot.Saver) { ReadingSpot() }
+        spot.list = list
+        spot.take()?.let { (key, height) ->
+            val i = entries.indexOfFirst { it.key == key }
+            if (i >= 0) list.requestScrollToItem(prefixCount + i, (room - height).roundToInt())
+        }
+        SideEffect {
+            // What comes and goes over the input must not move the text being read further up. From nothing it
+            // is the input being measured for the first time, which moves a place just gone back to only.
+            val grown = room - spot.room
+            if (grown != 0f && (spot.room != 0f || spot.restored) && !latest.atEnd(1f)) list.dispatchRawDelta(grown)
+            spot.room = room
+        }
+        WatchLatest(latest, "${state.items.lastOrNull()?.seq}:${partial?.text?.length}:${state.outgoing.size}")
+    }
     val bottomKey: Any? = when {
         note != null -> "notice"
         state.outgoing.isNotEmpty() -> outgoingKey(state.outgoing.last())
@@ -1859,10 +1858,11 @@ internal fun MessageList(
         // growth and catch up, which reads as a bounce. A delivered message keeps its bubble's key.
         itemsIndexed(outgoingReversed, key = { _, out -> outgoingKey(out) }, contentType = { _, _ -> ItemKind.USER }) { i, out ->
             val topGap = i < outgoingReversed.lastIndex || entries.isNotEmpty() || hasOlder
+            val turn = i == outgoingReversed.lastIndex && (entries.firstOrNull() as? ChatEntry.Run)?.mine != true
             Box(
                 Modifier
-                    .animateItem(fadeInSpec = Motion.enter(), placementSpec = null, fadeOutSpec = Motion.exit())
-                    .padding(top = if (topGap) sp.sp2 else 0.dp),
+                    .animateItem(fadeInSpec = Clauderc.motion.enter(), placementSpec = null, fadeOutSpec = Clauderc.motion.exit())
+                    .padding(top = if (topGap) messageGap(turn) else 0.dp),
             ) { OutgoingBubble(out) }
         }
         items(
@@ -1875,8 +1875,8 @@ internal fun MessageList(
                 is ChatEntry.Run -> {
                     Box(
                         Modifier
-                            .animateItem(fadeInSpec = Motion.enter(), placementSpec = null, fadeOutSpec = Motion.exit())
-                            .padding(top = if (entry.topGap) sp.sp2 else 0.dp),
+                            .animateItem(fadeInSpec = Clauderc.motion.enter(), placementSpec = null, fadeOutSpec = Clauderc.motion.exit())
+                            .padding(top = if (entry.topGap) messageGap(entry.turn) else 0.dp),
                     ) {
                         if (entry.items.size > 1) ToolGroupRow(entry.items, working, tools)
                         else ChatItemView(entry.items.first(), working, tools)
@@ -1886,7 +1886,7 @@ internal fun MessageList(
                     val grow = remember { entry.grow }
                     Box(
                         Modifier
-                            .animateItem(fadeInSpec = if (grow || !entry.first) null else Motion.enter(), placementSpec = null, fadeOutSpec = Motion.exit())
+                            .animateItem(fadeInSpec = if (grow || !entry.first) null else Clauderc.motion.enter(), placementSpec = null, fadeOutSpec = Clauderc.motion.exit())
                             .padding(top = if (entry.topGap) sp.sp2 else 0.dp),
                     ) {
                         if (grow) GrowIn { AssistantChunk(entry) } else AssistantChunk(entry)
@@ -1918,6 +1918,28 @@ internal fun MessageList(
     }
 }
 
+/** Where the user was reading when the page left: the lowest item in view, by its key, and how high over the page's bottom edge it began. */
+private class ReadingSpot(private var at: Pair<Any, Float>? = null) {
+    var list: LazyListState? = null
+    val restored = at != null
+
+    /** The room under the messages that the list was last drawn with. */
+    var room = 0f
+
+    fun take() = at.also { at = null }
+
+    companion object {
+        val Saver = Saver<ReadingSpot, List<Any>>(
+            save = { s -> s.list?.let { l -> l.layoutInfo.visibleItemsInfo.firstOrNull { it.index == l.firstVisibleItemIndex }?.let { listOf(it.key, s.room - l.firstVisibleItemScrollOffset) } } },
+            restore = { ReadingSpot(it[0] to it[1] as Float) },
+        )
+    }
+}
+
+/** Space over a message: 浮墨 sets a new [turn] of the user's off from what came before it. */
+@Composable
+private fun messageGap(turn: Boolean): Dp = if (turn && Clauderc.style == UiStyle.Ink) 24.dp else Clauderc.spacing.sp2
+
 private sealed interface ChatEntry {
     val key: Any
     val contentType: Any
@@ -1928,6 +1950,9 @@ private sealed interface ChatEntry {
         override val contentType: Any,
         override val topGap: Boolean,
         val items: List<ChatItem>,
+        /** The user's own message or command, and the first of them after something else. */
+        val mine: Boolean = false,
+        val turn: Boolean = false,
     ) : ChatEntry
 
     data class ReplyChunk(
@@ -2069,11 +2094,14 @@ private fun prepareMessageEntries(
         val baseKey: Any = keys[item.seq] ?: item.seq
         if (run.size > 1 || item.kind != ItemKind.ASSISTANT) {
             val contentType: Any = if (run.size > 1) "group" else if (item.tool?.let(::isCommand) == true) "command" else item.kind
+            val mine = item.kind == ItemKind.USER || contentType == "command"
             staticEntries += ChatEntry.Run(
                 key = baseKey,
                 contentType = contentType,
                 topGap = hasPreceding,
                 items = run,
+                mine = mine,
+                turn = mine && (staticEntries.lastOrNull() as? ChatEntry.Run)?.mine != true,
             )
             hasPreceding = true
             continue
@@ -2301,7 +2329,8 @@ private class Pin {
 @Composable
 private fun GrowIn(content: @Composable () -> Unit) {
     val grown = remember { Animatable(0f) }
-    LaunchedEffect(grown) { grown.animateTo(1f, Motion.enter()) }
+    val m = Clauderc.motion
+    LaunchedEffect(grown) { grown.animateTo(1f, m.enter()) }
     Box(
         Modifier
             .clipToBounds()
@@ -2348,6 +2377,13 @@ private fun toolRowHorizontal(style: UiStyle): Dp = when (style) {
     UiStyle.Tile -> 14.dp
     UiStyle.Clear, UiStyle.Plate, UiStyle.Ink -> 0.dp
 }
+
+@Composable
+private fun toolRowText() = if (Clauderc.style == UiStyle.Ink) 14.sp else 13.sp
+
+@Composable
+private fun Modifier.toolRowSize(): Modifier =
+    heightIn(min = if (Clauderc.style == UiStyle.Ink) 40.dp else 0.dp).padding(horizontal = toolRowHorizontal(Clauderc.style), vertical = 6.dp)
 
 /** A short grey line in the message flow, like Claude Code's 「Interrupted」, its left edge lined up with Claude's text. */
 @Composable
@@ -2450,10 +2486,11 @@ private fun UserBubbleLayout(text: String, pictures: Int, faded: Boolean, queued
     val ui = Clauderc.style
     val userFg = when (ui) {
         UiStyle.Tile -> c.onAccent
-        UiStyle.Ink -> c.onInverse
+        UiStyle.Ink -> c.fg
         UiStyle.Plate, UiStyle.Clear -> c.bg
     }
-    Box(modifier.fillMaxWidth().padding(top = Clauderc.spacing.sp2).alpha(if (faded) 0.5f else 1f), contentAlignment = Alignment.CenterEnd) {
+    val ink = ui == UiStyle.Ink
+    Box(modifier.fillMaxWidth().padding(top = if (ink) 0.dp else Clauderc.spacing.sp2).alpha(if (faded) 0.5f else 1f), contentAlignment = Alignment.CenterEnd) {
         Column(Modifier.fillMaxWidth(0.82f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (pictures > 0) {
                 Row(if (text.isEmpty()) Modifier.rewindBand() else Modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(pictures) { picture(it) } }
@@ -2463,7 +2500,7 @@ private fun UserBubbleLayout(text: String, pictures: Int, faded: Boolean, queued
                 BubbleSelection(enabled = true, mine = true) {
                     RunsText(
                         runs, Int.MAX_VALUE, userFg,
-                        Modifier.rewindBand().testTag("userBubble").bubble(mine = true).padding(horizontal = 16.dp, vertical = 10.dp),
+                        Modifier.rewindBand().testTag("userBubble").bubble(mine = true).padding(horizontal = 16.dp, vertical = if (ink) 12.dp else 10.dp),
                     )
                 }
             }
@@ -2493,7 +2530,8 @@ private fun Modifier.bubble(mine: Boolean, first: Boolean = true, last: Boolean 
             clip(shape).background(c.surface)
         }
         UiStyle.Ink -> if (mine) {
-            clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)).background(c.inverse)
+            val shape = RoundedCornerShape(22.dp, 22.dp, 8.dp, 22.dp)
+            shadow(if (c.isDark) 0.dp else 6.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).clip(shape).background(c.float).border(1.dp, c.edge, shape)
         } else if (first && last) {
             val shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 8.dp)
             clip(shape).background(c.card).border(1.dp, c.edge, shape)
@@ -2762,8 +2800,8 @@ private fun ToolRow(tool: ToolCall, row: Any, working: Boolean, full: ToolResult
             AnimatedVisibility(
                 tool.result == null && working,
                 Modifier.testTag("toolSpinner"),
-                enter = fadeIn(Motion.enter()),
-                exit = fadeOut(Motion.exit()) + shrinkHorizontally(Motion.exit()),
+                enter = fadeIn(Clauderc.motion.enter()),
+                exit = fadeOut(Clauderc.motion.exit()) + shrinkHorizontally(Clauderc.motion.exit()),
             ) {
                 Spinner(Modifier.padding(start = Clauderc.spacing.sp2), size = 12.dp, color = c.fg3)
             }
@@ -2814,14 +2852,14 @@ private fun ToolGroupRow(items: List<ChatItem>, working: Boolean, outputs: ToolO
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(Clauderc.radii.sm))
                 .listRowPress(PressRow.Compact, onClickLabel = if (fold.expanded) "收起" else "展开") { fold.toggle(scope, scroll) }
-                .padding(horizontal = toolRowHorizontal(Clauderc.style), vertical = 6.dp)
+                .toolRowSize()
                 .testTag("toolGroup"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 remember(tools, c.fg, c.danger) { groupSummary(tools, c.fg, c.danger) },
                 Modifier.weight(1f),
-                fontSize = if (plate) 12.sp else 13.sp,
+                fontSize = if (plate) 12.sp else toolRowText(),
                 fontFamily = if (plate) MonoFamily else null,
                 lineHeight = 1.5.em,
                 color = c.fg2,
@@ -2831,12 +2869,12 @@ private fun ToolGroupRow(items: List<ChatItem>, working: Boolean, outputs: ToolO
             remember(tools) { groupStat(tools) }?.let { PatchStatText(it) }
             AnimatedVisibility(
                 tools.any { it.result == null } && working,
-                enter = fadeIn(Motion.enter()),
-                exit = fadeOut(Motion.exit()) + shrinkHorizontally(Motion.exit()),
+                enter = fadeIn(Clauderc.motion.enter()),
+                exit = fadeOut(Clauderc.motion.exit()) + shrinkHorizontally(Clauderc.motion.exit()),
             ) {
                 Spinner(Modifier.padding(start = sp.sp2), size = 12.dp, color = c.fg3)
             }
-            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.padding(start = sp.sp2).size(18.dp).rotate(turn))
+            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.padding(start = sp.sp2).size(18.dp).rotate(turn))
         }
         if (fold.open) {
             Column(fold.modifier().padding(start = sp.sp3)) {
@@ -2867,23 +2905,23 @@ private fun AgentRow(agent: Subagent, live: Boolean, onOpen: (Subagent) -> Unit)
             .fillMaxWidth()
             .clip(RoundedCornerShape(Clauderc.radii.sm))
             .listRowPress(PressRow.Agent, enabled = agent.id != null, onClickLabel = "打开子代理") { onOpen(agent) }
-            .padding(horizontal = toolRowHorizontal(Clauderc.style), vertical = 6.dp)
+            .toolRowSize()
             .testTag("agentRow"),
         horizontalArrangement = Arrangement.spacedBy(sp.sp2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("子代理 ·", fontSize = 13.sp, color = c.fg3)
-        Text(agent.description.ifEmpty { agent.type }, Modifier.weight(1f), fontSize = 13.sp, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("子代理 ·", fontSize = toolRowText(), color = c.fg3)
+        Text(agent.description.ifEmpty { agent.type }, Modifier.weight(1f), fontSize = toolRowText(), color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // When it ends, the spinner fades out and gives its room back, as on a tool row.
         AnimatedVisibility(
             agent.running && live,
             Modifier.testTag("agentSpinner"),
-            enter = fadeIn(Motion.enter()),
-            exit = fadeOut(Motion.exit()) + shrinkHorizontally(Motion.exit()),
+            enter = fadeIn(Clauderc.motion.enter()),
+            exit = fadeOut(Clauderc.motion.exit()) + shrinkHorizontally(Clauderc.motion.exit()),
         ) {
             Spinner(size = 12.dp, color = c.fg3)
         }
-        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -2909,16 +2947,16 @@ private fun FoldRow(verb: String?, arg: String, fold: Fold, status: @Composable 
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(Clauderc.radii.sm))
                 .listRowPress(PressRow.Compact, onClickLabel = if (fold.expanded) "收起" else "展开") { fold.toggle(scope, scroll) }
-                .padding(horizontal = toolRowHorizontal(Clauderc.style), vertical = 6.dp),
+                .toolRowSize(),
             horizontalArrangement = Arrangement.spacedBy(sp.sp2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (verb != null) Text(verb, fontSize = 13.sp, color = c.fg3)
+            if (verb != null) Text(verb, fontSize = toolRowText(), color = c.fg3)
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Text(arg, Modifier.weight(1f), fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 status()
             }
-            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp).rotate(turn))
+            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp).rotate(turn))
         }
         if (fold.open) Box(fold.modifier()) { detail() }
     }
@@ -3031,7 +3069,7 @@ private fun NextPendingBanner(
                 )
             }
         }
-        SymbolButton(Symbols.Close, "关闭提示", onClick = onDismiss, small = true, tint = c.fg3)
+        SymbolButton(Symbols.Close, "关闭提示", onClick = onDismiss, small = true, tint = c.faint)
     }
 }
 
@@ -3247,7 +3285,7 @@ private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableSta
                         .clip(CircleShape)
                         .clickable(attachPress, controlPress(PressKind.Attach, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onAttach),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Symbols.Image, contentDescription = "添加图片", tint = if (enabled) c.fg2 else c.fg3) }
+                ) { Icon(Symbols.Image, contentDescription = "添加图片", tint = if (enabled) c.fg2 else c.faint) }
                 ComposerField(input, state, actions.onDraft)
                 val canSend = enabled && !state.sending && !state.rewinding && (text.isNotBlank() || state.attachments.isNotEmpty())
                 val sendPress = remember { MutableInteractionSource() }
@@ -3412,7 +3450,7 @@ private const val STAR_FRAME_MILLIS = 120
 private fun CliStar(visible: Boolean) {
     val c = Clauderc.colors
     val measurer = rememberTextMeasurer()
-    val style = TextStyle(color = c.accent, fontSize = 15.sp)
+    val style = TextStyle(color = c.action, fontSize = 15.sp)
     val frames = remember(measurer, style) { StarFrames.map { measurer.measure(it, style) } }
     Box(Modifier.size(14.dp, 20.dp).testTag("cliStar")) {
         if (visible) {
@@ -3496,7 +3534,7 @@ private fun LimitRow(limit: clauderc.app.protocol.Limit, text: String, enabled: 
         Text(
             buildAnnotatedString {
                 append("${kind}限额，${clauderc.app.ui.TimeText.resets(limit.resetsAt)}")
-                limit.autoResume?.let { r -> withStyle(SpanStyle(color = c.accent)) { append(" · ${clauderc.app.ui.TimeText.ahead(r.at)} 自动发出") } }
+                limit.autoResume?.let { r -> withStyle(SpanStyle(color = c.action)) { append(" · ${clauderc.app.ui.TimeText.ahead(r.at)} 自动发出") } }
             },
             fontSize = small,
             fontFamily = if (plate) MonoFamily else null,
@@ -3524,7 +3562,7 @@ private fun LimitRow(limit: clauderc.app.protocol.Limit, text: String, enabled: 
                 singleLine = true,
                 modifier = Modifier.weight(1f).heightIn(min = 36.dp).then(field).padding(horizontal = sp.sp3).testTag("limitInput"),
                 textStyle = TextStyle(color = c.fg, fontSize = if (plate) 14.sp else Clauderc.fontSizes.body, fontFamily = if (plate) MonoFamily else null),
-                cursorBrush = SolidColor(c.accent),
+                cursorBrush = SolidColor(c.action),
                 decorationBox = { inner ->
                     Box(Modifier.heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) {
                         if (text.isEmpty()) Text("要发的话", color = c.fg3, fontSize = if (plate) 14.sp else Clauderc.fontSizes.body)
@@ -3579,7 +3617,7 @@ private fun SlashPopup(hits: List<Command>, query: String, onPick: (Command) -> 
                         val at = if (query.isEmpty()) -1 else cmd.name.lowercase().indexOf(query.lowercase())
                         if (at < 0) append(cmd.name) else {
                             append(cmd.name.substring(0, at))
-                            withStyle(SpanStyle(color = c.accent)) { append(cmd.name.substring(at, at + query.length)) }
+                            withStyle(SpanStyle(color = c.action)) { append(cmd.name.substring(at, at + query.length)) }
                             append(cmd.name.substring(at + query.length))
                         }
                     },
@@ -3589,7 +3627,7 @@ private fun SlashPopup(hits: List<Command>, query: String, onPick: (Command) -> 
                 )
                 Text(cmd.description, Modifier.weight(1f), fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // A panel command is sent as is and opens the terminal.
-                if (cmd.panel == true) Icon(Symbols.Terminal, contentDescription = "会打开终端", tint = c.fg3, modifier = Modifier.size(16.dp))
+                if (cmd.panel == true) Icon(Symbols.Terminal, contentDescription = "会打开终端", tint = c.faint, modifier = Modifier.size(16.dp))
             }
         }
     }

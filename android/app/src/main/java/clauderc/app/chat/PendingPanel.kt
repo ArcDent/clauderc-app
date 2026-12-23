@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -59,12 +60,13 @@ import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.UnderlineField
+import clauderc.app.ui.components.WaitDot
 import clauderc.app.ui.theme.PressIndication
 import clauderc.app.ui.theme.PressRow
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
-import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.Symbols
+import clauderc.app.ui.theme.inkText
 
 /** .panel: the bottom sheet that replaces the composer while the session waits for the user. */
 @Composable
@@ -133,9 +135,20 @@ fun PendingPanel(
 @Composable
 private fun NeedLabel(text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp2), verticalAlignment = Alignment.CenterVertically) {
+        if (Clauderc.style == UiStyle.Ink) {
+            WaitDot()
+            Text(text, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = Clauderc.colors.fg)
+            return@Row
+        }
         StatusGlyph(Glyph.Need)
         Text(text, fontSize = Clauderc.fontSizes.caption, fontWeight = FontWeight.Medium, color = Clauderc.colors.accent)
     }
+}
+
+@Composable
+private fun AskTitle(text: AnnotatedString) {
+    if (Clauderc.style == UiStyle.Ink) Text(text, style = inkText(20.sp, 28.sp, Clauderc.colors.fg, FontWeight.Medium))
+    else Text(text, fontSize = Clauderc.fontSizes.title, lineHeight = 1.4.em)
 }
 
 @Composable
@@ -144,8 +157,9 @@ private fun PermissionContent(pending: Pending, enabled: Boolean, onAllow: () ->
     val sp = Clauderc.spacing
     val tool = pending.toolName.orEmpty()
     val (title, code) = permissionPrompt(tool, pending.input)
-    NeedLabel("等你允许")
-    Text(title, fontSize = Clauderc.fontSizes.title, lineHeight = 1.4.em)
+    val ink = Clauderc.style == UiStyle.Ink
+    NeedLabel(if (ink) "待确认" else "等你允许")
+    AskTitle(AnnotatedString(title))
     val ui = Clauderc.style
     val codeShape = if (ui == UiStyle.Plate) RectangleShape else RoundedCornerShape(Clauderc.radii.sm)
     Text(
@@ -171,11 +185,11 @@ private fun PermissionContent(pending: Pending, enabled: Boolean, onAllow: () ->
         PillButton(
             "拒绝",
             onClick = onDeny,
-            style = if (Clauderc.style == UiStyle.Plate) PillStyle.Danger else PillStyle.Outline,
+            style = if (ui == UiStyle.Plate) PillStyle.Danger else PillStyle.Outline,
             enabled = enabled,
             modifier = Modifier.weight(1f),
         )
-        PillButton("允许", onClick = onAllow, style = PillStyle.Accent, enabled = enabled, modifier = Modifier.weight(1f))
+        PillButton("允许", onClick = onAllow, style = PillStyle.Accent, enabled = enabled, modifier = Modifier.weight(if (ink) 1.4f else 1f))
     }
 }
 
@@ -229,15 +243,15 @@ private fun QuestionContent(key: String, questions: List<Question>, enabled: Boo
     fun answers() = questions.indices.map { i -> Answer(selected = selected[i].orEmpty().sorted().ifEmpty { null }, custom = written(i)) }
     val complete = questions.indices.all { written(it) != null || selected[it].orEmpty().isNotEmpty() }
 
-    NeedLabel(label ?: if (questions.size > 1) "等你回答 · ${questions.size} 题" else "等你回答")
+    val lead = label?.takeIf { Clauderc.style != UiStyle.Ink } ?: if (Clauderc.style == UiStyle.Ink) "待确认" else "等你回答"
+    NeedLabel(if (questions.size > 1) "$lead · ${questions.size} 题" else lead)
+    val m = Clauderc.motion
     questions.forEachIndexed { qi, q ->
-        Text(
+        AskTitle(
             buildAnnotatedString {
                 append(q.question)
                 if (q.multiSelect) withStyle(SpanStyle(fontSize = Clauderc.fontSizes.caption, color = Clauderc.colors.fg3)) { append("  可多选") }
             },
-            fontSize = Clauderc.fontSizes.title,
-            lineHeight = 1.4.em,
         )
         Column(Modifier.padding(horizontal = 0.dp)) {
             q.options.forEachIndexed { oi, option ->
@@ -280,8 +294,8 @@ private fun QuestionContent(key: String, questions: List<Question>, enabled: Boo
                 // The field opens in the row like a tool row's detail (durM in, durS out), lined up with the labels.
                 AnimatedVisibility(
                     on,
-                    enter = expandVertically(Motion.enter()) + fadeIn(Motion.enter()),
-                    exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.exit()),
+                    enter = expandVertically(m.change()) + fadeIn(m.change()),
+                    exit = shrinkVertically(m.exit()) + fadeOut(m.exit()),
                 ) {
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -325,10 +339,10 @@ private fun ChoiceRow(label: String, description: String, multi: Boolean, on: Bo
                 else -> Symbols.RadioUnchecked
             },
             contentDescription = null,
-            tint = if (on) c.accent else c.fg3,
+            tint = if (on) c.action else c.faint,
         )
         Column {
-            Text(label, fontSize = 15.sp, lineHeight = 1.5.em)
+            Text(label, fontSize = if (Clauderc.style == UiStyle.Ink) 16.sp else 15.sp, lineHeight = 1.5.em)
             if (description.isNotEmpty()) Text(description, fontSize = Clauderc.fontSizes.caption, color = c.fg2, lineHeight = 1.5.em)
         }
     }

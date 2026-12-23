@@ -88,7 +88,7 @@ class FieldsTest {
             val singleHint = compose.onNodeWithText("Single", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val multiHint = compose.onNodeWithText("Multiple", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals("$look single hint centered", singleBounds.center.y, singleHint.center.y, 1f)
-            assertEquals("$look multi hint has 10dp top padding", 20f, multiHint.top - multiBounds.top, 1f)
+            assertEquals("$look multi hint top padding", if (look == UiStyle.Ink) 24f else 20f, multiHint.top - multiBounds.top, 1f)
 
             single.performClick().assertIsFocused()
             val focus = when (look) {

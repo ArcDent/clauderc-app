@@ -1363,7 +1363,6 @@ class ScreensTest {
                     InkHubSheet(
                         pending = samplePending,
                         machines = machineList,
-                        sessions = mapOf("m-1" to sampleSessions),
                         currentMachineId = "m-1",
                         onDismiss = {},
                         onOpenPending = {},
@@ -1697,7 +1696,6 @@ class ScreensTest {
                     SessionsScreen(
                         sessionsState, {}, {}, {}, { _, _ -> }, {}, {},
                         machines = machineList,
-                        relays = relays,
                         initialInkTab = allTab,
                     )
                 }
@@ -1721,7 +1719,7 @@ class ScreensTest {
             open = { compose.onNodeWithTag("tileUsageCard").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
             }
         }
         shot(
@@ -1729,7 +1727,7 @@ class ScreensTest {
             open = { compose.onNodeWithTag("inkMachinePill").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays, initialInkTab = allTab)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, initialInkTab = allTab)
             }
         }
         shot(
@@ -1737,7 +1735,7 @@ class ScreensTest {
             open = { compose.onNodeWithTag("clearUsageGrid").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
             }
         }
         shot(
@@ -1745,7 +1743,7 @@ class ScreensTest {
             open = { compose.onNodeWithTag("plateUsageBlock").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
             }
         }
         val expiredWarnChat = chatState.copy(cache = SessionCache(now.minusSeconds(10 * minute), CacheTtl.OneHour))
@@ -1857,7 +1855,7 @@ class ScreensTest {
             open = { compose.onNodeWithTag("tileUsageCard").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
             }
         }
         shot(
@@ -1865,7 +1863,7 @@ class ScreensTest {
             open = { compose.onNodeWithTag("inkMachinePill").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, relays = relays, initialInkTab = allTab)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, initialInkTab = allTab)
             }
         }
     }

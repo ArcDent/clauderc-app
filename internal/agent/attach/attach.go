@@ -247,6 +247,7 @@ type Conn struct {
 	replies chan struct{}
 
 	ops           chan struct{} // 1-slot semaphore serializing operations, cancelable via ctx
+	lastSend      time.Time     // under ops, the last keys typed by hand
 	writeSem      chan struct{} // 1-slot semaphore serializing multi-chunk writes
 	writes        chan writeReq // serialized PTY writes, allowing ctx cancellation while blocked
 	pasteCanceled bool          // under writeSem, until the next guarded write sees the echo settle
@@ -550,13 +551,17 @@ func (c *Conn) waitQuiet(ctx context.Context, quiet, max time.Duration, sinceDra
 }
 
 // Send types steps, one operation at a time per attach; waiting for the
-// operation lock honors ctx cancellation.
+// operation lock honors ctx cancellation. These are the keys typed by hand.
 func (c *Conn) Send(ctx context.Context, steps []Step) error {
 	if err := c.lock(ctx, c.ops); err != nil {
 		return err
 	}
 	defer c.unlockOps()
-	return c.send(ctx, steps, false)
+	err := c.send(ctx, steps, false)
+	if err == nil {
+		c.lastSend = time.Now()
+	}
+	return err
 }
 
 func (c *Conn) send(ctx context.Context, steps []Step, checkScreen bool) error {
@@ -644,6 +649,17 @@ func (c *Conn) Do(ctx context.Context, fn func(t *Term) error) error {
 		return err
 	}
 	defer c.unlockOps()
+	// Send returns before its keys are redrawn. Without the pause automatic
+	// keys leave each other, fn would act on the screen from before them.
+	if left := keyWait - time.Since(c.lastSend); left > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.done:
+			return ErrClosed
+		case <-time.After(left):
+		}
+	}
 	return fn(&Term{c: c, ctx: ctx})
 }
 

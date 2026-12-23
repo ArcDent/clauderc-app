@@ -94,7 +94,7 @@ fun PairScreen(
     val sp = Clauderc.spacing
     // The camera opens once the page has slid in: opening it during the slide made the page stutter.
     var cameraReady by remember { mutableStateOf(false) }
-    val cameraDelay = Clauderc.motion.durM.toLong()
+    val cameraDelay = Motion.base.durM.toLong()
     LaunchedEffect(Unit) {
         delay(cameraDelay)
         cameraReady = true

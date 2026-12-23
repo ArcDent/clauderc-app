@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -80,6 +81,9 @@ import clauderc.app.protocol.GitShowRequest
 import clauderc.app.protocol.GitShowResponse
 import clauderc.app.protocol.Method
 import clauderc.app.ui.baseName
+import clauderc.app.ui.components.InkPageBar
+import clauderc.app.ui.components.InkTitlePill
+import clauderc.app.ui.components.inkPillSurface
 import clauderc.app.ui.components.smallPressButton
 import clauderc.app.ui.components.smallButtonTint
 import clauderc.app.ui.components.AppBar
@@ -371,13 +375,14 @@ fun DiffMorphPanel(
 }
 
 @Composable
-fun CommitScreen(hash: String, state: Loadable<GitShowResponse>, onBack: () -> Unit, onOpenFile: (CommitFile) -> Unit) {
+fun CommitScreen(hash: String, state: Loadable<GitShowResponse>, onBack: () -> Unit, onOpenFile: (CommitFile) -> Unit, dir: String = "") {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val card = Clauderc.look.cards
     val plate = Clauderc.style == UiStyle.Plate
     Column(Modifier.fillMaxSize().page()) {
-        AppBar(navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = onBack) }, title = { BarTitle(hash.take(7), mono = true) })
+        if (Clauderc.style == UiStyle.Ink) InkPageBar(onBack) { InkTitlePill(hash.take(7), baseName(dir).ifEmpty { null }, Modifier.inkPillSurface()) }
+        else AppBar(navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = onBack) }, title = { BarTitle(hash.take(7), mono = true) })
         val show = state.value
         when {
             state.error != null -> Text(state.error, Modifier.padding(sp.page), color = c.danger, fontSize = Clauderc.fontSizes.label)
@@ -615,8 +620,15 @@ fun DiffScreen(path: String, subtitle: String, state: Loadable<GitDiffResponse>,
     val sp = Clauderc.spacing
     val diff = state.value
     val lines = remember(diff?.patch) { parsePatch(diff?.patch.orEmpty()) }
+    val counts: (@Composable () -> Unit)? = if (diff == null || diff.binary) null else ({
+        Counts(lines.count { it.kind == DiffKind.Add }, lines.count { it.kind == DiffKind.Del })
+    })
     Column(Modifier.fillMaxSize().page()) {
-        AppBar(
+        if (Clauderc.style == UiStyle.Ink) InkPageBar(
+            onBack,
+            end = counts?.let { { Box(Modifier.widthIn(min = 48.dp), contentAlignment = Alignment.Center) { it() } } },
+        ) { InkTitlePill(path.substringAfterLast('/'), subtitle, Modifier.inkPillSurface()) }
+        else AppBar(
             navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = onBack) },
             title = {
                 BarTitle(path.substringAfterLast('/'), mono = true) {
@@ -624,9 +636,7 @@ fun DiffScreen(path: String, subtitle: String, state: Loadable<GitDiffResponse>,
                 }
             },
             actions = {
-                if (diff != null && !diff.binary) {
-                    Box(Modifier.padding(end = sp.sp4)) { Counts(lines.count { it.kind == DiffKind.Add }, lines.count { it.kind == DiffKind.Del }) }
-                }
+                counts?.let { Box(Modifier.padding(end = sp.sp4)) { it() } }
             },
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {

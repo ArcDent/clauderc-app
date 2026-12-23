@@ -123,8 +123,7 @@ private fun stackedForFont() = LocalDensity.current.fontScale >= STACKED_FONT_SC
 /** The least height of one settings row (demo.html `.sitem`). */
 @Composable
 internal fun settingsRowMinHeight(): Dp = when (Clauderc.style) {
-    UiStyle.Tile, UiStyle.Clear -> 56.dp
-    UiStyle.Ink -> 58.dp
+    UiStyle.Tile, UiStyle.Clear, UiStyle.Ink -> 56.dp
     UiStyle.Plate -> 54.dp
 }
 
@@ -285,7 +284,7 @@ private fun UpdateTailGlyph(phase: UpdatePhase, animated: Boolean) {
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         if (showRefresh || refreshAlpha > 0.01f) {
             Icon(
-                Symbols.Refresh, contentDescription = null, tint = c.fg3,
+                Symbols.Refresh, contentDescription = null, tint = c.faint,
                 modifier = Modifier.size(19.dp).graphicsLayer { alpha = refreshAlpha; scaleX = refreshScale; scaleY = refreshScale },
             )
         }
@@ -536,7 +535,7 @@ private fun UpdateBannerActionButton(label: String, onClick: () -> Unit) {
     val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
     val p = if (ui == UiStyle.Plate) pressProgress(press, PressKind.Plain).value else 0f
-    val fg = if (ui == UiStyle.Plate) lerp(c.fg, c.bg, p) else c.accent
+    val fg = if (ui == UiStyle.Plate) lerp(c.fg, c.bg, p) else c.action
     val hit = when (ui) { UiStyle.Tile, UiStyle.Clear -> c.surface; UiStyle.Ink -> c.surface2; UiStyle.Plate -> Color.Unspecified }
 
     Box(
@@ -561,7 +560,7 @@ private fun UpdateBannerActionButton(label: String, onClick: () -> Unit) {
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, color = fg, fontSize = 12.5.sp, fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(label, color = fg, fontSize = if (ui == UiStyle.Ink) 14.sp else 12.5.sp, fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold, textAlign = TextAlign.Center)
         }
     }
 }

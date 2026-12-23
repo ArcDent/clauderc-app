@@ -27,8 +27,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.Fleet
 import clauderc.app.data.UiStyle
 import clauderc.app.machines.PendingEntry
-import clauderc.app.net.RelayLink
-import clauderc.app.net.ConnectionState
 import clauderc.app.net.RemoteException
 import clauderc.app.protocol.DirsRecentResponse
 import clauderc.app.protocol.ErrorCode
@@ -134,7 +132,7 @@ class ListScreensTest {
         )
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                accent = Clauderc.colors.accent
+                accent = Clauderc.colors.action
                 SessionsScreen(
                     state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
@@ -142,12 +140,13 @@ class ListScreensTest {
                 )
             }
         }
-        compose.onNodeWithText("上下文 37% · ", substring = true).assertIsDisplayed()
-        val ask = compose.onNodeWithText("需要你回复 · 是否现在开始 collector 和 feed 切换？").assertIsDisplayed()
+        // A third of the context is nothing to write about; from half on it is.
+        compose.onNodeWithText("37%").assertDoesNotExist()
+        val ask = compose.onNodeWithText("等你回复 · 是否现在开始 collector 和 feed 切换？").assertIsDisplayed()
         // The clickable row merges its texts: the name, the time and this line.
-        val text = ask.fetchSemanticsNode().config[SemanticsProperties.Text].first { it.text.startsWith("需要你回复") }
+        val text = ask.fetchSemanticsNode().config[SemanticsProperties.Text].first { it.text.startsWith("等你回复") }
         val word = text.spanStyles.single { it.start == 0 }
-        assertEquals("需要你回复", text.text.substring(word.start, word.end))
+        assertEquals("等你回复", text.text.substring(word.start, word.end))
         assertEquals(accent, word.item.color)
         compose.onNodeWithText("工作中 · 正在查 22:04 订阅更新改了什么").assertIsDisplayed()
         // Without progress the line is the state alone.
@@ -418,7 +417,7 @@ class ListScreensTest {
             val selection = clauderc.app.Selection()
             hub.setCredentials(listOf(work, home))
             compose.setContent {
-                ClaudercTheme(darkTheme = false) {
+                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
                     clauderc.app.HomeNavBarContent(selection, fleet, visible = true)
                 }
             }
@@ -509,7 +508,6 @@ class ListScreensTest {
                 SessionsScreen(
                     state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groups, usage = usage),
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                    relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
                 )
             }
         }
@@ -521,17 +519,15 @@ class ListScreensTest {
         compose.onNodeWithText("landing 页").assertDoesNotExist()
         compose.onNodeWithText("37%").assertDoesNotExist()
 
-        // Tapping center machine pill opens InkStatusPanel with 5h/weekly usage bars & relay status.
+        // Tapping center machine pill opens InkStatusPanel with 5h/weekly usage bars.
         compose.onNodeWithTag("inkMachinePill").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("inkStatusPanel").assertIsDisplayed()
         compose.onNodeWithText("37%").assertIsDisplayed()
         compose.onNodeWithText("64%").assertIsDisplayed()
         compose.onNodeWithText("管理启动档位名").assertIsDisplayed()
-        compose.onNodeWithText("中转服务器").assertIsDisplayed()
-        compose.onNodeWithText("中转服务器").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("relay.example.com").assertIsDisplayed()
+        // The relay has its row on 设置; here it is only about this machine.
+        compose.onNodeWithText("中转服务器").assertDoesNotExist()
         compose.onNodeWithTag("morphScrim").performClick()
         compose.waitForIdle()
 

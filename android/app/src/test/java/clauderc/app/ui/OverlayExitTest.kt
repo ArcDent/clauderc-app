@@ -655,7 +655,6 @@ class OverlayExitTest {
                 }
                 if (createOpen) {
                     CreateSessionMorphPanel(
-                        machineName = "Mac mini",
                         state = createState,
                         anchor = null,
                         onClose = { createOpen = false },
@@ -750,11 +749,13 @@ class OverlayExitTest {
         advanceMid()
         compose.onNodeWithText("这个目录还没被信任").assertExists()
         compose.onNodeWithTag("inkCreateMorph").assertExists()
-        assertTrue("does not navigate before form closes", navigated.isEmpty())
+        assertTrue("does not navigate under the trust sheet", navigated.isEmpty())
         advanceEnd()
         compose.onNodeWithText("这个目录还没被信任").assertDoesNotExist()
-        compose.onNodeWithTag("inkCreateMorph").assertDoesNotExist()
         assertEquals(listOf("s-new"), navigated)
+        // No page comes in over it here, so the panel gives up waiting after a second.
+        compose.mainClock.advanceTimeBy(1_200)
+        compose.onNodeWithTag("inkCreateMorph").assertDoesNotExist()
 
         compose.mainClock.autoAdvance = true
         createdId = null

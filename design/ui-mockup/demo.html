@@ -2973,6 +2973,244 @@ svg.hs { display: none; flex: none; overflow: visible; }
   :root[data-look="ink"] .kc-bar .kc-head-a { display: none; }
   :root[data-look="ink"] .kc-bar.kc-work.kc-on .kc-head:not(.kc-head-a) { opacity: 1; }
 }
+
+/* ==================== 第二十六轮：浮墨竖屏的交互、界面和动效 ====================
+   橙色只表示「等你」：等待的实点和右下圆钮。文字只有主、次两级，--c-deco 只画不用读的东西。
+   曲线三条照 APP 的 Motion.kt：--ease 减速、--ease-in 加速离开、--goo 弹出；页面推入用 --push。 */
+:root[data-look="ink"] {
+  --c-fg3: #A1A1A6; --c-deco: #707076;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1); --ease-in: cubic-bezier(0.55, 0, 0.85, 0.35);
+  --spring: cubic-bezier(0.34, 1.24, 0.64, 1); --goo: cubic-bezier(0.34, 1.24, 0.64, 1); --push: cubic-bezier(0.25, 1, 0.5, 1);
+  --d-f: calc(120ms * var(--slow)); --d-s: calc(180ms * var(--slow)); --d-m: calc(240ms * var(--slow)); --d-l: calc(280ms * var(--slow)); --d-morph: calc(380ms * var(--slow));
+}
+:root[data-look="ink"][data-theme="light"] { --c-fg2: #66645F; --c-fg3: #66645F; --c-deco: #8C8982; }
+/* 缓存圈的动画是定过的，沿用原来的时长 */
+:root[data-look="ink"] [data-kc] { --d-s: calc(160ms * var(--slow)); --d-m: calc(300ms * var(--slow)); --d-l: calc(380ms * var(--slow)); }
+
+/* 只画不读的地方用装饰灰 */
+:root[data-look="ink"] :is(.brush-tabs button:not(.on), .pq .ms, .pm .chev, .ctl > .ms:last-child, .tasks-h .ms, .orb-icon, .sitem > .ms:last-child:not(:first-child)) { color: var(--c-deco); }
+:root[data-look="ink"] .glyph { border-color: var(--c-deco); }
+:root[data-look="ink"] .g-work { border-color: var(--c-s3); border-top-color: var(--c-fg); }
+:root[data-look="ink"] :is(.g-need, .g-reply) { border: 0; background: var(--c-acc); transform: scale(0.8); }
+:root[data-look="ink"] .g-stop { border: 0; background: var(--c-deco); }
+:root[data-look="ink"][data-accring] :is(.g-need, .g-reply, .dot-wait) { box-shadow: 0 0 0 1.25px var(--c-fg); }
+:root[data-look="ink"] .radio { border-color: var(--c-deco); }
+:root[data-look="ink"] .dr-item.on .ms { color: var(--c-fg); }
+:root[data-look="ink"] .working .spark { color: var(--c-fg); }
+:root[data-look="ink"] .mode-spin svg.hs { color: var(--c-fg); }
+:root[data-look="ink"] :is(.empty-all, .pn-foot button, .upd-bact-in) { color: var(--c-fg); font-weight: 600; }
+:root[data-look="ink"] .ai.md a, :root[data-look="ink"] .ai.md [data-act="link"] { color: var(--c-fg); text-decoration: underline; text-underline-offset: 3px; }
+:root[data-look="ink"] .wu-clash { color: var(--c-fg); font-weight: 600; }
+:root[data-look="ink"] [data-kc].kc-warn { color: var(--c-fg); font-weight: 700; }
+
+/* 字号收成七级 */
+:root[data-look="ink"] :is(.tab, .day, .cap, .grp-h, .grp-h span:not(.ms), .dr-sec, .sec, .us-top i, .us-top span, .fsec, .branchbar, .branch-up, .code-h, .pend .tool, .tline-h .diff, .agent, .agent > i:last-child, .kc-row, .toast) { font-size: 13px; }
+:root[data-look="ink"] :is(.cmt-meta, .file .n span:not(.ms), .tline-item span:not(.ms)) { font-size: 13px; }
+:root[data-look="ink"] .tab { line-height: 16px; }
+:root[data-look="ink"] :is(.cmt-l1 b, .file .n b) { font-size: 16px; }
+:root[data-look="ink"] .pn-title { padding: 20px 20px 8px; font-size: 24px; line-height: 32px; }
+:root[data-look="ink"] .brush-tabs button { line-height: 38px; }
+:root[data-look="ink"] .brush { top: 24px; transition: left calc(300ms * var(--slow)) var(--goo), width calc(300ms * var(--slow)) var(--goo); }
+:root[data-look="ink"] :is(.fsec button, .ctl b) { font-size: 14px; font-weight: 600; }
+:root[data-look="ink"] .fsec button { color: var(--c-fg); padding: 6px 8px; margin-right: -8px; border-radius: 16px; }
+
+/* 页面：往下一层整页推入，旧页让开四分之一，都是 280ms */
+:root[data-look="ink"] .page { transition: transform var(--d-l) var(--push); }
+:root[data-look="ink"] .page-out { transition: transform var(--d-l) var(--push); }
+:root[data-look="ink"] .page-under { transform: translateX(-25%); filter: none; }
+:root[data-look="ink"] .page.still { transition: none; }
+:root[data-look="ink"] .app { transition: transform calc(340ms * var(--slow)) var(--ease), border-radius calc(340ms * var(--slow)) var(--ease), box-shadow calc(340ms * var(--slow)); }
+:root[data-look="ink"] .drawer { transition: opacity calc(340ms * var(--slow)), transform calc(340ms * var(--slow)) var(--ease); }
+:root[data-look="ink"] .nav { transition: transform var(--d-l) var(--push); }
+:root[data-look="ink"] .tab-ind { transition-duration: var(--d-m); }
+:root[data-look="ink"] .leaving { position: absolute; inset: 0; z-index: 40; pointer-events: none; }
+
+/* 面板：380ms 长出来，内容第 60ms 起淡入；收回 200ms */
+:root[data-look="ink"] .scrim { transition: opacity var(--d-s) var(--ease); }
+:root[data-look="ink"] .morph-body { max-height: 675px; transition: opacity var(--d-f) var(--ease-in), transform var(--d-f) var(--ease-in); }
+:root[data-look="ink"] .morph.on .morph-body { transition: opacity calc(160ms * var(--slow)) var(--ease) calc(60ms * var(--slow)), transform calc(160ms * var(--slow)) var(--ease) calc(60ms * var(--slow)); }
+:root[data-look="ink"] :is(.morph.tall .morph-in, .morph.tall .morph-body) { max-height: 675px; }
+:root[data-look="ink"] .morph-ghost { transition: opacity var(--d-f) var(--ease); }
+
+/* 会话行：首行会话名加一个时间，次行整行留给那句话 */
+:root[data-look="ink"] .row { gap: 10px; }
+:root[data-look="ink"] .kc-heading { min-height: 24px; }
+:root[data-look="ink"] .row-title { font-size: 17px; line-height: 24px; }
+:root[data-look="ink"] .kc-row { line-height: 20px; }
+:root[data-look="ink"] .kc-row:not(.kc-expired) { max-width: 10em; }
+:root[data-look="ink"] .row-time { flex: none; margin-left: 8px; font-size: 13px; line-height: 20px; color: var(--c-fg2); font-variant-numeric: tabular-nums; }
+:root[data-look="ink"] .kc-row:not([hidden]):not(.kc-expired) ~ .row-time { display: none; }
+:root[data-look="ink"] .kc-heading.tight :is(.kc-number, .row-time) { display: none; }
+:root[data-look="ink"] .row-sub { display: flex; align-items: flex-start; gap: 12px; margin-top: 4px; font-size: 14px; line-height: 22px; white-space: normal; }
+:root[data-look="ink"] .rs-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
+:root[data-look="ink"] .rs-text.two { -webkit-line-clamp: 2; }
+:root[data-look="ink"] .rs-text b { font-weight: 600; color: var(--c-fg); }
+:root[data-look="ink"] .rs-dir { display: inline-block; max-width: 25%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+:root[data-look="ink"] .rs-ctx { flex: none; font-size: 13px; font-variant-numeric: tabular-nums; }
+:root[data-look="ink"] .swipe.gap { margin-top: 12px; }
+:root[data-look="ink"] .off-note { margin: -6px 24px 10px; font-size: 13px; color: var(--c-fg2); }
+:root[data-look="ink"] .pill .dot.off { background: none; box-shadow: inset 0 0 0 1.5px var(--c-deco); }
+/* 目录行：一行放下，先缩分支名，再截目录名 */
+:root[data-look="ink"] .dir-h { align-items: center; white-space: nowrap; }
+:root[data-look="ink"] .dir-h b { flex: 0 1 auto; min-width: 64px; overflow: hidden; text-overflow: ellipsis; }
+:root[data-look="ink"] .dir-h [data-open-git] { flex: 0 1000 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; }
+:root[data-look="ink"] .dir-h .dir-n { flex: none; margin-left: auto; font-family: var(--font); display: inline-flex; align-items: center; gap: 6px; }
+:root[data-look="ink"] .dir-h .dir-n.wait { color: var(--c-fg); font-weight: 600; }
+:root[data-look="ink"] .dot-wait { width: 8px; height: 8px; border-radius: 50%; background: var(--c-acc); flex: none; display: inline-block; }
+
+/* 右下圆钮：没人等和有人等是上下两层，互相淡过去 */
+:root[data-look="ink"] .orb-machine.has { background: var(--c-float); }
+:root[data-look="ink"] .orb-machine.has:active { background: var(--c-float); }
+:root[data-look="ink"] .orb-machine > * { transition: opacity var(--d-s) var(--ease); }
+:root[data-look="ink"] .orb-machine::after { display: none; }
+:root[data-look="ink"] .orb-icon { font-size: 24px; }
+:root[data-look="ink"] .orb-machine.has .orb-icon { opacity: 0; transform: none; }
+:root[data-look="ink"] .orb-bg { position: absolute; inset: 0; border-radius: 50%; background: var(--c-acc); opacity: 0; }
+:root[data-look="ink"] .orb-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2.5px var(--c-acc); opacity: 0; pointer-events: none; }
+:root[data-look="ink"] .orb-nums { position: relative; display: grid; place-items: center; opacity: 0; font-size: 22px; line-height: 28px; font-weight: 600; color: var(--c-on-acc); font-variant-numeric: tabular-nums; }
+:root[data-look="ink"] .orb-nums > * { grid-area: 1 / 1; }
+:root[data-look="ink"] .orb-machine.has :is(.orb-bg, .orb-nums) { opacity: 1; }
+
+/* 「等你」面板 */
+:root[data-look="ink"] .wq { display: flex; align-items: center; gap: 12px; min-height: 68px; margin: 0 8px; padding: 8px 12px; border-radius: 16px; cursor: pointer; transition: background-color var(--d-s) var(--ease); }
+:root[data-look="ink"] .wq:active { background-color: var(--c-s3); transition-duration: calc(80ms * var(--slow)); }
+:root[data-look="ink"] .wq .t { flex: 1; min-width: 0; }
+:root[data-look="ink"] .wq .t > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-look="ink"] .wq .t > b { font-size: 17px; line-height: 24px; font-weight: 500; }
+:root[data-look="ink"] .wq .t > span { font-size: 14px; line-height: 22px; color: var(--c-fg2); }
+:root[data-look="ink"] .wq em { font-style: normal; font-weight: 600; color: var(--c-fg); }
+
+/* 右下圆钮面板里的目标机：一台一行，当前这台打勾 */
+:root[data-look="ink"] .mc { display: flex; align-items: center; gap: 10px; height: 52px; margin: 0 8px; padding: 0 12px; border-radius: 16px; cursor: pointer; transition: background-color var(--d-s) var(--ease); }
+:root[data-look="ink"] .mc:active { background-color: var(--c-s3); transition-duration: calc(80ms * var(--slow)); }
+:root[data-look="ink"] .mc b { flex: 1; min-width: 0; font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-look="ink"] .mc span:not(.ms) { flex: none; font-size: 14px; color: var(--c-fg2); }
+:root[data-look="ink"] .mc.off b { color: var(--c-fg2); font-weight: 400; }
+:root[data-look="ink"] .mc i { flex: none; width: 20px; height: 20px; display: grid; }
+:root[data-look="ink"] .mc i .ms { font-size: 20px; }
+:root[data-look="ink"] .us { padding: 12px 20px 2px; }
+:root[data-look="ink"] .us-top b { font-size: 24px; line-height: 32px; font-weight: 600; }
+:root[data-look="ink"] .wu-row { min-height: 44px; }
+
+/* 侧栏：第一项是搜索；搜索时右边那页整个推出去，侧栏铺满 */
+:root[data-look="ink"] .dr-find { position: relative; height: 52px; margin: 0 14px 6px; }
+:root[data-look="ink"] .dr-find .dr-item { margin: 0; height: 52px; padding: 0 14px; transition: opacity var(--d-f), background-color var(--d-s) var(--ease); }
+:root[data-look="ink"] .find-box { position: absolute; left: 0; top: 2px; width: 270px; height: 48px; padding: 0 6px 0 14px; display: flex; align-items: center; gap: 14px; border-radius: 24px; background: var(--c-float); box-shadow: var(--c-shadow); opacity: 0; pointer-events: none; transition: opacity var(--d-f), width var(--d-m) var(--ease); }
+:root[data-look="ink"] .find-box .ms { color: var(--c-fg2); }
+:root[data-look="ink"] .find-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 0; font: 16px var(--font); color: var(--c-fg); }
+:root[data-look="ink"] .find-box input::placeholder { color: var(--c-fg2); opacity: 1; }
+:root[data-look="ink"] .find-box button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; opacity: 0; pointer-events: none; transition: opacity var(--d-f); }
+:root[data-look="ink"] .find-box.has button { opacity: 1; pointer-events: auto; }
+:root[data-look="ink"] .find-box button .ms { font-size: 20px; }
+:root[data-look="ink"] .dr-body { transition: opacity var(--d-f); }
+:root[data-look="ink"] .dr-hits { position: absolute; left: 0; right: 0; top: 192px; bottom: 0; overflow-y: auto; scrollbar-width: none; padding-bottom: 24px; opacity: 0; pointer-events: none; transition: opacity var(--d-f); }
+:root[data-look="ink"] .dr-hits .row { margin: 0 6px; }
+:root[data-look="ink"] .dr-hits .hit { font-weight: 700; color: var(--c-fg); }
+:root[data-look="ink"] .dr-none { padding: 20px 28px; font-size: 16px; color: var(--c-fg2); }
+:root[data-look="ink"] .phone.finding .app { transform: translateX(440px) scale(0.84); transition: transform var(--d-m) var(--ease); }
+:root[data-look="ink"] .phone.finding .find-box { width: calc(100% + 0px); opacity: 1; pointer-events: auto; }
+:root[data-look="ink"] .phone.finding :is(.dr-find .dr-item, .dr-body, .dr-orb) { opacity: 0; pointer-events: none; }
+:root[data-look="ink"] .phone.finding .dr-hits { opacity: 1; pointer-events: auto; }
+:root[data-look="ink"] .dr-orb { transition: opacity var(--d-f), transform var(--d-s) var(--spring); }
+
+/* 聊天：同一回合挨着，新一轮拉开 */
+:root[data-look="ink"] .msgs { gap: 8px; }
+:root[data-look="ink"] .me { margin-top: 16px; padding: 12px 16px; line-height: 26px; }
+:root[data-look="ink"] .me + .me { margin-top: 0; }
+:root[data-look="ink"] .tline { color: var(--c-fg2); }
+:root[data-look="ink"] .tline-h { min-height: 40px; }
+:root[data-look="ink"] :is(.tline-list, .task-list, .isec) { transition-duration: var(--d-s); }
+:root[data-look="ink"] .sec-out { position: absolute; left: 0; right: 0; bottom: 0; }
+:root[data-look="ink"] .in-sec > div { position: relative; display: flex; flex-direction: column; justify-content: flex-end; }
+:root[data-look="ink"] .pend-k { color: var(--c-fg); font-size: 14px; font-weight: 600; }
+:root[data-look="ink"] .pend-k .dot { width: 8px; height: 8px; }
+:root[data-look="ink"] .pend h3 { line-height: 28px; }
+:root[data-look="ink"] .tasks-h .sq { background: var(--c-fg); border-radius: 2px; width: 9px; height: 9px; }
+
+/* 进行中是实心方块加粗字，没开始是空心方块 */
+:root[data-look="ink"] .task[data-st="doing"] .ms { font-variation-settings: "FILL" 1, "wght" 400, "opsz" 24; }
+:root[data-look="ink"] .task[data-st="doing"] span:not(.ms) { font-weight: 600; }
+:root[data-look="ink"] .code { border-radius: 16px; }
+:root[data-look="ink"] .ai code { border-radius: 8px; }
+
+/* 岛上方一排：左边「下一个」条，右边回到最新 */
+:root[data-look="ink"] .hints { display: flex; align-items: center; }
+:root[data-look="ink"] .hints:has(.nextbar), :root[data-look="ink"] .hints.last-on { padding-bottom: 8px; }
+:root[data-look="ink"] .nb-slot { flex: 1; min-width: 0; }
+:root[data-look="ink"] .tl-slot { position: relative; flex: none; width: 0; height: 0; transition: width var(--d-s) var(--ease); }
+:root[data-look="ink"] .hints.last-on .tl-slot { width: 48px; height: 40px; }
+:root[data-look="ink"] .to-last { position: absolute; right: 0; top: 0; width: 40px; height: 40px; opacity: 0; transform: scale(0.8); pointer-events: none; transition: opacity var(--d-f) var(--ease-in), transform var(--d-f) var(--ease-in), background-color var(--d-s) var(--ease); }
+:root[data-look="ink"] .to-last .ms { font-size: 20px; }
+:root[data-look="ink"] .hints.last-on .to-last { opacity: 1; transform: none; pointer-events: auto; transition: opacity var(--d-s) var(--ease), transform var(--d-s) var(--ease), background-color var(--d-s) var(--ease); }
+:root[data-look="ink"] .hints.last-on .to-last:active { transform: scale(0.91); transition-duration: calc(80ms * var(--slow)); }
+:root[data-look="ink"] .nextbar { width: auto; max-width: none; margin: 0; min-height: 52px; padding: 5px 14px; gap: 12px; border-radius: 26px; animation: none; touch-action: pan-y; }
+:root[data-look="ink"] .nextbar .dot { width: 8px; height: 8px; }
+:root[data-look="ink"] .nextbar .t { flex: 1; min-width: 0; }
+:root[data-look="ink"] .nextbar .t > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-look="ink"] .nextbar .t b { font-size: 14px; line-height: 22px; font-weight: 600; }
+:root[data-look="ink"] .nextbar .t em { font-weight: 400; }
+:root[data-look="ink"] .nextbar .t span { font-size: 13px; line-height: 20px; color: var(--c-fg2); }
+:root[data-look="ink"] .nextbar > .ms { color: var(--c-deco); }
+
+/* 新建会话：第一句话在最上面，其余一行一个当前值，点开就地展开 */
+:root[data-look="ink"] .ns { padding: 4px 20px 8px; }
+:root[data-look="ink"] .ns-say { display: block; width: 100%; padding: 12px 14px; border: 0; outline: 2px solid transparent; outline-offset: -2px; resize: none; border-radius: 16px; background: var(--c-s1); box-shadow: inset 0 0 0 1px var(--c-edge); color: var(--c-fg); font: 16px/26px var(--font); }
+:root[data-look="ink"][data-theme="light"] .ns-say { background: var(--c-bg); }
+:root[data-look="ink"] .ns-say:focus { outline-color: var(--c-fg); }
+:root[data-look="ink"] .ns-say::placeholder, :root[data-look="ink"] .ns-h input::placeholder { color: var(--c-fg2); opacity: 1; }
+:root[data-look="ink"] .ns-h { display: flex; align-items: center; gap: 12px; width: calc(100% + 24px); min-height: 52px; margin: 0 -12px; padding: 0 12px; border-radius: 16px; text-align: left; transition: background-color var(--d-s) var(--ease); }
+:root[data-look="ink"] button.ns-h:active { background-color: var(--c-s3); transition-duration: calc(80ms * var(--slow)); }
+:root[data-look="ink"] .ns-h > span:first-child { flex: none; width: 56px; font-size: 14px; color: var(--c-fg2); }
+:root[data-look="ink"] .ns-h b { flex: 1; min-width: 0; font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-look="ink"] .ns-h input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 0; font: 16px var(--font); color: var(--c-fg); }
+:root[data-look="ink"] .ns-h > .ms { font-size: 20px; color: var(--c-deco); transition: transform var(--d-s) var(--ease); }
+:root[data-look="ink"] .ns-x { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--d-s) var(--ease-in); }
+:root[data-look="ink"] .ns-x > div { min-height: 0; overflow: hidden; padding: 0 0 0 12px; }
+:root[data-look="ink"] .ns-row.open .ns-x { grid-template-rows: 1fr; transition-timing-function: var(--ease); }
+:root[data-look="ink"] .ns-row.open .ns-h > .ms { transform: rotate(180deg); }
+:root[data-look="ink"] .ns-x .f-inp { margin: 2px 0 6px; font-size: 14px; border: 0; }
+:root[data-look="ink"] .ns-x .opt { padding: 8px 12px 8px 4px; }
+:root[data-look="ink"] .ns-x .ns-md { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--c-fg2); }
+:root[data-look="ink"] .ns-x .ns-md span { width: 64px; flex: none; }
+:root[data-look="ink"] .morph-foot .f-btn { height: 48px; font-size: 16px; }
+:root[data-look="ink"] .f-btn { font-size: 14px; }
+
+:root[data-look="ink"] .ns-x .f-inp.bad { box-shadow: inset 0 0 0 1.5px var(--c-danger); }
+
+/* git：标题放第一位，分支名和提交编号同一行 */
+:root[data-look="ink"] .cmt-meta { display: flex; align-items: center; gap: 6px; }
+:root[data-look="ink"] .cmt-meta > span:last-child { flex: none; }
+:root[data-look="ink"] .ref-tag { font-size: 13px; line-height: 18px; padding: 0 7px; border-radius: 8px; }
+:root[data-look="ink"] .ref-tag.head { background: var(--c-s3); color: var(--c-fg); font-weight: 600; }
+:root[data-look="ink"] .ref-tag.tag { background: var(--c-s3); color: var(--c-fg2); }
+:root[data-look="ink"] .refs { max-width: 62%; }
+
+/* 设置：不套块，靠小节标题和间距分开 */
+:root[data-look="ink"] .sec { padding: 28px 24px 6px; }
+:root[data-look="ink"] .title + .sec { padding-top: 8px; }
+:root[data-look="ink"] .title { line-height: 38px; }
+:root[data-look="ink"] .blk { margin: 0 6px; padding: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+:root[data-look="ink"] .sitem { min-height: 56px; }
+:root[data-look="ink"] .sitem + .sitem, :root[data-look="ink"] .sitem + .upd-wrap > .upd-row { border-top: 0; }
+:root[data-look="ink"] .styles { gap: 8px; padding: 10px 18px 6px; }
+:root[data-look="ink"] .sty.on .mini { outline-width: 2px; }
+:root[data-look="ink"] .set-l { display: flex; align-items: baseline; padding: 16px 18px 8px; font-size: 16px; font-weight: 500; }
+:root[data-look="ink"] .set-l span { margin-left: auto; font-size: 14px; font-weight: 400; color: var(--c-fg2); }
+:root[data-look="ink"] .mode.wide { margin: 0 18px; height: 44px; padding: 4px; }
+:root[data-look="ink"] .mode.wide button { flex: 1; padding: 0; font-size: 14px; }
+:root[data-look="ink"] .mode.wide button.on { font-weight: 600; }
+:root[data-look="ink"] .sw-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; padding: 0 18px 4px; }
+:root[data-look="ink"] .sw { width: 30px; height: 30px; margin: 9px auto; }
+:root[data-look="ink"] .sw .ms { font-size: 18px; opacity: 0; transform: scale(0.6); transition: opacity var(--d-f), transform var(--d-s) var(--spring); }
+:root[data-look="ink"] .sw.on .ms { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="ink"] .phone :is(*, *::before, *::after) { transition-duration: 0.01ms !important; transition-delay: 0s !important; animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
+}
+/* 审阅页：说明再长，手机也停在窗口上方 */
+:root[data-look="ink"] .desk { align-items: flex-start; }
+:root[data-look="ink"] .phone { position: sticky; top: 24px; flex: none; }
+:root[data-look="ink"] .review { padding-top: 0; }
 </style>
 </head>
 <body>
@@ -2982,7 +3220,7 @@ svg.hs { display: none; flex: none; overflow: visible; }
   <aside class="review">
     <div>
       <h1>clauderc demo</h1>
-      <p class="lead">四套样式共用新的信息架构：底栏「会话 / git / 设置」，目标机是切换器，待确认在首页一步可达。数据都是假的。</p>
+      <p class="lead">第二十六轮：浮墨竖屏的交互、界面和动效，另外三套没动。数据都是假的。</p>
     </div>
     <div>
       <h2>样式</h2>
@@ -2998,7 +3236,6 @@ svg.hs { display: none; flex: none; overflow: visible; }
     <div>
       <h2>演示</h2>
       <div class="rrow">
-        <button class="rbtn" id="rv-new">来一个新的待确认</button>
         <button class="rbtn" id="rv-clear">清空待确认</button>
         <button class="rbtn" id="rv-one">只有一台目标机</button>
         <button class="rbtn" id="rv-pnav" style="display:none">印版底栏：方形悬浮</button>
@@ -3007,10 +3244,11 @@ svg.hs { display: none; flex: none; overflow: visible; }
       </div>
     </div>
     <div>
-      <h2>第二十五轮</h2>
+      <h2>模拟</h2>
       <div class="rrow">
-        <button class="rbtn" id="rv-drawer">打开或收起浮墨侧栏</button>
-        <button class="rbtn" id="rv-install">弹出系统安装</button>
+        <button class="rbtn" id="rv-wait">又一个会话开始等你</button>
+        <button class="rbtn" id="rv-say">来一段长回复</button>
+        <button class="rbtn" id="rv-fail">下一次回答或启动失败</button>
       </div>
     </div>
     <div>
@@ -3058,7 +3296,7 @@ svg.hs { display: none; flex: none; overflow: visible; }
       s("s9", "m1", "default", "README 截图", "clauderc-app", "idle", "12 分钟前", { ctx: 18, branch: "dev" }),
       s("s20", "m1", "default", "整理发版脚本", "clauderc-app", "idle", "2 小时前"),
       s("s21", "m1", "default", "补发版检查", "clauderc-app", "work", "刚刚", { forkOf: "s20", detail: "正在检查发布包的校验值。" }),
-      s("s2", "m1", "default", "修复重连", "relay-svc", "work", "刚刚", { ctx: 62, branch: "fix-reconnect", detail: "正在跑 go test ./internal/relay/...", startedAt: now - 95000,
+      s("s2", "m1", "default", "修复重连", "relay-svc", "work", "刚刚", { ctx: 72, branch: "fix-reconnect", detail: "正在跑 go test ./internal/relay/...", startedAt: now - 95000,
         agents: [
           { id: "ag1", desc: "排查断线重连的退避逻辑", type: "Explore", ago: "48 秒", steps: [
             ["搜索", "backoffDuration internal/relay/"],
@@ -3077,7 +3315,9 @@ svg.hs { display: none; flex: none; overflow: visible; }
       s("s11", "m1", "official", "部署脚本", "infra", "idle", "40 分钟前", { ctx: 12, branch: "main" }),
       s("s5", "m1", "official", "landing 页", "site", "stop", "昨天", { ctx: 71, branch: "redesign" }),
       s("s7", "m2", "default", "本地中转配置", "clauderc-app", "need", "3 分钟前", { pending: "permission", ctx: 54, branch: "main", detail: "rm -rf .local/relay-data" }),
-      s("s8", "m2", "default", "物理实验数据表", "physics-experiment", "idle", "10 分钟前", { ctx: 22 })
+      s("s8", "m2", "default", "物理实验数据表", "physics-experiment", "idle", "10 分钟前", { ctx: 22 }),
+      s("s31", "m3", "default", "容器巡检", "infra", "idle", "昨天", { ctx: 11, branch: "main" }),
+      s("s32", "m3", "default", "日志归档", "infra", "stop", "昨天", { ctx: 38, branch: "main" })
     ];
 
     // 第二十一轮：从会话最后活动或自动续期成功的时刻推算缓存到期时间。
@@ -4005,7 +4245,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     };
     self.push = function (el, replacing) {
       if (!replacing && refused(el)) return null;
-      self.lockUntil = performance.now() + K.dur(420);
+      self.lockUntil = performance.now() + K.dur(opts.lock || 420);
       history.pushState({ rc: self.pages.length }, "");
       var below = self.top();
       el.classList.add("page", "page-in");
@@ -4021,13 +4261,14 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var top = self.top();
       if (top && el.dataset.s && top.dataset.s === el.dataset.s && top.classList.contains("chat") === el.classList.contains("chat")) return null;
       var old = self.pages.pop();
-      self.lockUntil = performance.now() + K.dur(420);
+      self.lockUntil = performance.now() + K.dur(opts.lock || 420);
       el.classList.add("page", "page-in");
       host.appendChild(el);
       self.pages.push(el);
       el.getBoundingClientRect();
       el.classList.remove("page-in");
       if (old) old.classList.add("page-under");
+      self.gone = old;
       if (opts.onChange) opts.onChange(self);
       if (old) setTimeout(function () { old.remove(); }, K.dur(440));
       return el;
@@ -4043,6 +4284,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     self.pop = function () {
       if (self.pages.length < 2) return false;
       var el = self.pages.pop(), below = self.top();
+      // 换掉的那页还在让位时就返回：先拿走它，露出来的是真正要回去的那页
+      if (self.gone) { self.gone.remove(); self.gone = null; }
       el.classList.add("page-out");
       below.classList.remove("page-under");
       setTimeout(function () { el.remove(); }, K.dur(380));
@@ -4065,11 +4308,13 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   K.pushOverlay = function (close) { overlays.push(close); try { history.pushState({ rc: "ov" }, ""); } catch (e) {} };
   K.dropOverlay = function (close) { var i = overlays.indexOf(close); if (i >= 0) overlays.splice(i, 1); };
   K.closeOverlays = function () {
+    K.closingAll = true;
     for (var i = 0; i < 12 && overlays.length; i++) {
       var fn = overlays[overlays.length - 1];
       K.dropOverlay(fn);
       fn();
     }
+    K.closingAll = false;
   };
   K.back = function (stack) {
     if (overlays.length) { overlays[overlays.length - 1](); return; }
@@ -4355,7 +4600,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function laneStroke(l) {
       if (look === "plate") return l === 0 ? "var(--c-fg)" : "var(--c-fg2)";
       if (look === "clear") return l === 0 ? "var(--c-fg)" : l === 1 ? "var(--c-acc)" : "var(--c-fg2)";
-      if (look === "ink") return l === 0 ? "var(--c-fg2)" : l === 1 ? "var(--c-acc)" : "var(--c-ok)";
+      if (look === "ink") return l === 0 ? "var(--c-fg)" : l === 1 ? "var(--c-fg2)" : "var(--c-deco)";
       return l === 0 ? "var(--c-fg)" : l === 1 ? "var(--c-acc)" : "var(--c-ok)";
     }
     var nodeBg = look === "tile" ? "var(--c-card)" : "var(--c-bg)";
@@ -4418,6 +4663,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         var extra = c.refs.length > 1 ? '<span class="ref-tag">+' + (c.refs.length - 1) + "</span>" : "";
         refsHtml = '<span class="refs"><span class="ref-tag' + cls0 + '">' + K.esc(lbl0) + "</span>" + extra + "</span>";
       }
+      if (look === "ink") return '<div class="cmt" data-commit="' + K.esc(c.h) + '"><div class="cmt-t"><div class="cmt-l1"><b>' + K.esc(c.s) + '</b></div><div class="cmt-meta">' + refsHtml + "<span>" + K.esc(c.h) + " · " + K.esc(c.a) + " · " + K.esc(c.t) + "</span></div></div></div>";
       return '<div class="cmt" data-commit="' + K.esc(c.h) + '"><div class="cmt-t"><div class="cmt-l1"><b>' + K.esc(c.s) + "</b>" + refsHtml + '</div><div class="cmt-meta">' + K.esc(c.h) + " · " + K.esc(c.a) + " · " + K.esc(c.t) + "</div></div></div>";
     }).join("");
 
@@ -4485,7 +4731,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   var RC = window.RC, root = document.documentElement, phone = document.getElementById("phone");
   var LOOK_LIST = [["clear", "清玻"], ["plate", "印版"], ["tile", "素卡"], ["ink", "浮墨"]];
   var ACC_DEFAULT = { tile: "#007AFF", ink: "#D97757", clear: "#2A45E0" };
-  var S = { look: "tile", machine: "m1", tab: "sessions", themePref: "light", theme: "light",
+  var S = { failNext: false,
+    look: "ink", machine: "m1", tab: "sessions", themePref: "light", theme: "light",
     accs: { tile: "#007AFF", ink: "#D97757", clear: "#2A45E0" }, acc: "#007AFF", ink: "black",
     one: false, folded: {}, gitPane: "log", gitDir: "clauderc-app", commitDrafts: {}, list: "active", dir: null,
     keptStops: new Set(), savedImgs: {},
@@ -5323,10 +5570,19 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<div class="' + cls + '" data-rw="chat">' + (ctx.look === "plate" ? '<i class="box">↶</i>' : ic("history")) + '<div class="' + tx + '"><b>回溯到此处（仅对话）</b><span>截断之后的对话，把这条内容放回输入框</span></div></div>' +
         '<div class="' + cls + '" data-rw="both">' + (ctx.look === "plate" ? '<i class="box solid">↶</i>' : ic("restore")) + '<div class="' + tx + '"><b>回溯对话和代码改动</b><span>同时还原该轮之后修改的文件</span></div></div>' +
         '<div class="' + cls + '" data-rw="copy">' + (ctx.look === "plate" ? '<i class="box">复</i>' : ic("content_copy")) + '<div class="' + tx + '"><b>复制消息内容</b></div></div>';
-      var m = ctx.openModal("消息操作", body, fromEl);
+      var ink = ctx.look === "ink", picked = "both";
+      if (ink) body = '<div class="pend" style="padding-top:0"><p class="f-note" style="margin:0 4px 8px">「' + esc((msg.text || "附图消息").slice(0, 40)) + '」</p><div class="opts">' +
+        [["both", "对话和代码都回去", "这一轮改过的文件一起还原"], ["chat", "只回对话", "代码不动"], ["code", "只回代码", "对话不动"]].map(function (x) {
+          return '<div class="opt' + (x[0] === picked ? " on" : "") + '" data-rwo="' + x[0] + '"><i class="radio"></i><div><b>' + x[1] + "</b><span>" + x[2] + "</span></div></div>";
+        }).join("") + '</div><div class="btns"><button type="button" class="pbtn" data-rw-no>取消</button><button type="button" class="pbtn pri" data-rw-go>回溯</button></div></div>';
+      var m = ctx.openModal(ink ? "回溯到这条消息之前" : "消息操作", body, fromEl);
       m.addEventListener("click", function (e) {
-        var r = e.target.closest("[data-rw]"); if (!r) return;
-        var k = r.dataset.rw;
+        var o = e.target.closest("[data-rwo]");
+        if (o) { picked = o.dataset.rwo; m.querySelectorAll("[data-rwo]").forEach(function (x) { x.classList.toggle("on", x === o); }); return; }
+        if (e.target.closest("[data-rw-no]")) { m.close(); return; }
+        var r = e.target.closest("[data-rw], [data-rw-go]"); if (!r) return;
+        var k = r.dataset.rw || picked;
+        if (k === "code") { m.close(function () { ctx.toast("代码已回到这条消息之前"); }); return; }
         if (k === "copy") {
           if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(msg.text || "").catch(function () {});
           m.close(function () { ctx.toast("已复制消息"); });
@@ -5401,7 +5657,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           var mark = isPlate
             ? '<i class="mark' + (x[0] === "doing" ? " m-need" : "") + '"></i>'
             : ic(x[0] === "done" ? "check" : x[0] === "doing" ? "stop" : "check_box_outline_blank");
-          return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-task-i="' + i + '">' + mark + "<span>" + esc(x[1]) + "</span></div>";
+          return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-st="' + x[0] + '" data-task-i="' + i + '">' + mark + "<span>" + esc(x[1]) + "</span></div>";
         }).join("");
       }
       var th = el.querySelector(".tasks-h");
@@ -5912,6 +6168,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         '<div class="meta-row"><span class="mk">版本</span><span class="mv mono">1.4.0 (build 1040099)</span></div>' +
         '<div class="meta-row"><span class="mk">协议</span><span class="mv mono">v1 · WebSocket Relay</span></div>' +
         '<div class="meta-row"><span class="mk">目标机</span><span class="mv">' + online + " 台在线 / " + A.machines().length + " 台已配对</span></div>" +
+        (ctx.look === "ink" ? A.machines().map(function (m) { return '<div class="meta-row"><span class="mk"></span><span class="mv">' + esc(m.name) + ' <span class="mono">Claude Code ' + esc(m.ver) + "</span></span></div>"; }).join("") : "") +
         '<p class="f-note">手机远程查看和操作目标机后台 Claude 会话。</p>' +
         '<div class="f-acts"><button type="button" class="f-btn" data-mact="close">关闭</button><button type="button" class="f-btn pri" data-mact="reset">重置演示</button></div></div>';
       var modal = ctx.openModal("关于 clauderc", body, fromEl);
@@ -6350,12 +6607,98 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       ctx.stack.push(el);
     };
 
+    // 浮墨：第一句话在最上面，目录、档位、模型各收成一行当前值，点一行就地展开，开一行收另一行。
+    function openInkNew(ctx, m, dirKeys, profs, fromEl) {
+      var dir = S.dir && dirKeys.indexOf(S.dir) >= 0 ? S.dir : dirKeys[0], path = (RC.dirs[dir] || {}).path || "~/" + dir;
+      var prof = profs.indexOf("official") >= 0 ? "official" : profs[0];
+      var models = [["主模型", "claude-opus-4-6"], ["Sonnet", "claude-sonnet-4-6"], ["Haiku", "claude-haiku-4-5"]];
+      function profLine(pid) { return profileTitle(RC.profiles[pid]) + (pid === "official" ? " · 账户登录" : ""); }
+      function opt(attr, on, title, note) {
+        return '<div class="opt' + (on ? " on" : "") + '" ' + attr + '><i class="radio"></i><div><b>' + esc(title) + "</b>" + (note ? '<span class="mono">' + esc(note) + "</span>" : "") + "</div></div>";
+      }
+      function row(key, label, value, inner) {
+        return '<div class="ns-row" data-ns="' + key + '"><button type="button" class="ns-h" aria-expanded="false"><span>' + label + "</span><b>" + esc(value) + "</b>" + ic("expand_more") + '</button><div class="ns-x" inert><div>' + inner + "</div></div></div>";
+      }
+      var body = '<div class="morph-scroll"><div class="ns"><textarea class="ns-say" rows="3" placeholder="第一句话，可不填"></textarea>' +
+        row("dir", "目录", dir, '<input class="f-inp mono" value="' + esc(path) + '" autocomplete="off" aria-label="目录路径">' + dirKeys.slice(0, 5).map(function (d) {
+          return opt('data-ndir="' + esc(d) + '"', d === dir, d, (RC.dirs[d] || {}).path);
+        }).join("")) +
+        row("prof", "档位", profLine(prof), profs.map(function (pid) { return opt('data-nprof="' + esc(pid) + '"', pid === prof, profLine(pid)); }).join("")) +
+        row("model", "模型", "沿用档位", models.map(function (x, i) { return '<label class="ns-md"><span>' + x[0] + '</span><input class="f-inp mono" data-nmodel="' + i + '" value="' + x[1] + '" autocomplete="off"></label>'; }).join("")) +
+        '<label class="ns-h"><span>会话名</span><input class="ns-name" placeholder="可不填" autocomplete="off"></label></div></div>' +
+        '<div class="morph-foot"><button type="button" class="f-btn" data-act="cancel">取消</button><button type="button" class="f-btn pri" data-act="create">启动</button></div>';
+      var modal = ctx.openModal("新建会话", body, fromEl, { fromTop: true, tall: true });
+      modal.dataset.sub = "new";
+      function open(key) {
+        modal.querySelectorAll(".ns-row").forEach(function (r) {
+          var on = r.dataset.ns === key && !r.classList.contains("open");
+          r.classList.toggle("open", on);
+          r.querySelector(".ns-h").setAttribute("aria-expanded", String(on));
+          r.querySelector(".ns-x").inert = !on;
+        });
+      }
+      function choose(row, el, value) {
+        row.querySelectorAll(".opt").forEach(function (o) { o.classList.toggle("on", o === el); });
+        row.querySelector(".ns-h b").textContent = value;
+        open(null);
+      }
+      function cleared() { modal.querySelector('[data-ns="dir"] .f-inp').classList.remove("bad"); A.update.hideBanner(); }
+      modal.addEventListener("input", function (e) {
+        if (e.target.classList.contains("bad")) cleared();
+        if (e.target.dataset.nmodel == null) {
+          if (e.target.matches('[data-ns="dir"] .f-inp')) modal.querySelector('[data-ns="dir"] .ns-h b').textContent = e.target.value.replace(/\/+$/, "").split("/").pop() || "选一个目录";
+          return;
+        }
+        var n = Array.from(modal.querySelectorAll("[data-nmodel]")).filter(function (x) { return x.value.trim() !== models[+x.dataset.nmodel][1]; }).length;
+        modal.querySelector('[data-ns="model"] .ns-h b').textContent = n ? "改了 " + n + " 项" : "沿用档位";
+      });
+      modal.addEventListener("click", function (e) {
+        var row = e.target.closest(".ns-row"), nd = e.target.closest("[data-ndir]"), np = e.target.closest("[data-nprof]"), go = e.target.closest('[data-act="create"]');
+        if (e.target.closest('[data-act="cancel"]')) { A.update.hideBanner(); modal.close(); }
+        else if (nd) { cleared(); dir = nd.dataset.ndir; row.querySelector(".f-inp").value = (RC.dirs[dir] || {}).path || ""; choose(row, nd, dir); }
+        else if (np) { prof = np.dataset.nprof; choose(row, np, profLine(prof)); }
+        else if (row && e.target.closest(".ns-h")) open(row.dataset.ns);
+        else if (go) {
+          go.disabled = true;
+          go.textContent = "正在启动";
+          A.update.hideBanner();
+          setTimeout(function () {
+            if (!modal.isConnected) return;
+            if (S.failNext) {
+              // 填好的都留着，只把出错的目录标红展开
+              S.failNext = false;
+              drawReview();
+              go.disabled = false;
+              go.textContent = "启动";
+              var bad = modal.querySelector('[data-ns="dir"]');
+              if (!bad.classList.contains("open")) open("dir");
+              bad.querySelector(".f-inp").classList.add("bad");
+              A.update.showBanner("目标机上没有这个目录");
+              new MutationObserver(function (_, seen) { if (!modal.isConnected) { seen.disconnect(); A.update.hideBanner(); } }).observe(modal.parentNode, { childList: true });
+              return;
+            }
+            var say = modal.querySelector(".ns-say").value.trim(), name = modal.querySelector(".ns-name").value.trim();
+            var id = "s" + Math.floor(100 + Math.random() * 899), g = RC.dirs[dir] || {};
+            RC.profiles[prof].machines[m.id] = true;
+            RC.sessions.unshift(RC.withCache({
+              id: id, machine: m.id, profile: prof, title: name || say.slice(0, 12) || "新会话", dir: dir, state: "idle", time: "刚刚",
+              ctx: 4, branch: g.branch, detail: "", forkOf: null, wt: null, agents: null, model: "Opus 4.6", permMode: "默认询问"
+            }, "1h", cacheNow()));
+            RC.chat[id] = say ? [{ k: "day", text: "刚刚" }, { k: "me", text: say }, { k: "ai", text: "好的，我先看一下 `" + dir + "` 的目录结构和状态。" }] : [{ k: "cap", text: "会话已启动" }];
+            ctx.refreshAll(true);
+            modal.leave(function () { ctx.openChat(id); });
+          }, K.dur(700));
+        }
+      });
+    }
+
     A.openNewSession = function (ctx, fromEl) {
       var m = K.machine(RC, S.machine);
       if (!m || !S.paired) { A.openPair(ctx, fromEl); return; }
       var dirKeys = Object.keys(RC.dirs).filter(function (d) { return RC.dirs[d].machine === m.id; });
       if (!dirKeys.length) dirKeys = Object.keys(RC.dirs);
       var profs = A.profileIds();
+      if (ctx.look === "ink") { openInkNew(ctx, m, dirKeys, profs, fromEl); return; }
       var selDir = S.dir && dirKeys.indexOf(S.dir) >= 0 ? S.dir : dirKeys[0], selProf = profs[0] || "default", useWt = false;
       var formInner = '<label class="f-lbl">工作目录</label><div class="f-chips" id="ns-dirs">' + dirKeys.map(function (d) {
           return '<button type="button" class="f-chip' + (d === selDir ? " on" : "") + '" data-ndir="' + esc(d) + '">' + esc(d) + "</button>";
@@ -6394,18 +6737,6 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
             ctx.toast("已创建会话");
           }
         });
-      }
-
-      // 浮墨方案 A：从右上角 + 圆钮原地 morph 弹性长出悬浮「新建会话」面板
-      if (ctx.look === "ink") {
-        var body = '<div class="f-wrap" style="padding:2px 20px 10px">' + formInner +
-          '<div class="f-acts"><button type="button" class="f-btn" data-act="cancel">取消</button><button type="button" class="f-btn pri" data-act="create">创建并进入</button></div></div>';
-        var modal = ctx.openModal("新建会话 · " + m.name, body, fromEl, { fromTop: true });
-        modal.dataset.sub = "new";
-        bindForm(modal, function (newId) {
-          modal.close(function () { if (newId) ctx.openChat(newId); });
-        });
-        return;
       }
 
       var el = h('<div class="page sub" data-sub="new">' + A.subBar(ctx.look, "新建会话", m.name) +
@@ -7365,6 +7696,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         state: st,
         rowHTML: rowHTML,
         handleClick: handleClick,
+        showBanner: showBanner,
+        hideBanner: hideBanner,
         syncDOM: syncDOM,
         openSysInstall: openSysInstall,
         showInterrupted: function () {
@@ -7629,7 +7962,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var doing = t ? t.filter(function (x) { return x[0] === "doing"; })[0] || t[0] : null;
       var done = t ? t.filter(function (x) { return x[0] === "done"; }).length : 0;
       var tasks = t ? '<div class="tray-sec tasks-sec on"><div><div class="tasks"><div class="task-list"><div>' + t.map(function (x, i) {
-        return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-task-i="' + i + '">' + ic(x[0] === "done" ? "check" : x[0] === "doing" ? "stop" : "check_box_outline_blank") + "<span>" + esc(x[1]) + "</span></div>";
+        return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-st="' + x[0] + '" data-task-i="' + i + '">' + ic(x[0] === "done" ? "check" : x[0] === "doing" ? "stop" : "check_box_outline_blank") + "<span>" + esc(x[1]) + "</span></div>";
       }).join("") + '</div></div><div class="tasks-h" data-act="tasks"><i class="sq"></i><span>' + esc(doing[1]) + "</span><i>" + done + "/" + t.length + "</i>" + ic("keyboard_arrow_up") + "</div></div></div></div>" : "";
       var working = '<div class="tray-sec work-sec' + (s.state === "work" ? " on" : "") + '"><div><div class="working"><span class="spark">✻</span><span>工作中</span><i class="wt">0:00</i><button class="ibtn" data-act="interrupt">' + ic("stop") + "</button></div></div></div>";
       var input = '<div class="tray-sec tray-in on in-sec"><div>' + (pd ? pendBody(pd) : A.wakeBarHTML(s) + inputRow()) + "</div></div>";
@@ -7840,14 +8173,67 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     phone.innerHTML = A.statusHTML + '<aside class="drawer" id="drawer"></aside><div class="app" id="app"><div class="screen" id="screen"></div><div class="top" id="top"></div><nav class="nav" id="nav"></nav></div><div id="layer"></div>';
     var app = document.getElementById("app"), screen = document.getElementById("screen"),
       top = document.getElementById("top"), nav = document.getElementById("nav"), layer = document.getElementById("layer"), drawer = document.getElementById("drawer");
-    var stack = K.Stack(screen, { onChange: function (st) {
+    var depth = 1;
+    var stack = K.Stack(screen, { lock: 280, onChange: function (st) {
       var deep = st.pages.length > 1;
+      if (st.pages.length < depth) { dropLeaving(); cameBack(); }
+      depth = st.pages.length;
       nav.classList.toggle("hide", deep);
       top.classList.toggle("deep", deep);
       A.drawReview();
     } });
 
     function cur() { return K.machine(RC, S.machine) || RC.machines[0]; }
+    /* ---------- 第二十六轮：动效和等待轮次 ---------- */
+    var EASE = "cubic-bezier(0.22, 1, 0.36, 1)", LEAVE = "cubic-bezier(0.55, 0, 0.85, 0.35)", PUSH = "cubic-bezier(0.25, 1, 0.5, 1)";
+    function run(el, frames, ms, ease, fill) {
+      return el.animate(frames, { duration: reducedMotion() ? 0 : K.dur(ms), easing: ease || EASE, fill: fill || "none" });
+    }
+    function fadeAway(el, ms) {
+      el.inert = true;
+      run(el, [{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], ms || 120, LEAVE, "forwards").finished.then(function () { el.remove(); }, function () {});
+    }
+    // Each time a session starts waiting is a new round; a round swiped away or already followed is not offered again.
+    var rounds = {}, waiting = new Set(), offered = {};
+    function trackWaits() {
+      var ids = new Set(pending().map(function (s) { return s.id; }));
+      ids.forEach(function (id) { if (!waiting.has(id)) rounds[id] = (rounds[id] || 0) + 1; });
+      waiting = ids;
+    }
+    // 返回到原来的聊天：目标机跟着它走，等页面到位再看要不要出「下一个」条。
+    function cameBack() {
+      var el = topChat(), s = el && K.session(RC, el.dataset.s);
+      if (!s) return;
+      if (s.machine !== S.machine) setMachine(s.machine, true);
+      setTimeout(function () { syncNext(el); }, K.dur(280));
+    }
+    function topChat() {
+      var el = stack.top();
+      return el && el.classList.contains("chat") ? el : null;
+    }
+    // What a panel leaves behind when it opens a page: it goes with the old page and is wiped off by the new one's left edge.
+    var leaving = null;
+    function dropLeaving() {
+      var el = leaving;
+      leaving = null;
+      if (el) fadeAway(el);
+    }
+    function contrast(a, b) {
+      function lum(c) {
+        var v = c.match(/[\d.]+/g).slice(0, 3).map(function (x) { x = +x / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+      }
+      var x = lum(a), y = lum(b);
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    }
+    // 点缀色太亮或太淡时，等待的实点外面加一圈主字色；圆钮上的白字不够清楚就换黑字。
+    function fitAccent() {
+      var probe = phone.appendChild(h('<i style="position:absolute;visibility:hidden;color:var(--c-acc);background:var(--c-bg)"></i>')), st = getComputedStyle(probe);
+      var acc = st.color, bg = st.backgroundColor;
+      probe.remove();
+      document.documentElement.toggleAttribute("data-accring", contrast(acc, bg) < 3);
+      document.documentElement.style.setProperty("--c-on-acc", contrast(acc, "rgb(255,255,255)") >= 3 ? "#FFFFFF" : "#111111");
+    }
     function pending() { return K.sortPending(A.pendingAll(), S.machine); }
 
     var ctx = {
@@ -7875,7 +8261,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var mid = !S.paired ? "未配对" : S.tab === "git" ? esc(gitDir()) : esc(m.name);
       var midAct = !S.paired ? "scan" : S.tab === "git" ? "where" : "status";
       top.innerHTML = '<button class="orb" data-act="drawer"><span class="burger"><i></i><i></i><i></i></span></button>' +
-        '<button class="pill" data-act="' + midAct + '">' + (S.paired ? '<i class="dot"></i>' : "") + "<span>" + mid + "</span>" + ic("expand_more") + "</button>" + right;
+        '<button class="pill" data-act="' + midAct + '">' + (S.paired ? '<i class="dot' + (m.online ? "" : " off") + '"></i>' : "") + "<span>" + mid + "</span>" + ic("expand_more") + "</button>" + right;
     }
     top.addEventListener("click", function (e) {
       var t = e.target.closest("[data-act]"); if (!t) return;
@@ -7976,6 +8362,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var el = h('<div class="page" data-tab="sessions"><div class="scroll"><div class="brush-tabs"><span class="brush"><svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="M3 13 C 14 6, 38 9, 58 7 S 90 5, 97 10 C 100 15, 97 22, 88 24 C 70 26, 46 23, 27 26 S 5 25, 2 20 Z"/></svg></span>' +
         '<button data-list="active">活跃</button><button data-list="all">全部</button></div><div class="filter-slot"></div><div class="grow-stage"><div><div class="list"></div></div></div></div></div>');
       fillList(el, false);
+      watchList(el);
       el.addEventListener("click", function (e) {
         var og = e.target.closest("[data-open-git]");
         if (og) { e.stopPropagation(); stack.push(gitPage(true, og.dataset.openGit)); return; }
@@ -7993,7 +8380,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         else if (a === "delete-profile") A.openDeleteProfile(ctx, t);
         else if (a === "stop" || a === "remove") A.handleSwipe(ctx, t.closest(".swipe"), a);
       });
-      requestAnimationFrame(function () { moveBrush(el, S.list, true); });
+      requestAnimationFrame(function () { moveBrush(el, S.list, true); squeezeRows(el); });
       return el;
     }
     function moveBrush(el, key, instant) {
@@ -8022,9 +8409,12 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         if (!families.has(root)) families.set(root, []);
         if (s !== root) families.get(root).push(s);
       });
+      var lastWaits = false;
       return Array.from(families, function (entry) {
         var root = entry[0], forks = entry[1];
-        return sessionRow(root, true, false, forks.length > 0) + forks.map(function (s, i) {
+        var waits = [root].concat(forks).some(K.needsYou), gap = lastWaits && !waits;
+        lastWaits = waits;
+        return sessionRow(root, true, false, forks.length > 0, gap) + forks.map(function (s, i) {
           return sessionRow(s, true, true, i < forks.length - 1);
         }).join("");
       }).join("") || '<div class="active-empty"><span>当前没有活跃的会话</span>' +
@@ -8051,10 +8441,54 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           var g = RC.dirs[d] || {}, ds = ss.filter(function (s) { return s.dir === d; }), ordered = [];
           ds.forEach(function (s) { if (!s.forkOf) { ordered.push(s); ds.forEach(function (f) { if (f.forkOf === s.id) ordered.push(f); }); } });
           ds.forEach(function (s) { if (ordered.indexOf(s) < 0) ordered.push(s); });
-          return '<div class="grp-h"><b>' + esc(d) + "</b>" + (g.branch ? '<span data-open-git="' + esc(d) + '">' + g.branch + (g.ahead ? " ↑" + g.ahead : "") + "</span>" : "") + "</div>" + ordered.map(function (s) { return sessionRow(s, false, !!s.forkOf); }).join("");
+          var w = ds.filter(K.needsYou).length;
+          return '<div class="grp-h dir-h"><b>' + esc(d) + "</b>" + (g.branch ? '<span data-open-git="' + esc(d) + '">' + g.branch + (g.ahead ? " ↑" + g.ahead : "") + "</span>" : "") + '<span class="dir-n' + (w ? ' wait"><i class="dot-wait"></i>' + w + " 个等你" : '">' + ds.length + " 个") + "</span></div>" + ordered.map(function (s) { return sessionRow(s, false, !!s.forkOf); }).join("");
         }).join("");
         return '<div class="prof' + (folded ? " folded" : "") + '" data-profile="' + pid + '">' + head + '<div class="prof-rows"' + (folded ? " inert" : "") + "><div>" + (rows || A.emptyProfileRow("ink")) + "</div></div></div>";
       }).join("") || '<div class="grp-h">这个目录下还没有会话</div>';
+    }
+    // Rows never change places under a finger: while the list is touched, scrolled or has a row swiped open, texts update
+    // where they are and the new order waits until 600ms after it settles.
+    var touch = { down: false, until: 0, timer: 0 };
+    function listBusy() { return touch.down || performance.now() < touch.until || !!screen.querySelector(".swipe.open"); }
+    function watchList(el) {
+      el.addEventListener("pointerdown", function (e) { if (e.target.closest(".list")) touch.down = true; });
+      el.querySelector(".scroll").addEventListener("scroll", function () { touch.until = performance.now() + K.dur(600); }, { passive: true });
+    }
+    function liftFinger() { if (touch.down) { touch.down = false; touch.until = performance.now() + K.dur(600); } }
+    phone.addEventListener("pointerup", liftFinger);
+    phone.addEventListener("pointercancel", liftFinger);
+    phone.addEventListener("pointerleave", liftFinger);
+    function squeezeRows(root) {
+      root.querySelectorAll(".kc-heading").forEach(function (x) {
+        var t = x.querySelector(".row-title");
+        x.classList.remove("tight");
+        if (t.scrollWidth > t.clientWidth + 1) x.classList.add("tight");
+      });
+    }
+    function updateInPlace(list) {
+      list.querySelectorAll(".swipe").forEach(function (w) {
+        var s = K.session(RC, w.dataset.s), body = w.querySelector(".swipe-body");
+        if (!s) return;
+        var fresh = h(sessionRow(s, list.classList.contains("active"), !!body.querySelector(".row.fork"), w.classList.contains("tree")));
+        body.innerHTML = fresh.querySelector(".swipe-body").innerHTML;
+      });
+      squeezeRows(list);
+    }
+    // Rows slide from where they were to where they are now; one that grew a line opens downwards at the same time.
+    function slideRows(list, paint) {
+      var before = new Map();
+      list.querySelectorAll(".swipe").forEach(function (w) { before.set(w.dataset.s, { y: w.getBoundingClientRect().top, h: w.offsetHeight }); });
+      paint();
+      if (reducedMotion() || !before.size) return;
+      var k = list.offsetWidth ? list.getBoundingClientRect().width / list.offsetWidth : 1;
+      list.querySelectorAll(".swipe").forEach(function (w) {
+        var b = before.get(w.dataset.s);
+        if (!b) { run(w, [{ opacity: 0 }, { opacity: 1 }], 120); return; }
+        var dy = (b.y - w.getBoundingClientRect().top) / k, more = w.offsetHeight - b.h;
+        if (Math.abs(dy) > 1) run(w, [{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], 240);
+        if (more > 1) run(w.querySelector(".swipe-body"), [{ clipPath: "inset(0 0 " + more + "px 0)" }, { clipPath: "inset(0 0 0 0)" }], 240);
+      });
     }
     function fillList(el, mode, pt) {
       var stage = el && el.querySelector(".grow-stage");
@@ -8064,54 +8498,62 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       moveBrush(el, S.list, !anim);
       var all = RC.sessions.filter(function (s) { return s.machine === S.machine; });
       var mine = S.dir ? all.filter(function (s) { return s.dir === S.dir; }) : all;
-      el.querySelector(".filter-slot").innerHTML = S.dir ? '<div class="filter-note">只看 <b>' + esc(S.dir) + '</b>（' + mine.length + ' 个会话）<button data-act="clearfilter" title="返回全部目录">' + ic("close") + "</button></div>" : "";
+      el.querySelector(".filter-slot").innerHTML = (cur().online ? "" : '<div class="off-note">已离线 · 最后在线 ' + esc(cur().seen) + "</div>") +
+        (S.dir ? '<div class="filter-note">只看 <b>' + esc(S.dir) + '</b>（' + mine.length + ' 个会话）<button data-act="clearfilter" title="返回全部目录">' + ic("close") + "</button></div>" : "");
       var active = S.list === "active";
       function renderList() {
         list.classList.toggle("active", active);
         list.innerHTML = active ? activeRows(all, mine) : allRows(all, mine);
         list.querySelectorAll(".swipe").forEach(function (w) { K.swipe(w, 72); });
+        squeezeRows(list);
       }
+      clearTimeout(touch.timer);
       if (mode === "tab") {
         growSwap(stage.firstElementChild, pt, renderList);
         list.classList.remove("swap-in");
       } else {
         clearGrow(stage);
-        renderList();
+        list.classList.remove("swap-in");
         if (mode === "swap" || mode === true) {
-          var sc = el.querySelector(".scroll");
-          if (sc) sc.scrollTop = 0;
-          list.classList.remove("swap-in");
+          renderList();
+          el.querySelector(".scroll").scrollTop = 0;
           if (!reducedMotion()) { void list.offsetWidth; list.classList.add("swap-in"); }
-        } else {
-          list.classList.remove("swap-in");
-        }
+        } else if (mode === "now" || !el.isConnected || !list.children.length || stack.pages.length > 1) {
+          renderList();
+        } else if (listBusy()) {
+          updateInPlace(list);
+          (function wait() { touch.timer = setTimeout(function () { if (listBusy()) wait(); else if (el.isConnected) slideRows(list, renderList); }, 120); })();
+        } else slideRows(list, renderList);
       }
+    }
+    function word(s) { return s.state === "need" ? "待确认" : K.stateWord(s); }
+    function shortTime(t) {
+      var m = /^(\d+) (分钟|小时)前$/.exec(t);
+      return m ? m[1] + (m[2] === "分钟" ? " 分" : " 小时") : t;
     }
     function sub(s, withDir) {
       if (s.stopping) return "正在停止";
-      var d = withDir ? esc(s.dir) + " · " : "";
-      if (s.state === "need") return d + "<b>" + K.stateWord(s) + "</b> · " + (s.pending === "permission" ? '<span class="mono">' + esc(s.detail) + "</span>" : esc(s.detail));
-      if (s.state === "reply") return d + "<b>等你回复</b> · " + esc(s.detail);
-      if (s.state === "work") return d + "工作中 · " + esc(s.detail);
-      var bits = [];
-      if (s.wt) bits.push('<span class="mono">⑂ ' + esc(s.branch) + "</span>");
-      if (s.state === "stop") bits.push("已停止");
-      if (s.ctx) bits.push("上下文 " + s.ctx + "%");
-      bits.push(s.time);
-      return d + bits.join(" · ");
+      var waits = K.needsYou(s);
+      var where = withDir ? '<span class="rs-dir">' + esc(s.dir) + "</span> · " : s.wt ? '<span class="mono">⑂ ' + esc(s.branch) + "</span> · " : "";
+      var said = s.detail && (waits || s.state === "work") ? " · " + (s.pending === "permission" ? '<span class="mono">' + esc(s.detail) + "</span>" : esc(s.detail)) : "";
+      return '<span class="rs-text' + (waits ? " two" : "") + '">' + where + (waits ? "<b>" + word(s) + "</b>" : word(s)) + said + "</span>" +
+        (s.ctx >= 50 ? '<span class="rs-ctx">' + s.ctx + "%</span>" : "");
     }
-    function sessionRow(s, flat, fork, tree) {
+    function sessionRow(s, flat, fork, tree, gap) {
       var agents = s.agents ? '<div class="agents">' + s.agents.map(function (a, i) { return '<div class="agent" data-agent-s="' + s.id + '" data-agent-i="' + i + '"><i class="glyph g-work"></i><span>' + esc(a.desc) + "</span><i>" + a.type + " · " + a.ago + "</i></div>"; }).join("") + "</div>" : "";
-      return A.swipeStart(s, tree ? "tree" : "") +
-        '<div class="swipe-body"><div class="row' + (fork ? " fork" : "") + '" data-open="' + s.id + '"><i class="glyph g-' + s.state + '"></i><div class="row-text"><div class="kc-heading"><div class="row-title">' + esc(s.title) + "</div>" + A.cacheRowHTML(s, "ink") + '</div><div class="row-sub">' + sub(s, flat) + "</div></div></div>" + agents + "</div></div>";
+      return A.swipeStart(s, (tree ? "tree" : "") + (gap ? " gap" : "")) +
+        '<div class="swipe-body"><div class="row' + (fork ? " fork" : "") + '" data-open="' + s.id + '"><i class="glyph g-' + s.state + '"></i><div class="row-text"><div class="kc-heading"><div class="row-title">' + esc(s.title) + "</div>" + A.cacheRowHTML(s, "ink") + '<span class="row-time">' + esc(shortTime(s.time)) + '</span></div><div class="row-sub">' + sub(s, flat) + "</div></div></div>" + agents + "</div></div>";
     }
     function refreshHome() {
+      trackWaits();
       var page = stack.pages[0];
       if (page && page.dataset.tab === "sessions") {
         if (!S.paired || !page.querySelector(".list")) stack.swapRoot(homePage());
         else fillList(page, false);
       }
       drawOrb(true);
+      var chat = topChat();
+      if (chat) syncNext(chat);
     }
 
     /* ---------- 底栏：药丸三格加右下圆钮 ---------- */
@@ -8119,7 +8561,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function drawNav() {
       nav.innerHTML = '<div class="tabs"><i class="tab-ind"></i>' + TABS.map(function (t) {
         return '<button class="tab' + (S.tab === t[0] ? " on" : "") + '" data-tab="' + t[0] + '"><span class="ms' + (S.tab === t[0] ? " fill" : "") + '">' + t[2] + "</span>" + t[1] + "</button>";
-      }).join("") + '</div><button class="orb-machine" data-act="machines"><span class="ms orb-icon">laptop_mac</span><span class="orb-count">0</span></button>';
+      }).join("") + '</div><button class="orb-machine" data-act="machines"><span class="orb-ring"></span><span class="ms orb-icon">laptop_mac</span><span class="orb-bg"></span><span class="orb-nums"></span></button>';
       requestAnimationFrame(function () { placeInd(true); });
       drawOrb(false);
     }
@@ -8132,12 +8574,26 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       if (instant) { ind.getBoundingClientRect(); ind.style.transition = ""; }
     }
     var lastCount = -1;
+    // 数字从有到有才上下换字；从没人等到有人等只互相淡过去，不会闪出 0。
+    var ringRun = null;
     function drawOrb(animate) {
       var orb = nav.querySelector(".orb-machine"); if (!orb) return;
-      var n = pending().length, cnt = orb.querySelector(".orb-count");
-      if (n) cnt.textContent = n;
+      var n = pending().length, slot = orb.querySelector(".orb-nums"), old = slot.lastElementChild;
+      orb.setAttribute("aria-label", n ? n + " 个会话在等你" : "换目标机");
+      if (n && (!old || old.textContent !== String(n))) {
+        var fresh = h("<span>" + n + "</span>");
+        if (animate && lastCount > 0 && old) {
+          var up = n > lastCount ? 1 : -1;
+          slot.querySelectorAll("span").forEach(function (x) { if (x !== old) x.remove(); });
+          run(old, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(" + -4 * up + "px)" }], 120, LEAVE, "forwards").finished.then(function () { old.remove(); }, function () {});
+          slot.appendChild(fresh);
+          run(fresh, [{ opacity: 0, transform: "translateY(" + 4 * up + "px)" }, { opacity: 1, transform: "none" }], 120);
+        } else slot.replaceChildren(fresh);
+      }
       orb.classList.toggle("has", n > 0);
-      if (animate && n > lastCount && lastCount >= 0) { orb.classList.remove("pulse"); void orb.offsetWidth; orb.classList.add("pulse"); cnt.classList.remove("bump"); void cnt.offsetWidth; cnt.classList.add("bump"); }
+      if (animate && lastCount >= 0 && n > lastCount && (!ringRun || ringRun.playState !== "running")) {
+        ringRun = run(orb.querySelector(".orb-ring"), [{ opacity: 0.65, transform: "scale(1)" }, { opacity: 0, transform: "scale(1.5)" }], 480);
+      }
       lastCount = n;
     }
     function markTab(to) {
@@ -8150,8 +8606,10 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       S.keptStops.clear();
       markTab(to);
       var page = to === "sessions" ? homePage() : to === "git" ? gitPage(false) : settingsPage();
-      page.style.animation = "ink-swapIn " + K.dur(320) + "ms var(--ease) both";
+      var old = stack.pages.length === 1 ? stack.pages[0] : null;
+      page.style.animation = "ink-swapIn " + K.dur(240) + "ms var(--ease) both";
       stack.root(page);
+      if (old && !reducedMotion()) { screen.insertBefore(old, page); fadeAway(old); }
       drawTop();
     }
     nav.addEventListener("click", function (e) {
@@ -8174,7 +8632,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       scrim.style.zIndex = zBase;
       m.style.zIndex = zBase + 1;
       Object.keys(box).forEach(function (k) { m.style[k] = box[k] + "px"; });
-      m.querySelector(".morph-body").style.setProperty("--from-y", (opts.fromTop ? -10 : 10) + "px");
+      m.querySelector(".morph-body").style.setProperty("--from-y", (opts.fromTop ? -8 : 8) + "px");
       layer.appendChild(scrim); layer.appendChild(m);
       var pad = 12, rad = Math.min(28, Math.min(fr.width, fr.height) / 2);
       function startClip() {
@@ -8214,11 +8672,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         morphIn.style.height = h0 + "px";
         bodyEl.innerHTML = nextHtml;
         morphIn.style.height = "auto";
-        var maxH = opts.tall ? 730 : 690;
+        var maxH = 675;
         var h1 = Math.min(morphIn.getBoundingClientRect().height, maxH);
         morphIn.style.height = h0 + "px";
         morphIn.getBoundingClientRect();
-        morphIn.style.transition = "height calc(360ms * var(--slow)) var(--ease)";
+        morphIn.style.transition = "height var(--d-m) var(--ease)";
         morphIn.style.height = h1 + "px";
         requestAnimationFrame(function () {
           bodyEl.querySelectorAll(".mp-reveal").forEach(function (el) { el.classList.add("in"); });
@@ -8229,95 +8687,173 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
           morphIn.style.height = "";
         }, K.dur(390));
       };
-      function close(after) {
-        if (closed) return;
+      function shut() {
+        if (closed) return false;
         closed = true;
         K.dropOverlay(close);
-        var closeStart = startClip();
+        // 从当前画面接着走，不跳到展开完的样子
+        var at = getComputedStyle(m).clipPath;
         m.style.transition = "none";
-        m.style.clipPath = end;
+        m.style.clipPath = at === "none" ? end : at;
+        return true;
+      }
+      function close(after) {
+        if (!shut()) return;
+        var back = startClip();
         m.getBoundingClientRect();
         m.classList.remove("on"); scrim.classList.remove("on");
-        m.style.transition = "clip-path calc(340ms * var(--slow)) var(--ease-in)";
-        setTimeout(function () { m.style.clipPath = closeStart; if (ghost) ghost.style.opacity = 1; }, K.dur(60));
-        setTimeout(function () { if (useGhost) from.style.visibility = ""; m.remove(); scrim.remove(); if (ghost) ghost.remove(); if (typeof after === "function") after(); }, K.dur(420));
+        m.style.transition = "clip-path calc(200ms * var(--slow)) var(--ease-in)";
+        m.style.clipPath = back;
+        if (ghost) ghost.style.opacity = 1;
+        setTimeout(function () { if (useGhost) from.style.visibility = ""; m.remove(); scrim.remove(); if (ghost) ghost.remove(); if (typeof after === "function") after(); }, reducedMotion() ? 0 : K.dur(205));
       }
+      // 不等收完就进下一页：面板和遮罩跟着旧页走，被推进来的新页从右往左盖掉，新页上不蒙灰。
+      m.leave = function (go) {
+        if (!shut()) return;
+        if (useGhost) from.style.visibility = "";
+        if (ghost) ghost.remove();
+        dropLeaving();
+        var wrap = layer.appendChild(h('<div class="leaving" inert></div>'));
+        wrap.appendChild(scrim); wrap.appendChild(m);
+        run(m, [{ transform: "none" }, { transform: "translateX(-25%)" }], 280, PUSH, "forwards");
+        run(m, [{ opacity: 1 }, { opacity: 0 }], 120, LEAVE, "forwards");
+        leaving = wrap;
+        go();
+        run(wrap, [{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 100% 0 0)" }], 280, PUSH, "forwards").finished.then(function () { wrap.remove(); if (leaving === wrap) leaving = null; }, function () {});
+      };
       scrim.addEventListener("click", function () { close(); });
       K.pushOverlay(close);
       m.close = close;
       return m;
     }
+    function machineRows() {
+      return A.machines().map(function (m) {
+        return '<div class="mc' + (m.online ? "" : " off") + '" data-m="' + m.id + '"><b>' + esc(m.name) + "</b><span>" + (m.online ? "在线" : "离线 · " + esc(m.seen)) + "</span><i>" + (m.id === S.machine ? ic("check") : "") + "</i></div>";
+      }).join("");
+    }
+    function waitWhere(s) {
+      var name = K.machine(RC, s.machine).name;
+      return esc(name) + " · <em>" + word(s) + "</em>" + (s.detail ? " · " + esc(s.detail) : "");
+    }
+    // 右下圆钮：上面是所有目标机上等你的会话，下面换目标机。
     function machinePanel(from) {
       var p = pending();
-      var body = (p.length ? '<div class="pn-sec"><i class="dot"></i>等你 · ' + p.length + "</div>" + p.map(function (s) {
-        var m = K.machine(RC, s.machine);
-        return '<div class="pq" data-go="' + s.id + '"><i class="glyph g-' + s.state + '"></i><div class="t"><b>' + esc(s.title) + "</b><span>" + esc(m.name) + " · " + K.stateWord(s) + (s.detail ? " · " + esc(s.detail) : "") + "</span></div>" + ic("chevron_right") + "</div>";
-      }).join("") + '<div class="pn-line"></div>' : "") +
-        '<div class="pn-sec">目标机</div>' + A.slowSwap(A.machines().map(function (m) {
-          var n = RC.sessions.filter(function (s) { return s.machine === m.id; }).length;
-          return '<div class="pm" data-m="' + m.id + '">' + ic(m.os === "Linux" ? "dns" : "laptop_mac") + '<div class="t"><b>' + esc(m.name) + "</b><span>" + (m.online ? "在线 · " + n + " 个会话" : "睡眠或离线 · " + m.seen) + "</span></div>" + (m.id === S.machine ? ic("check", "ok") : "") + "</div>";
-        }).join(""), A.slowRowHTML("d", 16)) +
-        '<div class="pn-foot"><span id="ink-chk">' + esc(cur().checked || "15:12") + '</span> 检查过 · <button data-act="recheck">再查一次</button></div>' +
+      var body = (p.length ? '<div class="pn-title">等你</div>' + p.map(function (s) {
+        return '<div class="wq" data-go="' + s.id + '"><i class="glyph g-' + s.state + '"></i><div class="t"><b>' + esc(s.title) + "</b><span>" + waitWhere(s) + "</span></div></div>";
+      }).join("") + '<div class="pn-line"></div>' : '<div class="pn-title">目标机</div>') + machineRows() +
         '<div class="pm" data-act="pair"><span class="dashed">' + ic("add") + '</span><div class="t"><b>添加目标机</b></div></div><div style="height:10px"></div>';
       var m = morph(from, { left: 4, right: 4, bottom: 10 }, body);
-      A.slowReveal(m);
       m.addEventListener("click", function (e) {
         var t = e.target.closest("[data-go],[data-m],[data-act]"); if (!t) return;
-        if (t.dataset.go) { var s = K.session(RC, t.dataset.go); m.close(function () { if (s.machine !== S.machine) setMachine(s.machine); openChat(s.id); }); }
-        else if (t.dataset.m) { var mm = K.machine(RC, t.dataset.m); if (!mm.online) { m.close(function () { A.openOfflineMachine(ctx, mm, from); }); return; }
-          if (S.slowLoad && mm.id !== S.machine) {
-            if (t._busy) return;
-            t._busy = true;
-            var mIco = t.querySelector(".ms"); if (mIco) mIco.outerHTML = '<span class="pm-wait">' + A.loaderHTML("c", 12) + "</span>";
-            setTimeout(function () { m.close(function () { setMachine(mm.id); }); }, K.dur(2000));
-            return;
-          }
-          m.close(function () { setMachine(mm.id); }); }
-        else if (t.dataset.act === "recheck") { S.keptStops.clear(); refreshHome(); cur().checked = "刚刚"; var ck = m.querySelector("#ink-chk"); if (ck) ck.textContent = "刚刚"; toast("已重新检查目标机状态"); }
-        else if (t.dataset.act === "pair") { m.close(function () { A.openPair(ctx, from); }); }
+        if (t.dataset.go) {
+          var s = K.session(RC, t.dataset.go);
+          m.leave(function () { if (s.machine !== S.machine) setMachine(s.machine, true); openChat(s.id); });
+        } else if (t.dataset.m) {
+          var id = t.dataset.m;
+          m.close(function () { if (id !== S.machine) setMachine(id); });
+        } else if (t.dataset.act === "pair") m.close(function () { A.openPair(ctx, from); });
       });
     }
+    function usageHTML(m) {
+      var u = m.usage;
+      return (u ? '<div class="us"><div class="us-top"><b>' + u.five + '%</b><span>5 小时</span><i>' + u.fiveReset + ' 重置</i></div><div class="bar"><i style="width:' + u.five + '%"></i></div></div>' +
+        '<div class="us"><div class="us-top"><b>' + u.week + '%</b><span>每周</span><i>' + u.weekReset + ' 重置</i></div><div class="bar"><i style="width:' + u.week + '%"></i></div></div>' : "") +
+        A.accountHTML(m) + A.warmHTML(m, "ink");
+    }
+    // 顶部药丸：只看当前这台的用量、账号和预热。
     function statusPanel(from) {
-      var m = cur(), u = m.usage;
-      var body = '<div class="st-head"><b>' + esc(m.name) + "</b><span>Claude Code " + m.ver + " · " + m.os + "</span></div>" +
-        (u ? '<div class="us"><div class="us-top"><b>' + u.five + '%</b><span>5 小时</span><i>' + u.fiveReset + ' 重置</i></div><div class="bar"><i style="width:' + u.five + '%"></i></div></div>' +
-          '<div class="us"><div class="us-top"><b>' + u.week + '%</b><span>每周</span><i>' + u.weekReset + ' 重置</i></div><div class="bar"><i style="width:' + u.week + '%"></i></div></div>' : "") +
-        A.accountHTML(m) + A.warmHTML(m, "ink") +
-        '<div class="pn-line" style="margin-top:16px"></div>' +
-        '<div class="ctl" data-act="profiles">' + ic("tune") + '<b>管理启动档位名</b><span>' + A.profileIds().length + " 档</span>" + ic("chevron_right") + "</div>" +
-        '<div class="ctl" data-act="relay">' + ic("dns") + '<b>中转服务器</b><span data-relay-state>' + (S.relayConnected ? "已连接" : "已断开") + "</span>" + ic("chevron_right") + '</div><div style="height:6px"></div>';
-      var mp = morph(from, { left: 4, right: 4, top: 38 }, body, { fromTop: true });
-      A.bindWarm(ctx, mp, m);
+      var mp = morph(from, { left: 4, right: 4, top: 38 }, '<div class="pn-title">' + esc(cur().name) + "</div>" + usageHTML(cur()) +
+        '<div class="pn-line" style="margin-top:14px"></div>' +
+        '<div class="ctl" data-act="profiles">' + ic("tune") + "<b>管理启动档位名</b><span>" + A.profileIds().length + " 档</span>" + ic("chevron_right") + '</div><div style="height:6px"></div>', { fromTop: true });
+      A.bindWarm(ctx, mp, cur());
       mp.addEventListener("click", function (e) {
-        if (e.target.closest('[data-act="relay"]')) mp.close(function () { A.openRelay(ctx, from); });
-        else if (e.target.closest('[data-act="profiles"]')) mp.close(function () { A.openProfilePicker(ctx, from); });
+        if (e.target.closest('[data-act="profiles"]')) mp.close(function () { A.openProfilePicker(ctx, from); });
       });
     }
-    function setMachine(id) {
+    function setMachine(id, quiet) {
       S.keptStops.clear();
       S.machine = id; S.dir = null;
       drawTop(); drawDrawer();
       var page = stack.pages[0];
-      var slowList = page && page.dataset.tab === "sessions" && S.slowLoad && page.querySelector(".grow-stage .list");
+      var slowList = !quiet && page && page.dataset.tab === "sessions" && S.slowLoad && page.querySelector(".grow-stage .list");
       if (slowList) {
         slowList.innerHTML = A.slowRowHTML("c", 16, "正在连接目标机", "lbl");
         setTimeout(function () { if (S.machine === id && slowList.isConnected) slowList.innerHTML = A.slowRowHTML("c", 16, "正在读取会话", "lbl"); }, K.dur(1000));
         setTimeout(function () { if (S.machine === id) fillList(page, "swap"); }, K.dur(2000));
       }
-      else if (page && page.dataset.tab === "sessions") fillList(page, "swap");
+      else if (page && page.dataset.tab === "sessions") fillList(page, quiet ? "now" : "swap");
       else if (page && page.dataset.tab === "git" && page._renderGit) page._renderGit(gitDir());
     }
 
     /* ---------- 侧栏 ---------- */
+    // 标志和搜索那一行只搭一次，刷新只换下面的目录，正在输入的字不会丢。
+    var finding = false;
     function drawDrawer() {
+      if (!drawer.querySelector(".dr-body")) {
+        drawer.innerHTML = '<div class="dr-head"><svg class="dr-mark" aria-hidden="true"><use href="#plane"/></svg>clauderc</div><div class="dr-line"></div>' +
+          '<div class="dr-find"><button class="dr-item" data-act="find">' + ic("search") + '<div><b>搜索会话</b></div></button>' +
+          '<label class="find-box">' + ic("search") + '<input placeholder="搜索会话" enterkeyhint="search" autocomplete="off"><button type="button" data-act="find-clear" aria-label="清除">' + ic("close") + "</button></label></div>" +
+          '<div class="dr-body"></div><div class="dr-hits"></div><button class="dr-orb" data-act="scan" title="扫码配对">' + ic("qr_code_scanner") + "</button>";
+        drawer.querySelector(".find-box input").addEventListener("input", drawHits);
+      }
       var mine = RC.sessions.filter(function (s) { return s.machine === S.machine; }), dirs = [];
       mine.forEach(function (s) { if (dirs.indexOf(s.dir) < 0) dirs.push(s.dir); });
-      drawer.innerHTML = '<div class="dr-head"><svg class="dr-mark" aria-hidden="true"><use href="#plane"/></svg>clauderc</div><div class="dr-line"></div>' +
-        '<button class="dr-item' + (S.dir ? "" : " on") + '" data-dir="">' + ic("stacks") + "<div><b>全部目录</b><span>" + esc(cur().name) + " · " + mine.length + " 个会话</span></div></button>" +
+      drawer.querySelector(".dr-body").innerHTML = '<button class="dr-item' + (S.dir ? "" : " on") + '" data-dir="">' + ic("stacks") + "<div><b>全部目录</b><span>" + esc(cur().name) + " · " + mine.length + " 个会话</span></div></button>" +
         '<div class="dr-sec">目录</div>' + dirs.map(function (d) {
           var n = mine.filter(function (s) { return s.dir === d; }).length, g = RC.dirs[d] || {};
           return '<button class="dr-item' + (S.dir === d ? " on" : "") + '" data-dir="' + esc(d) + '">' + ic("folder") + "<div><b>" + esc(d) + "</b><span>" + n + " 个会话" + (g.branch ? " · " + g.branch : "") + "</span></div></button>";
-        }).join("") + '<button class="dr-orb" data-act="scan" title="扫码配对">' + ic("qr_code_scanner") + "</button>";
+        }).join("");
+      if (finding) drawHits();
+    }
+    function findInput() { return drawer.querySelector(".find-box input"); }
+    function drawHits() {
+      var q = findInput().value.trim(), low = q.toLowerCase(), hits = drawer.querySelector(".dr-hits");
+      drawer.querySelector(".find-box").classList.toggle("has", !!findInput().value);
+      function has(t) { return !!t && t.toLowerCase().indexOf(low) >= 0; }
+      function mark(t) {
+        var i = q ? t.toLowerCase().indexOf(low) : -1;
+        return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<span class="hit">' + esc(t.slice(i, i + q.length)) + "</span>" + esc(t.slice(i + q.length));
+      }
+      function age(s) { var m = /^(\d+) (分钟|小时)前$/.exec(s.time); return s.time === "刚刚" ? 0 : m ? m[1] * (m[2] === "小时" ? 60 : 1) : 1440; }
+      var list = RC.sessions.filter(function (s) { return s.machine === S.machine && (!q || has(s.title) || has(s.dir) || has(s.detail) || has(s.branch)); });
+      if (!q) list.sort(function (a, b) { return age(a) - age(b); });
+      hits.style.top = drawer.querySelector(".dr-find").offsetTop + 60 + "px";
+      hits.innerHTML = list.map(function (s) {
+        var bits = [mark(s.dir), K.needsYou(s) ? "<b>" + word(s) + "</b>" : word(s)];
+        if (q && has(s.branch)) bits.push('<span class="mono">⑂ ' + mark(s.branch) + "</span>");
+        if (s.detail) bits.push(mark(s.detail));
+        return '<div class="row" data-hit="' + s.id + '"><i class="glyph g-' + s.state + '"></i><div class="row-text"><div class="kc-heading"><div class="row-title">' + mark(s.title) + '</div><span class="row-time">' + esc(shortTime(s.time)) + '</span></div><div class="row-sub"><span class="rs-text">' + bits.join(" · ") + "</span></div></div></div>";
+      }).join("") || '<div class="dr-none">没有匹配的会话</div>';
+    }
+    function openFind() {
+      if (finding) return;
+      finding = true;
+      findInput().value = "";
+      drawHits();
+      drawer.querySelector(".dr-hits").scrollTop = 0;
+      phone.classList.add("finding");
+      findInput().focus({ preventScroll: true });
+      K.pushOverlay(closeFind);
+    }
+    // 键盘开着时先收键盘，再返回才回到侧栏。
+    function closeFind(now) {
+      if (now !== true && !K.closingAll && document.activeElement === findInput()) { findInput().blur(); return; }
+      finding = false;
+      K.dropOverlay(closeFind);
+      findInput().blur();
+      phone.classList.remove("finding");
+    }
+    // 从结果进聊天：聊天页先在屏幕外换好，再和推页一样从右边进来。
+    function openHit(id) {
+      closeFind(true);
+      phone.classList.add("finding");
+      K.dropOverlay(closeDrawer);
+      closeDrawer = null;
+      openChat(id);
+      stack.pages.forEach(function (p) { p.classList.add("still"); });
+      phone.getBoundingClientRect();
+      phone.classList.remove("finding", "drawer-open");
+      requestAnimationFrame(function () { requestAnimationFrame(function () { stack.pages.forEach(function (p) { p.classList.remove("still"); }); }); });
     }
     var closeDrawer = null;
     function openDrawer() {
@@ -8330,7 +8866,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       closeDrawer = close;
       K.pushOverlay(close);
       drawer.onclick = function (e) {
+        var hit = e.target.closest("[data-hit]");
+        if (hit) { openHit(hit.dataset.hit); return; }
         var t = e.target.closest("[data-dir],[data-act]"); if (!t) return;
+        if (t.dataset.act === "find") { openFind(); return; }
+        if (t.dataset.act === "find-clear") { e.preventDefault(); findInput().value = ""; drawHits(); findInput().focus(); return; }
         if (t.dataset.act === "scan") { A.openPair(ctx, t, { fromTop: false, onPaired: function () { if (closeDrawer) closeDrawer(); } }); return; }
         // 点具体文件夹时切到「全部」视图，避免 notes / site 等非活跃目录被过滤成空；点「全部目录」恢复最初始层级并展开全部会话列表
         var pickedDir = t.dataset.dir || null, list = pickedDir ? "all" : "active";
@@ -8354,37 +8894,137 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     app.addEventListener("click", function (e) { if (closeDrawer) { e.stopPropagation(); e.preventDefault(); closeDrawer(); } }, true);
 
     /* ---------- 聊天页 ---------- */
-    function openChat(id, replace) {
-      var s = K.session(RC, id);
+    // replace：换掉当前这页；jumped：从别的聊天被叫过来的，下面压着原来那个聊天。
+    function openChat(id, replace, jumped) {
+      var s = K.session(RC, id), cache = A.cacheBarHTML(s, "ink");
       var el = h('<div class="page chat" data-s="' + id + '"><div class="scroll" style="padding:0"><div class="msgs">' + A.renderMessages(s, "ink") + "</div></div>" +
-        '<div class="top"><button class="orb" data-act="back">' + ic("arrow_back") + '</button><button class="pill" data-act="ctl"><span>' + esc(s.title) + (s.branch ? ' <span style="color:var(--c-fg3)">· ' + esc(s.branch) + "</span>" : "") + "</span>" + ic("expand_more") + '</button>' + A.cacheBarHTML(s, "ink") + '<button class="orb" data-act="term">' + ic("terminal") + "</button></div>" +
-        '<div class="dock"><div class="next-slot"></div><div class="island">' + islandSecs(s) + "</div></div></div>");
-      var sc = el.querySelector(".scroll"), msgs = el.querySelector(".msgs"), dock = el.querySelector(".dock");
-      new ResizeObserver(function () { msgs.style.paddingBottom = dock.offsetHeight + 16 + "px"; }).observe(dock);
+        '<div class="top"><button class="orb" data-act="back">' + ic("arrow_back") + '</button><button class="pill" data-act="ctl"><span>' + esc(s.title) + (s.branch ? ' <span style="color:var(--c-fg2);font-weight:400">· ' + esc(s.branch) + "</span>" : "") + "</span>" + ic("expand_more") + "</button>" + (cache || '<span class="spacer"></span>') + "</div>" +
+        '<div class="dock"><div class="next-slot"></div><div class="hints"><div class="nb-slot"></div><div class="tl-slot"><button class="orb to-last" data-act="tolast" aria-label="回到最新" tabindex="-1">' + ic("arrow_downward") + "</button></div></div>" +
+        '<div class="island">' + islandSecs(s) + "</div></div></div>");
+      el._jumped = !!jumped;
+      el._seen = Object.assign({}, rounds);
       el.addEventListener("click", function (e) { onChatClick(e, el, s); });
+      el.addEventListener("focusout", function () { setTimeout(function () { syncNext(el); }, K.dur(180)); });
       K.composer(el, toast, s, function (info) {
+        if (info && info.wasReply) el._done = true;
         refreshHome();
-        if (info && info.wasReply) showNextBar(el, s);
       }, function (cmd) { A.handleChatSlash(ctx, el, s, cmd); }, A.cacheActivity);
+      watchEnd(el);
       if (replace) stack.replace(el); else stack.push(el);
       A.initChatView(el, s);
       if (s.state === "work") tickWorking(el, s);
+      return el;
     }
-    function showNextBar(el, s) {
-      var p = pending()[0];
+
+    /* ---------- 回到最新：离开底部、又来了新回复才出现 ---------- */
+    function watchEnd(el) {
+      var sc = el.querySelector(".scroll"), msgs = el.querySelector(".msgs"), dock = el.querySelector(".dock"), hints = el.querySelector(".hints"), timer = 0;
+      el._end = true;
+      function away() { return sc.scrollHeight - sc.clientHeight - sc.scrollTop; }
+      function show(on) { hints.classList.toggle("last-on", on); el.querySelector(".to-last").tabIndex = on ? 0 : -1; }
+      sc.addEventListener("scroll", function () {
+        el._end = away() < 40;
+        if (el._end) { clearTimeout(timer); timer = 0; show(false); }
+      }, { passive: true });
+      new MutationObserver(function () {
+        if (el._end || timer) return;
+        timer = setTimeout(function () { timer = 0; if (!el._end && away() >= 40) show(true); }, K.dur(260));
+      }).observe(msgs, { childList: true, subtree: true });
+      new ResizeObserver(function () {
+        var stay = el._end;
+        msgs.style.paddingBottom = dock.offsetHeight + 16 + "px";
+        if (stay) sc.scrollTop = sc.scrollHeight;
+      }).observe(dock);
+      el._toLast = function () {
+        show(false);
+        if (away() > sc.clientHeight) sc.scrollTop = sc.scrollHeight - 2 * sc.clientHeight;
+        var from = sc.scrollTop, t0 = performance.now(), ms = reducedMotion() ? 1 : K.dur(240), stop = false;
+        function halt() { stop = true; if (away() >= 40) show(true); }
+        sc.addEventListener("pointerdown", halt, { once: true });
+        sc.addEventListener("wheel", halt, { once: true, passive: true });
+        (function step(now) {
+          if (stop || !el.isConnected) return;
+          var p = Math.max(0, Math.min(1, (now - t0) / ms)), max = sc.scrollHeight - sc.clientHeight;
+          sc.scrollTop = from + (max - from) * (1 - Math.pow(1 - p, 5));
+          if (p < 1) requestAnimationFrame(step);
+          else { sc.removeEventListener("pointerdown", halt); sc.removeEventListener("wheel", halt); }
+        })(t0);
+      };
+    }
+
+    /* ---------- 「下一个」条 ---------- */
+    // The bar stays with the session it was raised for. A newcomer waits its turn, and nothing shows while this chat has
+    // a request of its own open or the keyboard is up.
+    function nextFor(el) {
+      return pending().filter(function (p) {
+        return p.id !== el.dataset.s && offered[p.id] !== rounds[p.id] && (el._done || el._seen[p.id] !== rounds[p.id]);
+      })[0];
+    }
+    function syncNext(el) {
+      if (!el.isConnected || stack.top() !== el || el._hiding) return;
+      var s = K.session(RC, el.dataset.s), bar = el._bar, held = !s || s.state === "need" || el._sending;
+      if (bar) {
+        if (bar.drag || (!held && waiting.has(bar.id) && rounds[bar.id] === bar.round)) return;
+        hideNext(el);
+        return;
+      }
+      var typing = document.activeElement && el.contains(document.activeElement) && document.activeElement.matches("input, textarea");
+      var p = held || typing ? null : nextFor(el);
       if (!p) return;
-      setTimeout(function () {
-        if (!el.isConnected) return;
-        var m = K.machine(RC, p.machine);
-        el.querySelector(".next-slot").innerHTML = '<div class="nextbar" data-act="nextgo"><i class="dot"></i><span><em>下一个</em> ' + esc(p.title) + (p.machine !== s.machine ? " <em>· " + esc(m.name) + "</em>" : "") + "</span>" + ic("arrow_forward") + "</div>";
-      }, K.dur(220));
+      var far = p.machine !== s.machine;
+      var node = h('<div class="nextbar" data-act="nextgo"><i class="dot dot-wait"></i><div class="t"><b><em>下一个 · </em>' + esc(p.title) + "</b>" + (far ? "<span>" + esc(K.machine(RC, p.machine).name) + "</span>" : "") + "</div>" + ic("arrow_forward") + "</div>");
+      el._bar = { id: p.id, round: rounds[p.id], node: node };
+      el.querySelector(".nb-slot").replaceChildren(node);
+      run(node, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], 180);
+      dragBar(el, el._bar);
+    }
+    function hideNext(el, dx) {
+      var bar = el._bar;
+      if (!bar) return;
+      el._bar = null; el._hiding = true;
+      bar.node.inert = true;
+      run(bar.node, dx == null ? [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(8px)" }]
+        : [{ transform: "translateX(" + dx + "px)", opacity: 1 }, { transform: "translateX(" + (bar.node.offsetWidth + 40) + "px)", opacity: 0 }], 120, LEAVE, "forwards")
+        .finished.then(function () { bar.node.remove(); el._hiding = false; syncNext(el); }, function () {});
+    }
+    function dragBar(el, bar) {
+      var node = bar.node, x0 = 0, y0 = 0, dx = 0, on = false, moved = false;
+      node.addEventListener("pointerdown", function (e) { if (e.button) return; on = true; moved = false; x0 = e.clientX; y0 = e.clientY; dx = 0; });
+      node.addEventListener("pointermove", function (e) {
+        if (!on) return;
+        var mx = e.clientX - x0;
+        if (!moved && Math.abs(mx) > 6 && Math.abs(mx) > Math.abs(e.clientY - y0)) { moved = bar.drag = true; node.setPointerCapture(e.pointerId); node.style.transition = "none"; }
+        if (moved) { dx = Math.max(0, mx); node.style.transform = "translateX(" + dx + "px)"; }
+      });
+      function end() {
+        if (!on) return;
+        on = false;
+        if (!moved) return;
+        bar.drag = false; bar.swiped = true;
+        setTimeout(function () { bar.swiped = false; }, 60);
+        node.style.transition = ""; node.style.transform = "";
+        if (dx > node.offsetWidth / 3) { offered[bar.id] = bar.round; hideNext(el, dx); }
+        else run(node, [{ transform: "translateX(" + dx + "px)" }, { transform: "none" }], 180);
+      }
+      node.addEventListener("pointerup", end);
+      node.addEventListener("pointercancel", end);
+    }
+    function goNext(el) {
+      var bar = el._bar;
+      if (!bar || bar.swiped || bar.used) return;
+      bar.used = true;
+      offered[bar.id] = bar.round;
+      var p = K.session(RC, bar.id), stay = !el._done && !el._jumped;
+      if (stay) { el._bar = null; setTimeout(function () { bar.node.remove(); }, K.dur(280)); }
+      if (p.machine !== S.machine) setMachine(p.machine, true);
+      openChat(p.id, !stay, stay || el._jumped);
     }
     function islandSecs(s) {
       var t = RC.tasks[s.id], pd = s.state === "need" ? RC.pendingDetail[s.id] : null;
       var doing = t ? t.filter(function (x) { return x[0] === "doing"; })[0] || t[0] : null;
       var done = t ? t.filter(function (x) { return x[0] === "done"; }).length : 0;
       var tasks = t ? '<div class="isec on"><div><div class="tasks"><div class="task-list"><div>' + t.map(function (x, i) {
-        return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-task-i="' + i + '">' + ic(x[0] === "done" ? "check" : x[0] === "doing" ? "stop" : "check_box_outline_blank") + "<span>" + esc(x[1]) + "</span></div>";
+        return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-st="' + x[0] + '" data-task-i="' + i + '">' + ic(x[0] === "done" ? "check" : x[0] === "doing" ? "stop" : "check_box_outline_blank") + "<span>" + esc(x[1]) + "</span></div>";
       }).join("") + '</div></div><div class="tasks-h" data-act="tasks"><i class="sq"></i><span>' + esc(doing[1]) + "</span><i>" + done + "/" + t.length + "</i>" + ic("keyboard_arrow_up") + "</div></div></div></div>" : "";
       var working = '<div class="isec work-sec' + (s.state === "work" ? " on" : "") + '"><div><div class="working"><span class="spark">✻</span><span>工作中</span><i class="wt">0:00</i><button class="ibtn" data-act="interrupt">' + ic("stop") + "</button></div></div></div>";
       return tasks + working + '<div class="isec on in-sec"><div>' + (pd ? pendBody(pd) : A.wakeBarHTML(s) + inputRow()) + "</div></div>";
@@ -8392,9 +9032,21 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function inputRow() { return '<div class="input"><button class="plus" data-act="attach">' + ic("add") + "</button>" + K.inputHTML + '<button class="send" data-act="send">' + ic("arrow_upward") + "</button></div>"; }
     function pendBody(pd) {
       if (pd.kind === "question") {
-        return '<div class="pend"><div class="pend-k"><i class="dot"></i>等你选</div><h3>' + esc(pd.title) + "</h3>" + A.questionOptsHTML(pd) + '<div class="btns"><button class="pbtn pri" data-act="answer">提交</button></div></div>';
+        return '<div class="pend"><div class="pend-k"><i class="dot dot-wait"></i>待确认</div><h3>' + esc(pd.title) + "</h3>" + A.questionOptsHTML(pd) + '<div class="btns"><button class="pbtn pri" data-act="answer">提交</button></div></div>';
       }
-      return '<div class="pend"><div class="pend-k"><i class="dot"></i>等你允许</div><h3>' + esc(pd.title) + '</h3><div class="cmd">' + esc(pd.body) + '</div><div class="tool">' + pd.tool + '</div><div class="btns"><button class="pbtn" data-act="deny">拒绝</button><button class="pbtn pri" data-act="answer">允许</button></div></div>';
+      return '<div class="pend"><div class="pend-k"><i class="dot dot-wait"></i>待确认</div><h3>' + esc(pd.title) + '</h3><div class="cmd">' + esc(pd.body) + '</div><div class="tool">' + pd.tool + '</div><div class="btns"><button class="pbtn" data-act="deny">拒绝</button><button class="pbtn pri" data-act="answer">允许</button></div></div>';
+    }
+    // The island keeps its bottom edge: old and new content cross over while the height changes once.
+    function swapInput(el, html) {
+      var box = el.querySelector(".in-sec > div"), was = box.offsetHeight, out = h('<div class="sec-out"></div>');
+      box.querySelectorAll(":scope > .sec-out").forEach(function (x) { x.remove(); });
+      while (box.firstChild) out.appendChild(box.firstChild);
+      box.innerHTML = html;
+      Array.from(box.children).forEach(function (c) { run(c, [{ opacity: 0 }, { opacity: 1 }], 120); });
+      var now = box.offsetHeight;
+      box.appendChild(out);
+      fadeAway(out);
+      run(box, [{ height: was + "px" }, { height: now + "px" }], 180);
     }
     function onChatClick(e, el, s) {
       if (A.handleCommonChatClick(ctx, el, s, e)) return;
@@ -8406,32 +9058,42 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       else if (a === "copy") A.copyCode(t, toast);
       else if (a === "ctl") A.openChatCtl(ctx, s, el, t);
       else if (a === "attach") A.openAttach(ctx, el, s, t);
-      else if (a === "term") A.openTerm(ctx, s);
       else if (a === "interrupt") A.handleInterrupt(ctx, el, s);
       else if (a === "answer" || a === "deny") answer(el, s, a === "answer");
-      else if (a === "nextgo") { var p = pending()[0]; if (p) { if (p.machine !== S.machine) setMachine(p.machine); openChat(p.id, true); } }
+      else if (a === "nextgo") goNext(el);
+      else if (a === "tolast") el._toLast();
     }
+    // 点下就收；目标机回话成功以后才改会话状态、放出「下一个」条，失败把问题原样放回来。
     function answer(el, s, yes) {
-      var chosen = A.getChosenAnswer(el);
-      var wasKind = s.pending, pd = RC.pendingDetail[s.id];
-      var capText = yes ? (wasKind === "question" ? "已选「" + chosen + "」" : "已允许") : "已拒绝";
-      var sec = el.querySelector(".in-sec");
-      sec.classList.remove("on");
-      s.state = yes && wasKind === "permission" ? "work" : "idle";
-      A.cacheActivity(s);
-      s.pending = null;
-      s.detail = s.state === "work" ? "正在运行 " + (pd && pd.body ? pd.body : "命令") : "";
-      if (s.state === "work") s.startedAt = Date.now();
-      A.ensureChat(s).push({ k: "cap", text: capText });
+      if (el._sending || s.state !== "need") return;
+      var chosen = A.getChosenAnswer(el), kind = s.pending, pd = RC.pendingDetail[s.id];
+      var capText = yes ? (kind === "question" ? "已选「" + chosen + "」" : "已允许") : "已拒绝";
+      el._sending = true;
+      swapInput(el, inputRow());
       setTimeout(function () {
-        sec.firstElementChild.innerHTML = inputRow();
-        sec.classList.add("on");
-        if (s.state === "work") { el.querySelector(".work-sec").classList.add("on"); tickWorking(el, s); }
-        el.querySelector(".msgs").insertAdjacentHTML("beforeend", '<div class="cap">' + esc(capText) + "</div>");
-        var sc = el.querySelector(".scroll"); sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+        el._sending = false;
+        if (S.failNext) {
+          S.failNext = false;
+          A.drawReview();
+          if (el.isConnected && s.state === "need") swapInput(el, pendBody(pd));
+          toast("回答失败，请重试");
+          return;
+        }
+        s.state = yes && kind === "permission" ? "work" : "idle";
+        s.time = "刚刚";
+        s.pending = null;
+        s.detail = s.state === "work" ? "正在运行 " + (pd && pd.body ? pd.body : "命令") : "";
+        if (s.state === "work") s.startedAt = Date.now();
+        A.cacheActivity(s);
+        A.ensureChat(s).push({ k: "cap", text: capText });
+        el._done = true;
+        if (el.isConnected) {
+          if (s.state === "work") { el.querySelector(".work-sec").classList.add("on"); tickWorking(el, s); }
+          el.querySelector(".msgs").insertAdjacentHTML("beforeend", '<div class="cap">' + esc(capText) + "</div>");
+          var sc = el.querySelector(".scroll"); sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+        }
         refreshHome();
-        showNextBar(el, s);
-      }, K.dur(280));
+      }, K.dur(420));
     }
     function tickWorking(el, s) {
       var wt = el.querySelector(".wt"); if (!wt) return;
@@ -8503,10 +9165,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
 
     /* ---------- 设置 ---------- */
     function settingsPage() {
+      var name = (ACCENTS.filter(function (a) { return (a.hex || a.v) === S.acc; })[0] || ACCENTS[0]).name;
       var el = h('<div class="page" data-tab="settings"><div class="scroll"><div class="title">设置</div>' +
         '<div class="sec">外观</div><div class="blk"><div class="styles">' + A.LOOK_LIST.map(function (x) { return '<button class="sty' + (x[0] === "ink" ? " on" : "") + '" data-sty="' + x[0] + '">' + mini(x[0]) + "<span>" + x[1] + "</span></button>"; }).join("") + "</div>" +
-        '<div class="sitem">' + ic("contrast") + '<div class="l"><b>深浅色</b></div><div class="mode">' + [["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]].map(function (x) { return '<button data-mode="' + x[0] + '" class="' + (x[0] === S.themePref ? "on" : "") + '">' + x[1] + "</button>"; }).join("") + "</div></div>" +
-        '<div class="sitem">' + ic("palette") + '<div class="l"><b>点缀色</b></div></div><div class="sw-row" id="sws">' + swatches() + "</div></div>" +
+        '<div class="set-l">深浅色</div><div class="mode wide">' + [["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]].map(function (x) { return '<button data-mode="' + x[0] + '" class="' + (x[0] === S.themePref ? "on" : "") + '">' + x[1] + "</button>"; }).join("") + "</div>" +
+        '<div class="set-l">点缀色<span id="sw-name">' + name + '</span></div><div class="sw-row" id="sws">' + swatches() + "</div></div>" +
         '<div class="sec">动画</div><div class="blk"><div class="sitem">' + ic("animation") + '<div class="l"><b>一直显示加载动画</b><span>刷新再快也播完一轮</span></div><button class="toggle' + (S.alwaysAnim ? " on" : "") + '" data-act="tog"></button></div></div>' +
         '<div class="sec">连接</div><div class="blk"><div class="sitem" data-act="relay">' + ic("dns") + '<div class="l"><b>中转服务器</b><span class="mono" data-relay-url>' + esc(S.relayUrl) + '</span></div><span class="v" data-relay-state>' + (S.relayConnected ? "已连接" : "已断开") + '</span></div>' +
         '<div class="sitem" data-act="pair">' + ic("qr_code_scanner") + '<div class="l"><b>配对新的目标机</b></div>' + ic("chevron_right") + '</div><div class="sitem danger" data-act="clearpair">' + ic("link_off") + '<div class="l"><b>清除全部配对</b></div></div></div>' +
@@ -8529,7 +9192,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function swatches() {
       return ACCENTS.map(function (a) {
         var hex = a.hex || a.v;
-        return '<button class="sw' + (a.v === "wall" ? " wall" : "") + (hex === S.acc ? " on" : "") + '" data-acc="' + hex + '" title="' + a.name + '" style="' + (a.v === "wall" ? "" : "background:" + hex) + '"></button>';
+        return '<button class="sw' + (a.v === "wall" ? " wall" : "") + (hex === S.acc ? " on" : "") + '" data-acc="' + hex + '" title="' + a.name + '" style="' + (a.v === "wall" ? "" : "background:" + hex + (a.v === "#FFCC00" ? ";color:#111" : "")) + '">' + ic("check") + "</button>";
       }).join("");
     }
 
@@ -8545,6 +9208,8 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("on"); }, actLabel ? 3600 : 1800);
     }
 
+    trackWaits();
+    fitAccent();
     drawNav();
     drawTop();
     drawDrawer();
@@ -8567,7 +9232,11 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         if (p && p.dataset.tab === "sessions") moveBrush(p, S.list, true);
         else if (p && p.dataset.tab === "git") moveBrush(p, S.gitPane, true);
       },
-      syncAccent: function () { document.querySelectorAll("#sws").forEach(function (x) { x.innerHTML = swatches(); }); }
+      syncAccent: function () {
+        fitAccent();
+        document.querySelectorAll("#sws").forEach(function (x) { x.innerHTML = swatches(); });
+        document.querySelectorAll("#sw-name").forEach(function (x) { x.textContent = (ACCENTS.filter(function (a) { return (a.hex || a.v) === S.acc; })[0] || ACCENTS[0]).name; });
+      }
     };
   };
 
@@ -8800,7 +9469,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       var t = RC.tasks[s.id], pd = s.state === "need" ? RC.pendingDetail[s.id] : null;
       var doing = t ? t.filter(function (x) { return x[0] === "doing"; })[0] || t[0] : null, done = t ? t.filter(function (x) { return x[0] === "done"; }).length : 0;
       var tasks = t ? '<div class="isec on"><div><div class="tasks"><div class="task-list"><div>' + t.map(function (x, i) {
-        return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-task-i="' + i + '">' + ic(x[0] === "done" ? "check" : x[0] === "doing" ? "stop" : "check_box_outline_blank") + "<span>" + esc(x[1]) + "</span></div>";
+        return '<div class="task' + (x[0] === "done" ? " done" : "") + '" data-st="' + x[0] + '" data-task-i="' + i + '">' + ic(x[0] === "done" ? "check" : x[0] === "doing" ? "stop" : "check_box_outline_blank") + "<span>" + esc(x[1]) + "</span></div>";
       }).join("") + '</div></div><div class="tasks-h" data-act="tasks"><i class="sq"></i><span>' + esc(doing[1]) + "</span><i>" + done + "/" + t.length + "</i>" + ic("keyboard_arrow_up") + "</div></div></div></div>" : "";
       var working = '<div class="isec work-sec' + (s.state === "work" ? " on" : "") + '"><div><div class="working"><span class="spark">✻</span><span>工作中</span><i class="wt">0:00</i><button class="ibtn" data-act="interrupt">' + ic("stop") + "</button></div></div></div>";
       return tasks + working + '<div class="isec on in-sec"><div>' + (pd ? pendBody(pd) : A.wakeBarHTML(s) + inputRow()) + "</div></div>";
@@ -9440,7 +10109,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     S.themePref = pref; S.theme = resolve(pref);
     root.dataset.theme = S.theme;
     // 印版的油墨和纸每种都配了深浅两套，换深浅色时跟着换
-    if (S.look === "plate" && api) api.syncAccent();
+    if ((S.look === "plate" || S.look === "ink") && api) api.syncAccent();
     phone.querySelectorAll("[data-mode]").forEach(function (b) { b.classList.toggle("on", b.dataset.mode === pref); });
     drawReview();
   }
@@ -9492,10 +10161,15 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   }
 
   /* ---------- 审阅栏 ---------- */
-  var R25_ITEMS = [
-    "换到浮墨，点左上角打开侧栏：顶上的标志换成和应用图标一样的纸飞机",
-    "切深色浅色、换点缀色：上面两个折面跟着点缀色变，下面那个跟着文字颜色变",
-    "点「弹出系统安装」：弹窗里换成真正的应用图标"
+  var R26_ITEMS = [
+    "会话列表：首行只写一个时间，次行整行给那句话，等你的最多两行，占用到 50% 写在行尾；橙色只剩等你的点和右下圆钮",
+    "点右下圆钮进会话：面板淡出和推页同时走；允许以后点「下一个」，返回就到列表",
+    "进任意一个空闲会话，点「又一个会话开始等你」：岛上方出现条，往右能划走；点过去处理完，返回回到原来的聊天",
+    "在聊天里点「来一段长回复」，往上翻一点：出现回到最新的圆钮，和条并排",
+    "点右下圆钮换目标机：上面是等你的会话，下面是目标机；顶部药丸只看当前这台的用量",
+    "左上角打开侧栏，点「搜索会话」：页面整个推出去，试试搜 relay",
+    "点加号：第一句话在最上面，目录、档位、模型点开就地展开",
+    "设置页、git 页、切浅色、换黄色或灰色点缀色都看一眼；开「慢放 5 倍」看动效"
   ];
   var LOOK_INFO = {
     tile: { name: "素卡", acc: "主题色", lead: "暖灰底上的白色大圆角块，打开就是这台目标机的概览和会话。" },
@@ -9513,8 +10187,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     byId("rv-mode").innerHTML = [["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]].map(function (x) { return '<button class="rbtn' + (S.themePref === x[0] ? " on" : "") + '" data-rmode="' + x[0] + '">' + x[1] + "</button>"; }).join("");
     byId("rv-acc-h").textContent = info.acc;
     byId("rv-acc").innerHTML = api.swatches().map(function (a) { return '<button class="rsw' + (a.v === now ? " on" : "") + '" data-racc="' + a.v + '" title="' + a.name + '" style="background:' + a.color + '"></button>'; }).join("");
-    var s8 = K.session(RC, "s8");
-    byId("rv-new").classList.toggle("on", !!(s8 && s8.state === "need"));
+    byId("rv-fail").classList.toggle("on", S.failNext);
     byId("rv-clear").textContent = cleared.length ? "恢复待确认" : "清空待确认";
     byId("rv-one").classList.toggle("on", S.one);
     var pnavBtn = byId("rv-pnav");
@@ -9524,7 +10197,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       pnavBtn.textContent = S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏";
     }
     byId("rv-slow").classList.toggle("on", K.slow > 1);
-    byId("rv-list").innerHTML = R25_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
+    byId("rv-list").innerHTML = R26_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
   }
 
   function goSettings() {
@@ -9634,14 +10307,19 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     if (t.dataset.look) switchLook(t.dataset.look);
     else if (t.dataset.rmode) { var p = phone.getBoundingClientRect(); revealTheme(t.dataset.rmode, p.right - 40, p.top + 60); }
     else if (t.dataset.racc) api.pickAcc(t.dataset.racc);
-    else if (t.id === "rv-new") {
-      var s = K.session(RC, "s8");
-      if (!s) return;
-      if (s.state === "need") { s.state = "idle"; s.pending = null; s.detail = ""; }
-      else { s.state = "need"; s.pending = "question"; s.detail = "实验数据保留几位小数？"; RC.pendingDetail.s8 = { kind: "question", title: "实验数据保留几位小数？", options: [["两位", "和课本表格一致"], ["三位", "误差分析更细"], ["按原始精度", "不做取舍"]] }; }
-      api.refresh(true);
+    else if (t.id === "rv-wait") {
+      // 挑一个空闲的、不是正开着的会话，让它停下来等人；可以连着点
+      var open = api.stack.pages.map(function (p) { return p.dataset.s; });
+      var next = ["s8", "s22", "s9", "s3", "s12"].map(function (id) { return K.session(RC, id); }).filter(function (x) { return x && x.state === "idle" && open.indexOf(x.id) < 0; })[0];
+      if (!next) { api.toast("能演示的会话都在等你了"); return; }
+      var asks = { s8: "实验数据保留几位小数？", s22: "退避上限要不要改成 60 秒？", s9: "封面图用深色还是浅色？", s3: "周报要不要附上提交链接？", s12: "要现在合回 dev 吗？" };
+      next.state = "need"; next.pending = "question"; next.detail = asks[next.id]; next.time = "刚刚";
+      RC.pendingDetail[next.id] = { kind: "question", title: asks[next.id], options: [["照你的建议", "先这样做"], ["换一种", "再给一个方案"]] };
+      api.refresh();
       drawReview();
     }
+    else if (t.id === "rv-say") runFakeReply();
+    else if (t.id === "rv-fail") { S.failNext = !S.failNext; drawReview(); }
     else if (t.id === "rv-clear") {
       if (cleared.length) { cleared.forEach(function (c) { var ss = K.session(RC, c[0]); if (ss) { ss.state = c[1]; ss.pending = c[2]; ss.detail = c[3]; } }); cleared = []; }
       else K.pendingAll(RC).forEach(function (s) { cleared.push([s.id, s.state, s.pending, s.detail]); s.state = "idle"; });
@@ -9660,17 +10338,6 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       drawReview();
       api.toast(S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏");
     }
-    else if (t.id === "rv-drawer") {
-      var away = S.look !== "ink", shown = phone.classList.contains("drawer-open");
-      K.closeOverlays();
-      if (away) switchLook("ink");
-      if (!shown) setTimeout(function () {
-        if (S.look !== "ink" || phone.classList.contains("drawer-open")) return;
-        if (api.stack.pages.length > 1) api.stack.popToRoot();
-        phone.querySelector('[data-act="drawer"]').click();
-      }, away ? K.dur(800) : 0);
-    }
-    else if (t.id === "rv-install") { K.closeOverlays(); A.update.openSysInstall(); }
     else if (t.id === "rv-slow") { K.setSlow(K.slow === 1); drawReview(); }
     else if (t.id === "rv-reset") {
       cancelFakeReply();
@@ -9763,7 +10430,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   var start = location.hash.slice(1);
   if (LOOK_INFO[start]) S.look = start;
   // 浮墨按深色设计，直接打开它时先给深色
-  if (S.look === "ink") S.themePref = S.theme = "dark";
+  if (S.look === "ink") { S.themePref = S.theme = "dark"; S.acc = S.accs.ink; }
   function rerenderOpenChats() {
     phone.querySelectorAll(".page.chat").forEach(function (p) {
       var s = K.session(RC, p.dataset.s);

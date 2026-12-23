@@ -266,7 +266,7 @@ fun CacheSwapText(
     contentAlignment: Alignment = Alignment.CenterStart,
     maxLines: Int = Int.MAX_VALUE,
 ) {
-    val m = Clauderc.motion
+    val m = Motion.base
     val animated = Motion.animationsEnabled()
     AnimatedContent(
         targetState = text,
@@ -307,7 +307,7 @@ fun CacheGlyph(
     modifier: Modifier = Modifier,
 ) {
     val ui = Clauderc.style
-    val m = Clauderc.motion
+    val m = Motion.base
     val animated = Motion.animationsEnabled()
     val plate = ui == UiStyle.Plate
 
@@ -509,11 +509,11 @@ fun CacheGlyph(
 @Composable
 private fun cacheTint(face: CacheFace): Color {
     val c = Clauderc.colors
-    val m = Clauderc.motion
+    val m = Motion.base
     val animated = Motion.animationsEnabled()
     val target = when {
         face.working && Clauderc.style == UiStyle.Ink -> c.fg
-        face.warn && Clauderc.style != UiStyle.Plate -> c.accent
+        face.warn && Clauderc.style != UiStyle.Plate -> c.action
         face.warn -> c.fg
         face.keepAliveOn -> c.fg
         else -> c.fg2
@@ -535,9 +535,11 @@ fun CacheRowBadge(
     cache: SessionCache,
     clock: CacheClock,
     modifier: Modifier = Modifier,
+    /** At the size of the row's other small text, bold once it is running out (浮墨). */
+    inline: Boolean = false,
 ) {
     val ui = Clauderc.style
-    val m = Clauderc.motion
+    val m = Motion.base
     val animated = Motion.animationsEnabled()
     val face = cacheFace(cache, clock, forBar = false)
     val tint = cacheTint(face)
@@ -581,10 +583,10 @@ fun CacheRowBadge(
             rise = true,
             maxLines = 1,
             style = TextStyle(
-                fontSize = 11.sp,
-                lineHeight = 16.5.sp,
+                fontSize = if (inline) 13.sp else 11.sp,
+                lineHeight = if (inline) 20.sp else 16.5.sp,
                 fontFamily = if (plate) MonoFamily else null,
-                fontWeight = if (plate) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (inline && face.warn) FontWeight.Bold else if (plate) FontWeight.SemiBold else FontWeight.Normal,
                 fontFeatureSettings = "tnum",
                 color = tint,
             ),
@@ -610,7 +612,7 @@ fun CacheBarButton(
 ) {
     val c = Clauderc.colors
     val ui = Clauderc.style
-    val m = Clauderc.motion
+    val m = Motion.base
     val animated = Motion.animationsEnabled()
     val face = cacheFace(cache, clock, forBar = true, working = working)
     val tint = cacheTint(face)

@@ -607,7 +607,7 @@ private fun CodeBox(b: MdBlock.Code, shown: Int, modifier: Modifier) {
                     b.lang,
                     Modifier.weight(1f),
                     color = if (ui == UiStyle.Plate) c.fg2 else c.fg3,
-                    fontSize = 11.5.sp,
+                    fontSize = if (ui == UiStyle.Ink) 13.sp else 11.5.sp,
                     fontWeight = if (ui == UiStyle.Plate) FontWeight.Bold else null,
                     fontFamily = MonoFamily,
                     softWrap = false,
@@ -620,7 +620,7 @@ private fun CodeBox(b: MdBlock.Code, shown: Int, modifier: Modifier) {
             remember(b.code, shown) { visibleCode(b.code, shown) },
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("code").padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
             color = c.fg,
-            style = TextStyle(fontFamily = MonoFamily, fontSize = 12.5.sp, lineHeight = 1.6.em),
+            style = TextStyle(fontFamily = MonoFamily, fontSize = if (ui == UiStyle.Ink) 13.sp else 12.5.sp, lineHeight = 1.6.em),
             softWrap = false,
         )
     }
@@ -629,7 +629,7 @@ private fun CodeBox(b: MdBlock.Code, shown: Int, modifier: Modifier) {
 @Composable
 private fun CopyCodeButton(code: String) {
     val c = Clauderc.colors
-    val m = Clauderc.motion
+    val m = Motion.base
     val clipboard = LocalClipboard.current
     val press = remember { MutableInteractionSource() }
     val shape = if (Clauderc.style == UiStyle.Plate) RectangleShape else CircleShape
@@ -863,7 +863,7 @@ internal fun BubbleSelection(
     if (!enabled) return body(content)
     val c = Clauderc.colors
     val tint = when {
-        !mine -> c.accent.copy(alpha = 0.28f)
+        !mine -> c.action.copy(alpha = 0.28f)
         Clauderc.style == UiStyle.Tile -> c.onAccent.copy(alpha = 0.28f)
         else -> c.bg.copy(alpha = 0.36f)
     }
@@ -890,7 +890,7 @@ internal fun BubbleSelection(
             }
         }
     }
-    CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(c.accent, tint), LocalClipboard provides telling) {
+    CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(c.action, tint), LocalClipboard provides telling) {
         SelectionContainer(state = selection, modifier = menu) {
             CompositionLocalProvider(LocalClipboard provides plain) { body(content) }
         }

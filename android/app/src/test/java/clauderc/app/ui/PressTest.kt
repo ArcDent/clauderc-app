@@ -210,11 +210,10 @@ class PressTest {
             val releasing = List(18) { compose.mainClock.advanceTimeBy(16L); pose() }
             when (look) {
                 UiStyle.Tile -> assertTrue(releasing.all { it.width in held.width..rest.width })
-                UiStyle.Ink -> assertTrue("$rest $releasing", releasing.any { it.width > rest.width })
-                UiStyle.Clear -> {
+                UiStyle.Ink, UiStyle.Clear -> {
                     // At this density the button's slight overshoot can round back to its resting pixel.
                     val spring = Motion.press(look, kind, false, transform = true).vectorize(Float.VectorConverter)
-                    assertTrue(spring.getValueFromNanos(190_000_000L, AnimationVector1D(1f), AnimationVector1D(0f), AnimationVector1D(0f)).value < 0f)
+                    assertTrue(spring.getValueFromNanos((if (look == UiStyle.Ink) 110L else 190L) * 1_000_000L, AnimationVector1D(1f), AnimationVector1D(0f), AnimationVector1D(0f)).value < 0f)
                 }
                 UiStyle.Plate -> assertTrue(releasing.all { it.top in rest.top..held.top })
             }

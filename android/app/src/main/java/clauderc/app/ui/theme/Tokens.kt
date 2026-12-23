@@ -1,8 +1,14 @@
 package clauderc.app.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -64,13 +70,33 @@ data class ClaudercColors(
     val edge: Color = Color.Transparent,
     /** 清玻: lens over the picked tab (--k-lens). */
     val lens: Color = Color.Transparent,
+    /** 浮墨: grey of what is drawn but never read, such as arrows and empty circles (--k-deco). */
+    val deco: Color = Color.Transparent,
+    /** 浮墨 keeps the accent for the sessions waiting for the user: their dots and the orb. */
+    val accentWaitsOnly: Boolean = false,
 ) {
+    /** Arrows, empty circles and other marks nobody reads; text never uses it. */
+    val faint: Color get() = if (accentWaitsOnly) deco else fg3
+
+    /** Ticks, picked radios, links and text buttons. */
+    val action: Color get() = if (accentWaitsOnly) fg else accent
+
+    /** The accent is too close to the page to be seen as a small dot, so the dot gets a ring in the main colour. */
+    val ringedAccent: Boolean get() = accentWaitsOnly && contrast(accent, bg) < 3f
+
     /** Lane colors of the git timeline cycle through --c-lane-1..3. */
     fun lane(index: Int): Color = when (index.mod(3)) {
         0 -> lane1
         1 -> lane2
         else -> lane3
     }
+}
+
+/** WCAG contrast of two opaque colours, 1 to 21. */
+fun contrast(a: Color, b: Color): Float {
+    val x = a.luminance()
+    val y = b.luminance()
+    return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
 }
 
 private fun hex(rgb: Long) = Color(0xFF000000 or rgb)
@@ -280,8 +306,8 @@ val InkLightColors = LightColors.copy(
     surface2 = hex(0xECEAE4),
     line = rgba(0, 0, 0, 0.07f),
     fg = hex(0x161615),
-    fg2 = hex(0x6D6B66),
-    fg3 = hex(0xA6A39C),
+    fg2 = hex(0x66645F),
+    fg3 = hex(0x66645F),
     accent = hex(0xC9653F),
     onAccent = hex(0xFFFFFF),
     danger = hex(0xD2453B),
@@ -291,12 +317,14 @@ val InkLightColors = LightColors.copy(
     onInverse = hex(0xF5F4F0),
     scrim = rgba(40, 30, 20, 0.22f),
     lane1 = hex(0x161615),
-    lane2 = hex(0xC9653F),
-    lane3 = hex(0xA6A39C),
+    lane2 = hex(0x66645F),
+    lane3 = hex(0x8C8982),
     ok = hex(0x2E9E5B),
     panel = hex(0xFFFFFF),
     float = hex(0xFFFFFF),
     edge = rgba(0, 0, 0, 0.07f),
+    deco = hex(0x8C8982),
+    accentWaitsOnly = true,
 )
 
 val InkDarkColors = DarkColors.copy(
@@ -308,7 +336,7 @@ val InkDarkColors = DarkColors.copy(
     line = rgba(255, 255, 255, 0.07f),
     fg = hex(0xF2F2F3),
     fg2 = hex(0xA1A1A6),
-    fg3 = hex(0x636368),
+    fg3 = hex(0xA1A1A6),
     accent = hex(0xD97757),
     onAccent = hex(0xFFFFFF),
     danger = hex(0xFF8A80),
@@ -318,12 +346,14 @@ val InkDarkColors = DarkColors.copy(
     onInverse = hex(0x121214),
     scrim = rgba(0, 0, 0, 0.55f),
     lane1 = hex(0xF2F2F3),
-    lane2 = hex(0xD97757),
-    lane3 = hex(0x636368),
+    lane2 = hex(0xA1A1A6),
+    lane3 = hex(0x707076),
     ok = hex(0x57C27F),
     panel = hex(0x161618),
     float = hex(0x1F1F22),
     edge = rgba(255, 255, 255, 0.07f),
+    deco = hex(0x707076),
+    accentWaitsOnly = true,
 )
 
 /** --fs-* */
@@ -337,6 +367,21 @@ data class ClaudercFontSizes(
     val caption: TextUnit = 12.sp,
     val mono: TextUnit = 13.sp,
     val monoSm: TextUnit = 12.sp,
+)
+
+/** 浮墨 has seven sizes, 30, 24, 20, 17, 16, 14 and 13; its smallest text is 13. */
+val InkFontSizes = ClaudercFontSizes(display = 30.sp, caption = 13.sp, monoSm = 13.sp)
+
+/**
+ * Text of 浮墨 whose lines take their whole [line] height, the first and last included, as in the mockup;
+ * Compose trims those two by itself.
+ */
+fun inkText(size: TextUnit, line: TextUnit, color: Color, weight: FontWeight? = null) = TextStyle(
+    color = color,
+    fontSize = size,
+    fontWeight = weight,
+    lineHeight = line,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
 )
 
 /** --sp-* */
@@ -375,4 +420,22 @@ data class ClaudercMotion(
     /** The theme circle of 设置: slow at both ends, so it can be seen growing from the tap. */
     val easeReveal: CubicBezierEasing = CubicBezierEasing(0.65f, 0f, 0.35f, 1f),
     val durReveal: Int = 650,
+    /** How long something takes to leave or to fade into something else. */
+    val durFade: Int = durS,
+) {
+    // The same rules as Motion.enter and friends, in the current look's own curves and times.
+    fun <T> enter(): FiniteAnimationSpec<T> = tween(durM, easing = easeEmph)
+    fun <T> exit(): FiniteAnimationSpec<T> = tween(durFade, easing = easeEmphIn)
+    fun <T> change(): FiniteAnimationSpec<T> = tween(durS, easing = easeEmph)
+}
+
+/** 浮墨 (demo.html --d-s, --d-m and --d-l): a change in place, a move, a page, and leaving. */
+val InkMotion = ClaudercMotion(
+    easeEmph = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+    easeEmphIn = CubicBezierEasing(0.55f, 0f, 0.85f, 0.35f),
+    easeSpring = CubicBezierEasing(0.34f, 1.24f, 0.64f, 1f),
+    durS = 180,
+    durM = 240,
+    durL = 280,
+    durFade = 120,
 )

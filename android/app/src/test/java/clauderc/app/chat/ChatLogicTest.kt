@@ -521,6 +521,7 @@ class ChatLogicTest {
         val vm = viewModel()
         vm.deny("toolu_01B")
         assertTrue(withTimeout(1_000) { vm.messages.first() }.contains("已经变了"))
+        assertFalse("nothing is on its way any more", vm.state.value.answering)
     }
 
     @Test fun unrecognizedScreenShowsTerminalHintAndKeepsPendingQuestion() = runTest(dispatcher) {

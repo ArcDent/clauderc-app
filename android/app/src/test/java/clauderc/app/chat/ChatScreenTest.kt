@@ -56,7 +56,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -623,7 +622,7 @@ class ChatScreenTest {
         compose.mainClock.autoAdvance = false
         live.relay.event(Method.CHAT_PENDING, "m-1", clauderc.app.protocol.ChatPendingEvent.serializer(), clauderc.app.protocol.ChatPendingEvent("s-need", x2))
         compose.mainClock.advanceTimeByFrame()
-        // X1 is leaving while X2 enters: tapping X1's 「允许」 carries toolu_X1 and sends nothing.
+        // X1 is leaving while X2 fades in over it: a tap meant for X1's 「允许」 sends nothing, X2's included.
         val allowButtons = compose.onAllNodesWithText("允许")
         val x1Panel = compose.onAllNodes(hasTestTag("pendingPanel") and androidx.compose.ui.test.hasAnyDescendant(hasText("echo one")))
         assertTrue(x1Panel.fetchSemanticsNodes().isNotEmpty())
@@ -723,7 +722,7 @@ class ChatScreenTest {
         val options = listOf("Use this MCP server", "Use this and all future MCP servers in this project", "Continue without using this MCP server")
         val d = Pending("dialog-3f9a1c0b7e21", PendingKind.DIALOG, questions = listOf(Question("New MCP server found in this project: remote-ssh", options = options.map { Option(it) })))
         show(baseState().copy(state = SessionState.Pending, pending = d), ChatActions(onAnswer = { _, a -> answers += a }))
-        compose.onNodeWithText("等你选择").assertIsDisplayed()
+        compose.onNodeWithText("待确认").assertIsDisplayed()
         compose.onNodeWithText("New MCP server found in this project: remote-ssh").assertIsDisplayed()
         options.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
         compose.onAllNodesWithText("其他").assertCountEquals(0)
@@ -741,7 +740,7 @@ class ChatScreenTest {
             ),
         )
         show(baseState().copy(pending = q), ChatActions(onAnswer = { _, a -> answers += a }))
-        compose.onNodeWithText("等你回答 · 2 题").assertIsDisplayed()
+        compose.onNodeWithText("待确认 · 2 题").assertIsDisplayed()
         compose.onNodeWithText("提交").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("请求").performScrollTo().performClick()
         compose.onNodeWithText("事件").performScrollTo().performClick()
@@ -932,12 +931,12 @@ class ChatScreenTest {
         }
     }
 
-    @Test fun inkSwitchingBrushTurnsInTheAccentColor() {
-        val accent = Color.Magenta
+    @Test fun inkSwitchingBrushTurnsInTheTextColor() {
+        var fg = Color.Unspecified
         val state = baseState().copy(switchingMode = true)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = accent) { ChatScreen(state, ChatActions()) }
+            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = Color.Magenta) { fg = Clauderc.colors.fg; ChatScreen(state, ChatActions()) }
         }
         compose.onNodeWithTag("inkChatCtlPill").performClick()
         compose.mainClock.advanceTimeBy(1000)
@@ -950,7 +949,8 @@ class ChatScreenTest {
             val pixels = IntArray(image.width * image.height)
             image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
             val ink = pixels.filter { it != image.getPixel(0, 0) }.groupingBy { it }.eachCount()
-            assertEquals("most frequent non-background color", accent.toArgb(), ink.maxByOrNull { it.value }?.key)
+            val most = Color(ink.maxByOrNull { it.value }!!.key)
+            assertTrue("most frequent non-background color: $most", maxOf(most.red - fg.red, fg.red - most.red, most.blue - fg.blue, fg.blue - most.blue) < 0.02f)
         }
     }
 
@@ -1175,9 +1175,9 @@ class ChatScreenTest {
             style = UiStyle.Ink,
         )
         compose.waitForIdle()
-        // 3-piece floating top bar: back orb + title·branch pill + terminal orb (no separate git button).
+        // Floating top bar: back orb + title·branch pill; the terminal and git are in the pill's panel.
         compose.onNodeWithContentDescription("返回").assertIsDisplayed()
-        compose.onNodeWithContentDescription("打开终端").assertIsDisplayed()
+        compose.onNodeWithContentDescription("打开终端").assertDoesNotExist()
         compose.onNodeWithContentDescription("git").assertDoesNotExist()
         // Unified 30dp bottom island holds tasks + working bar + composer together.
         compose.onNodeWithTag("inkChatIsland").assertIsDisplayed()
@@ -1938,14 +1938,14 @@ class ChatScreenTest {
         )
         val jumped = mutableListOf<String>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
                 ChatScreen(
                     state = state,
                     actions = ChatActions(
                         onAllow = { state = state.copy(pending = null) },
                         onOpenNextPending = { jumped += "${it.machineId}:${it.session.id}" },
                     ),
-                    nextPending = next,
+                    waiting = listOf(next),
                 )
             }
         }

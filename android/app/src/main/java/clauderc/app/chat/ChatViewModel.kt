@@ -436,6 +436,8 @@ data class ChatUiState(
     val permissionMode: String = "",
     val switchingMode: Boolean = false,
     val pending: Pending? = null,
+    /** An answer to [pending] is on its way: the panel is closed, but may yet come back. */
+    val answering: Boolean = false,
     val commands: List<Command> = emptyList(),
     /** Null until requested; empty with [modelsError] when the agent cannot list them. */
     val models: List<ModelOption>? = null,
@@ -1249,8 +1251,8 @@ class ChatViewModel(
         val asked = _state.value.pending?.takeIf { it.toolUseId == req.toolUseId } ?: return
         answered = req.toolUseId
         val seen = pendingNews
-        _state.update { if (it.pending?.toolUseId == req.toolUseId) it.copy(pending = null) else it }
-        fun putBack() = _state.update { if (it.pending == null && pendingNews == seen) it.copy(pending = asked) else it }
+        _state.update { if (it.pending?.toolUseId == req.toolUseId) it.copy(pending = null, answering = true) else it }
+        fun putBack() = _state.update { (if (it.pending == null && pendingNews == seen) it.copy(pending = asked) else it).copy(answering = false) }
         viewModelScope.launch {
             try {
                 // Multi-question prompts with options, custom input and terminal redraw waits can exceed the default 30s.
@@ -1262,6 +1264,7 @@ class ChatViewModel(
                     Empty.serializer(),
                     timeoutMillis = ANSWER_TIMEOUT_MILLIS,
                 )
+                _state.update { it.copy(answering = false) }
             } catch (e: RemoteException) {
                 putBack()
                 val text = when {

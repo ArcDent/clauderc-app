@@ -164,7 +164,7 @@ fun TextAction(
     val ui = Clauderc.style
     val color = when {
         !enabled || busy -> c.fg3
-        tone == TextTone.Accent -> if (ui == UiStyle.Plate) c.fg else c.accent
+        tone == TextTone.Accent -> if (ui == UiStyle.Plate) c.fg else c.action
         tone == TextTone.Quiet -> c.fg2
         tone == TextTone.Danger -> c.danger
         else -> c.fg
@@ -215,7 +215,7 @@ fun TextAction(
             .padding(horizontal = Clauderc.spacing.sp3),
         contentAlignment = Alignment.Center,
     ) {
-        BusyLabel(text, labelColor, if (ui == UiStyle.Plate) FontWeight.Bold else FontWeight.Medium, busy)
+        BusyLabel(text, labelColor, when (ui) { UiStyle.Plate -> FontWeight.Bold; UiStyle.Ink -> FontWeight.SemiBold; else -> FontWeight.Medium }, busy)
     }
 }
 
@@ -245,7 +245,7 @@ fun SymbolButton(
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = if (!enabled) c.fg3 else if (Clauderc.style == UiStyle.Plate) lerp(tint, if (darkPressAlpha != null) Color.Black else c.bg, press.value) else tint,
+            tint = if (!enabled) c.faint else if (Clauderc.style == UiStyle.Plate) lerp(tint, if (darkPressAlpha != null) Color.Black else c.bg, press.value) else tint,
             modifier = Modifier.size(if (small) 20.dp else 24.dp),
         )
     }

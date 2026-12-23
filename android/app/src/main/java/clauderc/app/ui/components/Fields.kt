@@ -98,7 +98,7 @@ fun UnderlineField(
     val selection = remember(cursorColor) {
         TextSelectionColors(handleColor = cursorColor, backgroundColor = cursorColor.copy(alpha = 0.24f))
     }
-    val textLineHeight = if (singleLine) TextUnit.Unspecified else 1.5.em
+    val textLineHeight = if (singleLine) TextUnit.Unspecified else if (ui == UiStyle.Ink) 26.sp else 1.5.em
     CompositionLocalProvider(LocalTextSelectionColors provides selection) {
         BasicTextField(
             value = value,
@@ -134,7 +134,7 @@ fun UnderlineField(
                         .clip(shape)
                         .background(fill)
                         .border(1.5.dp, borderColor, shape)
-                        .padding(horizontal = 12.dp, vertical = if (singleLine) 9.dp else 10.dp),
+                        .padding(horizontal = 12.dp, vertical = if (singleLine) 9.dp else if (ui == UiStyle.Ink) 12.dp else 10.dp),
                     contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
                 ) {
                     if (value.isEmpty() && placeholder.isNotEmpty()) {

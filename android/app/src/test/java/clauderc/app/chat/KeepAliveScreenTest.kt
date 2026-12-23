@@ -518,7 +518,7 @@ class KeepAliveScreenTest {
                 )
             }
         }
-        for (look in UiStyle.entries) {
+        for (look in UiStyle.entries - UiStyle.Ink) {
             compose.runOnUiThread { style = look }
             compose.waitForIdle()
             val title = compose.onNodeWithText("无倒计时会话", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot

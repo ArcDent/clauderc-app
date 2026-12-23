@@ -44,6 +44,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -665,7 +666,7 @@ private fun PlateGitHeader(
                 Icon(
                     Symbols.Refresh,
                     contentDescription = null,
-                    tint = if (dir != null) lerp(c.fg, c.bg, refHit) else c.fg3,
+                    tint = if (dir != null) lerp(c.fg, c.bg, refHit) else c.faint,
                     modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = spin.value },
                 )
             }
@@ -767,7 +768,7 @@ private fun ClearGitHeader(
                 Icon(
                     Symbols.ExpandMore,
                     contentDescription = null,
-                    tint = c.fg3,
+                    tint = c.faint,
                     modifier = Modifier.size(26.dp).rotate(chevTurn),
                 )
             }
@@ -854,7 +855,7 @@ private fun TileGitHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -868,7 +869,7 @@ private fun Empty(title: String, path: String?, button: String, modifier: Modifi
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp3, Alignment.CenterVertically),
     ) {
-        Icon(Symbols.Folder, contentDescription = null, tint = c.fg3, modifier = Modifier.size(40.dp))
+        Icon(Symbols.Folder, contentDescription = null, tint = c.faint, modifier = Modifier.size(40.dp))
         Text(title, fontSize = Clauderc.fontSizes.title)
         if (path != null) Text(path, fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg3, textAlign = TextAlign.Center)
         PillButton(button, onClick = onClick, style = PillStyle.Tonal, modifier = Modifier.padding(top = Clauderc.spacing.sp3))
@@ -1159,7 +1160,7 @@ private fun BranchBar(state: GitUiState, onBranches: (Rect?) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(st?.branch?.ifEmpty { "分离的 HEAD" } ?: "…", fontFamily = MonoFamily, fontSize = 15.sp)
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
             }
         }
         if (st != null) {
@@ -1226,6 +1227,47 @@ private fun Timeline(state: GitUiState, actions: GitActions, list: LazyListState
     }
 }
 
+/** 浮墨's commit (demo.html .cmt): the subject has a line of its own, its branches and tags lead the one with the hash. */
+@Composable
+private fun InkCommitText(commit: Commit, head: String?) {
+    val c = Clauderc.colors
+    Text(commit.subject, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints {
+        // The hash and who wrote it stay whole; the names give way.
+        val text = if (commit.refs.isNullOrEmpty()) maxWidth else maxWidth * 0.8f
+        Row(Modifier.testTag("commitMeta:${commit.hash}"), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val refs = commit.refs.orEmpty()
+            if (refs.isNotEmpty()) {
+                Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    refs.sortedByDescending { it.kind == RefKind.Branch && it.name == head }.forEach { r ->
+                        val current = r.kind == RefKind.Branch && r.name == head
+                        Text(
+                            r.name,
+                            Modifier.weight(1f, fill = false).clip(RoundedCornerShape(8.dp)).background(c.surface2).padding(horizontal = 7.dp),
+                            fontFamily = MonoFamily,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (current) c.fg else c.fg2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Text(
+                "${commit.hash.take(7)} · ${commit.author} · ${TimeText.relative(commit.time)}",
+                Modifier.widthIn(max = text),
+                fontFamily = MonoFamily,
+                fontSize = 13.sp,
+                color = c.fg2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun CommitRow(commit: Commit, g: RowGeometry, textStart: Float, head: String?, onClick: (Rect?) -> Unit) {
     val c = Clauderc.colors
@@ -1254,6 +1296,10 @@ private fun CommitRow(commit: Commit, g: RowGeometry, textStart: Float, head: St
             Modifier.fillMaxSize().padding(start = textStart.dp, end = Clauderc.spacing.page),
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         ) {
+            if (Clauderc.style == UiStyle.Ink) {
+                InkCommitText(commit, head)
+                return@Column
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp2), verticalAlignment = Alignment.Bottom) {
                 val refs = commit.refs.orEmpty()
                 if (refs.isNotEmpty()) {
@@ -1447,8 +1493,8 @@ private fun GitCommitBarOverlay(
     AnimatedVisibility(
         visible = visible,
         modifier = modifier.navigationBarsPadding().padding(bottom = barBottom),
-        enter = fadeIn(Motion.enter()) + slideInVertically(Motion.enter()) { it / 3 },
-        exit = fadeOut(Motion.exit()) + slideOutVertically(Motion.exit()) { it / 3 },
+        enter = fadeIn(Clauderc.motion.enter()) + slideInVertically(Clauderc.motion.enter()) { it / 3 },
+        exit = fadeOut(Clauderc.motion.exit()) + slideOutVertically(Clauderc.motion.exit()) { it / 3 },
     ) {
         CommitCapsuleBar(
             draft = state.message,
@@ -1746,24 +1792,25 @@ private fun FileSectionHeader(
         UiStyle.Tile -> 20.dp
         UiStyle.Ink, UiStyle.Clear -> 24.dp
     }
+    val ink = ui == UiStyle.Ink
     val press = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = side, end = side, top = 12.dp, bottom = 6.dp),
+            .padding(start = side, end = if (ink) 16.dp else side, top = 12.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             title,
-            fontSize = 12.5.sp,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontSize = if (ink) 13.sp else 12.5.sp,
+            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else if (ink) null else FontWeight.SemiBold,
             color = if (ui == UiStyle.Plate) c.fg2 else c.fg3,
         )
         val actionColor = when {
             !enabled -> c.fg3
             ui == UiStyle.Plate -> lerp(c.fg, c.bg, pressProgress(press, PressKind.SmallButton).value)
-            else -> c.accent
+            else -> c.action
         }
         Box(
             Modifier
@@ -1775,15 +1822,15 @@ private fun FileSectionHeader(
                             drawRect(actionColor, Offset(0f, size.height - h), Size(size.width, h))
                         }
                     } else {
-                        Modifier.clip(RoundedCornerShape(8.dp))
+                        Modifier.clip(RoundedCornerShape(if (ink) 16.dp else 8.dp))
                     },
                 )
                 .clickable(press, controlPress(PressKind.SmallButton, fill = if (ui == UiStyle.Plate) c.fg else Color.Unspecified), enabled = enabled, role = Role.Button, onClick = onAction)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .padding(horizontal = if (ink) 8.dp else 4.dp, vertical = if (ink) 6.dp else 2.dp),
         ) {
             Text(
                 actionLabel,
-                fontSize = 12.5.sp,
+                fontSize = if (ink) 14.sp else 12.5.sp,
                 fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
                 color = actionColor,
             )
@@ -1812,7 +1859,7 @@ private fun CleanWorkspaceEmpty() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Symbols.CheckCircle, contentDescription = null, tint = c.fg3, modifier = Modifier.size(40.dp))
+        Icon(Symbols.CheckCircle, contentDescription = null, tint = c.faint, modifier = Modifier.size(40.dp))
         Spacer(Modifier.height(4.dp))
         Text(
             "工作区干净",
@@ -1904,7 +1951,7 @@ private fun FileRow(
         }
         FilePath(f.path, Modifier.weight(1f))
         if (f.change == FileChange.Untracked) {
-            Text("未跟踪", fontSize = 11.sp, color = c.fg3)
+            Text("未跟踪", fontSize = if (ui == UiStyle.Ink) 13.sp else 11.sp, color = c.fg3)
         }
         FileStageButton(staged = staged, enabled = enabled, onClick = onAction)
     }
@@ -1960,7 +2007,7 @@ fun FilePath(path: String, modifier: Modifier = Modifier, mono: Boolean = false)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             baseName(path),
-            fontSize = if (mono) Clauderc.fontSizes.mono else 15.sp,
+            fontSize = if (mono) Clauderc.fontSizes.mono else if (ui == UiStyle.Ink) 16.sp else 15.sp,
             fontFamily = if (mono) MonoFamily else null,
             fontWeight = when {
                 mono -> null
@@ -1975,7 +2022,7 @@ fun FilePath(path: String, modifier: Modifier = Modifier, mono: Boolean = false)
         Text(
             dir,
             fontFamily = MonoFamily,
-            fontSize = 11.5.sp,
+            fontSize = if (ui == UiStyle.Ink) 13.sp else 11.5.sp,
             color = if (ui == UiStyle.Plate) c.fg2 else c.fg3,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

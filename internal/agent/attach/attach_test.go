@@ -534,6 +534,30 @@ func TestWaitForIgnoresSuggestion(t *testing.T) {
 	}
 }
 
+// Send returns before its keys are redrawn, so an operation right after it
+// must not start on the screen from before them.
+func TestDoWaitsForKeysTypedByHand(t *testing.T) {
+	p, _ := newPool(t, time.Minute)
+	ctx := context.Background()
+	c, err := p.Acquire(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release("demo")
+	typed := time.Now()
+	if err := c.Send(ctx, []attach.Step{{Keys: []byte("1")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(ctx, func(*attach.Term) error {
+		if gap := time.Since(typed); gap < 500*time.Millisecond {
+			t.Errorf("operation started %v after the key, want at least 500ms", gap)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSendIfSkipsKeys(t *testing.T) {
 	p, log := newPool(t, time.Minute)
 	ctx := context.Background()

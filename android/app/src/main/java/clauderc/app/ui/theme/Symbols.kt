@@ -14,6 +14,8 @@ object Symbols {
     val Add by lazy { symbol("add", SymbolPaths.add) }
     val AltRoute by lazy { symbol("alt_route", SymbolPaths.altRoute) }
     val ArrowBack by lazy { symbol("arrow_back", SymbolPaths.arrowBack) }
+    val ArrowDownward by lazy { symbol("arrow_downward", SymbolPaths.arrowDownward) }
+    val ArrowForward by lazy { symbol("arrow_forward", SymbolPaths.arrowForward) }
     val ArrowUpward by lazy { symbol("arrow_upward", SymbolPaths.arrowUpward) }
     val Backspace by lazy { symbol("backspace", SymbolPaths.backspace) }
     val CallSplit by lazy { symbol("call_split", SymbolPaths.callSplit) }
@@ -68,6 +70,7 @@ object Symbols {
     val RadioUnchecked by lazy { symbol("radio_button_unchecked", SymbolPaths.radioButtonUnchecked) }
     val Refresh by lazy { symbol("refresh", SymbolPaths.refresh) }
     val Remove by lazy { symbol("remove", "M220-450v-60h520v60H220Z") }
+    val Search by lazy { symbol("search", SymbolPaths.search) }
     val Settings by lazy { symbol("settings", SymbolPaths.settings) }
     val SettingsFilled by lazy { symbol("settings_filled", SymbolPaths.settingsFilled) }
     val SystemUpdate by lazy { symbol("system_update", SymbolPaths.systemUpdate) }

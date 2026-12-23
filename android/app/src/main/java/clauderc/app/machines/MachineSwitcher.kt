@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,13 +25,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.selected
+import clauderc.app.protocol.UsageWindow
+import clauderc.app.ui.components.LocalMorphLeave
+import clauderc.app.ui.components.WaitDot
 import clauderc.app.ui.components.plateStamp
+import clauderc.app.ui.theme.inkText
 import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.listRowPress
 import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.PressRow
 import clauderc.app.ui.theme.Motion
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,9 +86,9 @@ import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.WarmupControls
 import clauderc.app.ui.components.WarmupUiState
 import clauderc.app.ui.components.topHighlight
+import clauderc.app.ui.waitWord
 import kotlin.math.roundToInt
 import clauderc.app.ui.needsYou
-import clauderc.app.ui.sessionStateText
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.PressKind
@@ -227,19 +232,30 @@ fun ClearPendingStrip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
     }
 }
 
+/** 浮墨's panel title (demo.html .pn-title). */
+@Composable
+internal fun InkPanelTitle(text: String) {
+    Text(
+        text,
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
+        style = inkText(24.sp, 32.sp, Clauderc.colors.fg, FontWeight.SemiBold),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 /**
- * 浮墨's bottom-right orb morph panel (demo.html `machinePanel`): grows out of [anchor],
- * listing cross-machine pending sessions on top and paired machines + dashed「添加目标机」below.
+ * The panel of 浮墨's bottom-right orb (demo.html `machinePanel`): the sessions waiting on any machine under
+ * 「等你」, then the machines to switch to. A session opens without waiting for the panel to shrink.
  */
 @Composable
 fun InkHubSheet(
     pending: List<PendingEntry>,
     machines: List<Machine>,
-    sessions: Map<String, SessionList>,
     currentMachineId: String?,
     onDismiss: () -> Unit,
     onOpenPending: (PendingEntry) -> Unit,
@@ -248,60 +264,23 @@ fun InkHubSheet(
     anchor: Rect? = null,
 ) {
     val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    ClaudercSheet(onDismiss = onDismiss, anchor = anchor) {
+    MorphOverlay(onDismiss = onDismiss, anchor = anchor) {
         val close = LocalMorphClose.current
+        val leave = LocalMorphLeave.current
         fun dismissThen(action: () -> Unit) {
             if (close != null) close(action) else { onDismiss(); action() }
         }
-        if (pending.isNotEmpty()) {
-            Row(
-                Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(c.accent))
-                Text("待确认 · ${pending.size}", fontSize = 13.sp, color = c.fg2, fontWeight = FontWeight.Medium)
-            }
-            pending.forEach { entry ->
-                val detail = buildString {
-                    append(entry.machineName)
-                    append(" · ")
-                    append(sessionStateText(entry.session))
-                    entry.session.detail?.takeIf { it.isNotBlank() }?.let { append(" · ${it.trim()}") }
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .listRowPress(PressRow.Panel) { dismissThen { onOpenPending(entry) } }
-                        .padding(start = 22.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StatusGlyph(Glyph.Need)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(display(entry.session), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(detail, fontSize = 13.sp, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
-                }
-            }
-            HorizontalDivider(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), thickness = 1.dp, color = c.edge)
-        }
-        Text(
-            "目标机",
-            modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 6.dp),
-            fontSize = 13.sp,
-            color = c.fg2,
-        )
-        MachineSwitcherItems(machines, sessions, currentMachineId) { m -> dismissThen { onSelectMachine(m) } }
+        InkPanelTitle(if (pending.isEmpty()) "目标机" else "等你")
+        pending.forEach { entry -> WaitingRow(entry) { if (leave != null) leave { onOpenPending(entry) } else { onDismiss(); onOpenPending(entry) } } }
+        if (pending.isNotEmpty()) HorizontalDivider(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), thickness = 1.dp, color = c.edge)
+        machines.forEach { m -> MachineRow(m, current = m.id == currentMachineId) { dismissThen { onSelectMachine(m) } } }
         // Dashed circle + 「添加目标机」 matching demo.html .pm .dashed
         Row(
             Modifier
                 .fillMaxWidth()
                 .listRowPress(PressRow.Panel) { dismissThen(onPair) }
                 .padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -309,7 +288,7 @@ fun InkHubSheet(
                     .size(34.dp)
                     .drawBehind {
                         drawCircle(
-                            color = c.fg3,
+                            color = c.faint,
                             radius = size.minDimension / 2f - 1.dp.toPx(),
                             style = Stroke(
                                 width = 1.5.dp.toPx(),
@@ -323,24 +302,85 @@ fun InkHubSheet(
             }
             Text("添加目标机", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg)
         }
-        Spacer(Modifier.height(sp.sp1))
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+/** One waiting session: its name over 「目标机 · 待确认 · 那句话」 (demo.html .wq). */
+@Composable
+private fun WaitingRow(entry: PendingEntry, onClick: () -> Unit) {
+    val c = Clauderc.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp)
+            .listRowPress(PressRow.Panel, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .testTag("waitingRow:${entry.session.id}"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WaitDot()
+        Column(Modifier.weight(1f)) {
+            Text(display(entry.session), style = inkText(17.sp, 24.sp, c.fg, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                buildAnnotatedString {
+                    append(entry.machineName)
+                    append(" · ")
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.fg)) { append(waitWord(entry.session)) }
+                    entry.session.detail?.takeIf { it.isNotBlank() }?.let { append(" · ${it.trim()}") }
+                },
+                style = inkText(14.sp, 22.sp, c.fg2),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** One machine: its name, whether it is online, and a tick on the current one (demo.html .mc). */
+@Composable
+private fun MachineRow(m: Machine, current: Boolean, onClick: () -> Unit) {
+    val c = Clauderc.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .listRowPress(PressRow.Panel, onClick = onClick)
+            .padding(horizontal = 20.dp)
+            .semantics { selected = current }
+            .testTag("machineRow:${m.id}"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            m.name,
+            Modifier.weight(1f),
+            fontSize = 16.sp,
+            fontWeight = if (m.online) FontWeight.Medium else FontWeight.Normal,
+            color = if (m.online) c.fg else c.fg2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(if (m.online) "在线" else "离线 · ${TimeText.clock(m.lastSeenAt)}", fontSize = 14.sp, color = c.fg2, maxLines = 1)
+        Box(Modifier.size(20.dp)) {
+            if (current) Icon(Symbols.Check, contentDescription = "当前", tint = c.fg, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
 /**
- * 浮墨's top center pill morph panel (demo.html `statusPanel`): shows machine info, 5h & weekly usage
- * bars, profile name management, and live relay connection state.
+ * The panel of 浮墨's pill at the top (demo.html `statusPanel`): how much of its limits the current machine
+ * has used, its account and warmup switches. Numbers that could not be read are left out, never the old ones.
  */
 @Composable
 fun InkStatusPanel(
     machine: Machine,
     usage: UsageResponse?,
     profileCount: Int,
-    relays: List<RelayLink>,
     anchor: Rect?,
     onDismiss: () -> Unit,
     onManageProfiles: (() -> Unit)? = null,
-    onOpenRelay: (() -> Unit)? = null,
     warmup: WarmupUiState = WarmupUiState(),
     onToggleWarmupWeekly: () -> Unit = {},
     onToggleWarmupFiveHour: () -> Unit = {},
@@ -352,100 +392,65 @@ fun InkStatusPanel(
         fun dismissThen(action: () -> Unit) {
             if (close != null) close(action) else { onDismiss(); action() }
         }
-        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-            Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(machine.name, fontSize = 22.sp, fontWeight = FontWeight.Medium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = buildString {
-                    if (machine.claudeVersion.isNotEmpty()) append("Claude Code ${machine.claudeVersion}")
-                    if (machine.claudeVersion.isNotEmpty()) append(" · ")
-                    append(if (machine.online) "在线" else "离线 · ${TimeText.clock(machine.lastSeenAt)}")
-                }
-                Text(sub, fontSize = 13.sp, color = c.fg2)
-            }
-            if (usage != null && usage.available) {
-                val rows = listOfNotNull(
-                    usage.fiveHour?.let { Triple("5 小时", it.utilization, it.resetsAt?.let { t -> TimeText.resets(t) }.orEmpty()) },
-                    usage.sevenDay?.let { Triple("每周", it.utilization, it.resetsAt?.let { t -> TimeText.resets(t) }.orEmpty()) },
+        Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            InkPanelTitle(machine.name)
+            val known = usage?.takeIf { machine.online }
+            if (known == null) {
+                Text(
+                    if (machine.online) "在线" else "离线 · ${TimeText.clock(machine.lastSeenAt)}",
+                    Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
+                    fontSize = 14.sp,
+                    color = c.fg2,
                 )
-                val stale = usage.stale != null
-                rows.forEach { (label, util, reset) ->
-                    val pct = util.roundToInt().coerceIn(0, 100)
-                    Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 2.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("$pct%", fontSize = 24.sp, fontWeight = FontWeight.Medium, color = if (stale) c.fg3 else c.fg)
-                            Text(label, modifier = Modifier.padding(bottom = 3.dp), fontSize = 13.sp, color = c.fg2)
-                            Spacer(Modifier.weight(1f))
-                            if (reset.isNotEmpty()) {
-                                Text(reset, modifier = Modifier.padding(bottom = 3.dp), fontSize = 12.sp, color = c.fg3)
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(c.surface2)) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(pct / 100f)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(if (stale) c.fg3 else c.fg),
-                            )
-                        }
-                    }
-                }
             }
-            usage?.account?.let { account ->
-                AccountMetaRow(account, Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp))
+            if (known != null && known.available && known.stale == null) {
+                known.fiveHour?.let { UsageBar("5 小时", it) }
+                known.sevenDay?.let { UsageBar("每周", it) }
+            }
+            known?.account?.let { account ->
+                AccountMetaRow(account, Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp))
                 WarmupControls(
                     warmup = warmup,
                     onToggleWeekly = onToggleWarmupWeekly,
                     onToggleFiveHour = onToggleWarmupFiveHour,
-                    modifier = Modifier.padding(horizontal = 22.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }
-            HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 6.dp), thickness = 1.dp, color = c.edge)
             if (onManageProfiles != null && profileCount > 0) {
-                InkStatusRow(
-                    icon = Symbols.Edit,
-                    title = "管理启动档位名",
-                    value = "$profileCount 档",
-                    onClick = { dismissThen(onManageProfiles) },
-                )
+                HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 8.dp), thickness = 1.dp, color = c.edge)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .listRowPress(PressRow.Panel) { dismissThen(onManageProfiles) }
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Symbols.Edit, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
+                    Text("管理启动档位名", modifier = Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.fg)
+                    Text("$profileCount 档", fontSize = 14.sp, color = c.fg2)
+                    Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
+                }
             }
-            val relayValue = when {
-                relays.isEmpty() -> "未配对"
-                relays.all { it.state is ConnectionState.Connected } -> "已连接"
-                relays.any { it.state is ConnectionState.Connecting } -> "连接中"
-                else -> "已断开"
-            }
-            InkStatusRow(
-                icon = Symbols.Dns,
-                title = "中转服务器",
-                value = relayValue,
-                onClick = { if (onOpenRelay != null) dismissThen(onOpenRelay) else close?.invoke(null) ?: onDismiss() },
-            )
         }
     }
 }
 
+/** One limit: the share used in large figures, when it starts over, and a bar (demo.html .us). */
 @Composable
-private fun InkStatusRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-) {
+private fun UsageBar(label: String, window: UsageWindow) {
     val c = Clauderc.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .listRowPress(PressRow.Panel, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-        Text(title, modifier = Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.fg)
-        Text(value, fontSize = 14.sp, color = c.fg2)
-        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+    val pct = window.utilization.roundToInt().coerceIn(0, 100)
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("$pct%", Modifier.alignByBaseline(), style = inkText(24.sp, 32.sp, c.fg, FontWeight.SemiBold))
+            Text(label, Modifier.alignByBaseline().weight(1f), fontSize = 13.sp, color = c.fg2)
+            window.resetsAt?.let { Text(TimeText.resets(it), Modifier.alignByBaseline(), fontSize = 13.sp, color = c.fg2) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(c.surface2)) {
+            Box(Modifier.fillMaxWidth(pct / 100f).height(5.dp).clip(RoundedCornerShape(3.dp)).background(c.fg))
+        }
     }
 }
 

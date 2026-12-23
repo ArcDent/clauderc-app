@@ -13,8 +13,8 @@ import java.io.IOException
  * as soon as the next one starts sliding in, so a second tap during the slide is dropped instead
  * of stacking a second page.
  */
-fun NavHostController.navigateFrom(from: LifecycleOwner, route: Any) {
-    if (from.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) navigate(route)
+fun NavHostController.navigateFrom(from: LifecycleOwner, route: Any, builder: NavOptionsBuilder.() -> Unit = {}) {
+    if (from.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) navigate(route, builder)
 }
 
 /**

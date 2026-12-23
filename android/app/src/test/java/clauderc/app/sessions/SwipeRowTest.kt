@@ -170,7 +170,7 @@ class SwipeRowTest {
         compose.mainClock.autoAdvance = false
         compose.onNode(hasText("移出") and !hasText("「", substring = true) and !hasTestTag("swipeAction")).performClick()
         // Wait for 浮墨's confirm dialog to finish its morph exit before the row starts folding away.
-        compose.mainClock.advanceTimeBy(430)
+        compose.mainClock.advanceTimeBy(260)
         val h = heightOf(compose.onNodeWithTag("leaving:s-stop"))
         compose.mainClock.advanceTimeBy(64)
         assertTrue("folding: ${heightOf(compose.onNodeWithTag("leaving:s-stop"))} < $h", heightOf(compose.onNodeWithTag("leaving:s-stop")) in 1 until h)
@@ -817,7 +817,7 @@ class SwipeRowTest {
             compose.mainClock.autoAdvance = false
             compose.onNode(hasText("移出") and !hasText("「", substring = true) and !hasTestTag("swipeAction")).performClick()
             // Advance past morph dialog exit into the middle of the row fold animation.
-            compose.mainClock.advanceTimeBy(430 + 64)
+            compose.mainClock.advanceTimeBy(260 + 64)
             compose.onNodeWithTag("leaving:s-stop").assertExists()
 
             // While folding: tap must not open chat, swipe must not reveal button, TalkBack must have no remove action.

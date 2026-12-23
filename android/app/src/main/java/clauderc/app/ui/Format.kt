@@ -30,6 +30,10 @@ object TimeText {
         }
     }
 
+    /** [relative] for a narrow corner: 「3 分」, 「2 小时」, else the same words. */
+    fun short(t: Instant, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String =
+        relative(t, now, zone).replace(" 分钟前", " 分").replace(" 小时前", " 小时")
+
     /** Clock time with a day prefix when not today, e.g. 「昨天 23:41」. */
     fun clock(t: Instant, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {
         val z = t.atZone(zone)
@@ -87,6 +91,9 @@ fun needsReply(s: Session): Boolean = s.state == SessionState.Idle && s.jobState
 
 /** Whether the session waits for the user, for a decision or for a reply; the 会话 tab shows a dot then. */
 fun needsYou(s: Session): Boolean = s.state == SessionState.Pending || needsReply(s)
+
+/** What a session that [needsYou] waits for, in 浮墨's words. */
+fun waitWord(s: Session): String = if (s.state == SessionState.Pending) "待确认" else "等你回复"
 
 /** A session's state word: [stateText], with Claude Code's own reading of an idle session where it says more. */
 fun sessionStateText(s: Session): String = when {

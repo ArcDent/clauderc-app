@@ -96,8 +96,7 @@ class SubagentTermScreenTest {
                 AgentScreen(state, AgentHeader("读一遍 relay 的连接管理", "Explore", System.currentTimeMillis() - 12_000), ChatActions())
             }
         }
-        compose.onNodeWithText("读一遍 relay 的连接管理").assertIsDisplayed()
-        compose.onNode(hasText("Explore", substring = true)).assertIsDisplayed()
+        compose.onNodeWithText("读一遍 relay 的连接管理 · Explore").assertIsDisplayed()
         compose.onNodeWithText("任务").assertIsDisplayed()
         compose.onNodeWithTag("composer").assertDoesNotExist()
         compose.onNodeWithText("中断").assertDoesNotExist()
@@ -225,7 +224,11 @@ class SubagentTermScreenTest {
         var state by mutableStateOf(chatState(emptyList()))
         compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, ChatActions(onOpenTerm = { terms++ })) } }
         compose.onNodeWithText("会话停在一个对话框上").assertDoesNotExist()
-        compose.onNodeWithContentDescription("打开终端").performClick()
+        // 浮墨 has no terminal button in the bar: it is one row of the title pill's panel.
+        compose.onNodeWithContentDescription("打开终端").assertDoesNotExist()
+        compose.onNodeWithTag("inkChatCtlPill").performClick()
+        compose.onNodeWithText("打开终端视图").performClick()
+        compose.waitForIdle()
         assertEquals(1, terms)
 
         state = state.copy(unknownDialog = true)

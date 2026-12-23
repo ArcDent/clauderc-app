@@ -14,9 +14,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.customActions
+import clauderc.app.ui.components.WaitDot
 import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressClickable
 import clauderc.app.ui.theme.listRowPress
@@ -131,8 +133,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import clauderc.app.machines.InkStatusPanel
 import clauderc.app.machines.MachineSwitcherSheet
 import clauderc.app.machines.PendingEntry
-import clauderc.app.machines.RelayStatusSheet
-import clauderc.app.net.RelayLink
 import clauderc.app.protocol.Machine
 import clauderc.app.protocol.SessionList
 import clauderc.app.ui.needsYou
@@ -219,7 +219,6 @@ private sealed interface Overlay {
     data class Status(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
     data class Usage(override val machineId: String? = null) : Overlay
     data class PickProfile(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
-    data class Relay(val anchor: Rect? = null) : Overlay { override val machineId: String? = null }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -264,7 +263,6 @@ fun SessionsScreen(
     onOpenDrawer: (() -> Unit)? = null,
     onCreateAt: ((Rect?) -> Unit)? = null,
     onPairAt: ((Rect?) -> Unit)? = null,
-    relays: List<RelayLink> = emptyList(),
     onForget: (SessionGroup) -> Unit = {},
     currentMachineId: String? = state.machine?.id,
     onOpenUsage: () -> Unit = {},
@@ -306,6 +304,8 @@ fun SessionsScreen(
         state.groups.orEmpty().flatMap { it.sessions }.mapNotNull { it.cache?.expiresAt?.toEpochMilli() }
     }
     val cacheClock = rememberCacheClock(cacheExpiries)
+    val list = rememberLazyListState()
+    val touch = rememberListTouch(list, rowOpen = swipe.open != null)
     val overlayOwnsSnack = (overlay is Overlay.Usage || overlay is Overlay.Status) && overlay?.machineId == currentMachineId && machine != null
     val pull = rememberPullToRefreshState()
     val allDirs = remember(state.groups) {
@@ -367,7 +367,6 @@ fun SessionsScreen(
 
     val bottomClearance = if (ui == UiStyle.Clear) 144.dp else NavClearance
     val inkTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 74.dp
-    val list = rememberLazyListState()
     // Dragged, the tabs move off the old picture, which still shows them where they were.
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) tabGrow.clear() } }
     val isLoading = state.groups == null && (paired || machine != null) && !(machine == null && loadFailed)
@@ -428,7 +427,7 @@ fun SessionsScreen(
                     horizontalArrangement = Arrangement.spacedBy(sp.sp3),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Symbols.CloudOff, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
+                    Icon(Symbols.CloudOff, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
                     Text("已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}", fontSize = Clauderc.fontSizes.label, color = c.fg2)
                 }
             }
@@ -448,11 +447,25 @@ fun SessionsScreen(
                 },
             ) {
                 val groups = state.groups
+                val active = if (ui != UiStyle.Ink || groups == null || inkTab != InkListTab.Active) emptyList() else {
+                    val nowEpoch = Instant.now().epochSecond
+                    val sessions = groups.flatMap { it.sessions }
+                        .filter { effectiveDirFilter == null || listedDir(it) == effectiveDirFilter }
+                    val next = activeRows(activeForkTree(sessions, keptStopped) {
+                        it.id in keptStopped || needsYou(it) || it.state == SessionState.Working || isRecentlyActive(it, nowEpoch)
+                    })
+                    rememberHeld(contentIdentity to keptStopped, touch.busy, next) { holdActive(it, sessions) }
+                }
+                val groupDirs = groups.orEmpty().associate { g ->
+                    val dirs = if (effectiveDirFilter == null) g.dirs else g.dirs.filter { it.cwd == effectiveDirFilter }
+                    g.profile.id to if (ui == UiStyle.Ink) key(g.profile.id) { rememberHeld(contentIdentity, touch.busy, dirs) { holdDirs(it, dirs) } } else dirs
+                }
                 LazyColumn(
                     Modifier
                         .fillMaxSize()
                         .then(if (ui == UiStyle.Ink) Modifier.growSwap(tabGrow, c.bg, c.fg, topCut = tabsBottomPx) else Modifier)
                         .stillLayer(list)
+                        .then(if (ui == UiStyle.Ink) Modifier.watchTouch(touch) else Modifier)
                         .testTag("sessionList"),
                     state = list,
                     contentPadding = PaddingValues(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp, bottom = bottomClearance),
@@ -474,19 +487,12 @@ fun SessionsScreen(
                         ui == UiStyle.Ink -> {
                             if (machine != null && !online) {
                                 item(key = "inkOffline") {
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = sp.page, vertical = sp.sp2)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(c.surface)
-                                            .padding(horizontal = sp.sp4, vertical = sp.sp3),
-                                        horizontalArrangement = Arrangement.spacedBy(sp.sp3),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(Symbols.CloudOff, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
-                                        Text("已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}", fontSize = Clauderc.fontSizes.label, color = c.fg2)
-                                    }
+                                    Text(
+                                        "已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}",
+                                        Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
+                                        fontSize = 13.sp,
+                                        color = c.fg2,
+                                    )
                                 }
                             }
                             if (groups != null) {
@@ -513,14 +519,14 @@ fun SessionsScreen(
                                         ) {
                                             Text(
                                                 "只看 $filteredDirTitle（$dirCount 个会话）",
-                                                fontSize = 12.5.sp,
+                                                fontSize = 13.sp,
                                                 color = c.fg2,
                                             )
                                             val clearPress = remember { MutableInteractionSource() }
                                             Icon(
                                                 Symbols.Close,
                                                 contentDescription = "清除目录筛选",
-                                                tint = c.fg3,
+                                                tint = c.faint,
                                                 modifier = Modifier
                                                     .pressShrink(clearPress, PressKind.Icon)
                                                     .size(22.dp)
@@ -590,7 +596,7 @@ fun SessionsScreen(
                                                 fontSize = 13.sp,
                                                 color = c.fg2,
                                             )
-                                            if (machines.isNotEmpty()) Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
+                                            if (machines.isNotEmpty()) Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -665,7 +671,7 @@ fun SessionsScreen(
                                                 Icon(
                                                     Symbols.ExpandMore,
                                                     contentDescription = null,
-                                                    tint = c.fg3,
+                                                    tint = c.faint,
                                                     modifier = Modifier.size(26.dp).rotate(chevTurn),
                                                 )
                                             }
@@ -693,7 +699,7 @@ fun SessionsScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(sp.sp3),
                                 ) {
-                                    Icon(Symbols.Computer, contentDescription = null, tint = c.fg3, modifier = Modifier.size(40.dp))
+                                    Icon(Symbols.Computer, contentDescription = null, tint = c.faint, modifier = Modifier.size(40.dp))
                                     Text("还没有目标机", fontSize = Clauderc.fontSizes.title)
                                     Text("扫描目标机上的配对二维码后即可远程控制后台会话", fontSize = Clauderc.fontSizes.label, color = c.fg2, textAlign = TextAlign.Center)
                                     val pairBtnAnchor = rememberAnchorBox()
@@ -712,6 +718,8 @@ fun SessionsScreen(
                                     Text("读不到目标机列表", fontSize = Clauderc.fontSizes.title)
                                     PillButton("重试", onClick = onRetry, style = PillStyle.Tonal)
                                 }
+                                // An offline machine that was never read has nothing to show below its note.
+                                ui == UiStyle.Ink && machine != null && !online -> Unit
                                 else -> Row(
                                     Modifier.padding(sp.page),
                                     horizontalArrangement = Arrangement.spacedBy(sp.sp3),
@@ -727,20 +735,14 @@ fun SessionsScreen(
                             }
                         }
                     } else if (ui == UiStyle.Ink && inkTab == InkListTab.Active) {
-                        val nowEpoch = Instant.now().epochSecond
                         val dirTitleByCwd = allDirs.associate { it.cwd to it.title }
-                        val sessions = groups.flatMap { it.sessions }
-                            .filter { effectiveDirFilter == null || listedDir(it) == effectiveDirFilter }
-                        val activeRows = activeForkTree(sessions, keptStopped) {
-                            it.id in keptStopped || needsYou(it) || it.state == SessionState.Working || isRecentlyActive(it, nowEpoch)
-                        }
-                        if (activeRows.isEmpty()) {
+                        if (active.isEmpty()) {
                             item(key = "inkActiveEmpty") {
                                 Column(
                                     listItemReveal.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text("当前没有活跃的会话", fontSize = 15.sp, color = c.fg2)
+                                    Text("当前没有活跃的会话", fontSize = 16.sp, color = c.fg2)
                                     if (totalSessions > 0) {
                                         val allPress = remember { MutableInteractionSource() }
                                         val allTap = rememberTapPoint()
@@ -755,38 +757,43 @@ fun SessionsScreen(
                                                 }
                                                 .padding(vertical = 4.dp),
                                             fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = c.accent,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.action,
                                         )
                                     }
                                 }
                             }
                         } else {
-                            activeRows.forEach { node ->
-                                item(key = "act:${node.session.id}") {
-                                    SessionNodeRows(
-                                        node,
-                                        enabled = online,
-                                        onOpen = onOpenChat,
-                                        acts = rowActs,
-                                        onOpenAgent = onOpenAgent,
-                                        onToggleForks = {},
-                                        modifier = listItemReveal,
-                                        drafts = state.drafts,
-                                        indent = 0.dp,
-                                        dirPrefix = { s ->
-                                            val cwd = listedDir(s)
-                                            (dirTitleByCwd[cwd] ?: clauderc.app.ui.baseName(cwd)).takeIf { it.isNotEmpty() }
-                                        },
-                                        foldable = false,
-                                        cacheClock = cacheClock,
-                                    )
+                            item(key = "inkActive") {
+                                SlidingColumn(active.map { row -> Triple(row.node.session.id, row.node.forks.map { it.id }, row.gap) to needsYou(row.node.session) }, listItemReveal) {
+                                    active.forEach { (node, gap) ->
+                                        key(node.session.id) {
+                                            Box(Modifier.layoutId(node.session.id).padding(top = if (gap) 12.dp else 0.dp).testTag("activeRow:${node.session.id}")) {
+                                                SessionNodeRows(
+                                                    node,
+                                                    enabled = online,
+                                                    onOpen = onOpenChat,
+                                                    acts = rowActs,
+                                                    onOpenAgent = onOpenAgent,
+                                                    onToggleForks = {},
+                                                    drafts = state.drafts,
+                                                    indent = 0.dp,
+                                                    dirPrefix = { s ->
+                                                        val cwd = listedDir(s)
+                                                        (dirTitleByCwd[cwd] ?: clauderc.app.ui.baseName(cwd)).takeIf { it.isNotEmpty() }
+                                                    },
+                                                    foldable = false,
+                                                    cacheClock = cacheClock,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     } else {
                         groups.forEach { group ->
-                            val dirsToShow = if (effectiveDirFilter == null) group.dirs else group.dirs.filter { it.cwd == effectiveDirFilter }
+                            val dirsToShow = groupDirs.getValue(group.profile.id)
                             if (effectiveDirFilter != null && dirsToShow.isEmpty()) return@forEach
                             val header: @Composable () -> Unit = {
                                 GroupHeader(group, onRename = { overlay = Overlay.Rename(group, machine?.id) }, onToggle = { onToggle(group) })
@@ -871,27 +878,23 @@ fun SessionsScreen(
                                                                 filterIdentity,
                                                                 suppress = contentSwap.running || tabGrow.running || !LocalSwapInEnabled.current,
                                                             )
-                                                            Column {
-                                                                dir.rows.forEachIndexed { r, node ->
-                                                                    key(node.session.id) {
-                                                                        SessionNodeRows(
-                                                                            node,
-                                                                            enabled = online,
-                                                                            onOpen = onOpenChat,
-                                                                            acts = rowActs,
-                                                                            onOpenAgent = onOpenAgent,
-                                                                            onToggleForks = { onToggleForks(node) },
-                                                                            showBranch = dir.rowsShowBranch,
-                                                                            drafts = state.drafts,
-                                                                            cacheClock = cacheClock,
-                                                                            modifier = Modifier.graphicsLayer {
-                                                                                val p = Motion.rowIn(r, reveal.floatValue)
-                                                                                alpha = p
-                                                                                translationY = -4.dp.toPx() * (1 - p)
-                                                                            },
-                                                                        )
-                                                                    }
-                                                                }
+                                                            RowColumn(dir.rows) { r, node, place ->
+                                                                SessionNodeRows(
+                                                                    node,
+                                                                    enabled = online,
+                                                                    onOpen = onOpenChat,
+                                                                    acts = rowActs,
+                                                                    onOpenAgent = onOpenAgent,
+                                                                    onToggleForks = { onToggleForks(node) },
+                                                                    showBranch = dir.rowsShowBranch,
+                                                                    drafts = state.drafts,
+                                                                    cacheClock = cacheClock,
+                                                                    modifier = place.graphicsLayer {
+                                                                        val p = Motion.rowIn(r, reveal.floatValue)
+                                                                        alpha = p
+                                                                        translationY = -4.dp.toPx() * (1 - p)
+                                                                    },
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -962,9 +965,9 @@ fun SessionsScreen(
         )
     }
 
-    val activeOverlay = overlay?.takeIf { it is Overlay.Relay || it.machineId == currentMachineId }
+    val activeOverlay = overlay?.takeIf { it.machineId == currentMachineId }
     LaunchedEffect(currentMachineId) {
-        if (overlay != null && overlay !is Overlay.Relay && overlay?.machineId != currentMachineId) {
+        if (overlay != null && overlay?.machineId != currentMachineId) {
             overlay = null
         }
     }
@@ -1052,13 +1055,11 @@ fun SessionsScreen(
                 machine = machine,
                 usage = state.usage,
                 profileCount = renameable.size,
-                relays = relays,
                 anchor = o.anchor,
                 onDismiss = { overlay = null },
                 onManageProfiles = if (renameable.isNotEmpty()) ({
                     overlay = if (renameable.size == 1) Overlay.Rename(renameable.first(), o.machineId) else Overlay.PickProfile(o.anchor, o.machineId)
                 }) else null,
-                onOpenRelay = { overlay = Overlay.Relay(o.anchor) },
                 warmup = state.warmup,
                 onToggleWarmupWeekly = onToggleWarmupWeekly,
                 onToggleWarmupFiveHour = onToggleWarmupFiveHour,
@@ -1104,12 +1105,6 @@ fun SessionsScreen(
                 Spacer(Modifier.height(sp.sp2))
             }
         }
-        is Overlay.Relay -> RelayStatusSheet(
-            relays = relays,
-            onDismiss = { overlay = null },
-            anchor = o.anchor,
-            fromTop = true,
-        )
         null -> Unit
     }
 
@@ -1228,13 +1223,26 @@ private fun BranchSheet(
     }
 }
 
+/** The rows of a directory; 浮墨's slide to their new places when their order changes. */
+@Composable
+private fun RowColumn(rows: List<SessionNode>, row: @Composable (Int, SessionNode, Modifier) -> Unit) {
+    if (Clauderc.style == UiStyle.Ink) {
+        SlidingColumn(rows.map { it.session.id to needsYou(it.session) }) {
+            rows.forEachIndexed { i, node -> key(node.session.id) { row(i, node, Modifier.layoutId(node.session.id)) } }
+        }
+    } else {
+        Column { rows.forEachIndexed { i, node -> key(node.session.id) { row(i, node, Modifier) } } }
+    }
+}
+
 /** Grows a folded group's rows in and shrinks them out, like the tool rows of the chat. */
 @Composable
 private fun Fold(visible: Boolean, content: @Composable () -> Unit) {
+    val m = Clauderc.motion
     AnimatedVisibility(
         visible = visible,
-        enter = expandVertically(Motion.enter()) + fadeIn(Motion.enter()),
-        exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.exit()),
+        enter = expandVertically(m.enter()) + fadeIn(m.enter()),
+        exit = shrinkVertically(m.exit()) + fadeOut(m.exit()),
     ) { content() }
 }
 
@@ -1276,16 +1284,17 @@ private fun GroupHeader(group: SessionGroup, onRename: () -> Unit, onToggle: () 
                 fontFamily = if (group.titleIsHost || plate) MonoFamily else null,
                 fontWeight = if (Clauderc.look.cards) FontWeight.SemiBold else FontWeight.Medium,
             )
-            if (group.canRename) Icon(Symbols.Edit, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
+            if (group.canRename) Icon(Symbols.Edit, contentDescription = null, tint = c.faint, modifier = Modifier.size(16.dp))
         }
         if (group.collapsed) {
             // Folded: the counts take the note's place, so a session waiting for an answer is not missed.
             Text(
                 buildAnnotatedString {
                     append("${group.sessions.size} 个会话")
-                    if (group.pending > 0) {
+                    val wait = if (Clauderc.style == UiStyle.Ink) group.sessions.count(::needsYou) else group.pending
+                    if (wait > 0) {
                         append(" · ")
-                        withStyle(SpanStyle(color = c.accent)) { append("${group.pending} 个等你") }
+                        withStyle(SpanStyle(color = c.action, fontWeight = if (Clauderc.style == UiStyle.Ink) FontWeight.SemiBold else null)) { append("$wait 个等你") }
                     }
                 },
                 modifier = Modifier.weight(1f),
@@ -1335,7 +1344,7 @@ private fun DirRow(dir: DirGroup, onToggle: () -> Unit, modifier: Modifier = Mod
         horizontalArrangement = Arrangement.spacedBy(sp.sp3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Symbols.Folder, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
+        Icon(Symbols.Folder, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
         DirTitleLayout(Modifier.weight(1f)) {
             Text(dir.title, fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val branch = dir.branch
@@ -1358,11 +1367,11 @@ private fun DirRow(dir: DirGroup, onToggle: () -> Unit, modifier: Modifier = Mod
                     horizontalArrangement = Arrangement.spacedBy(1.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(branch, fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = lerp(if (on) c.accent else c.fg2, c.bg, flip), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Icon(Symbols.ExpandMore, contentDescription = null, tint = lerp(if (on) c.accent else c.fg3, c.bg, flip), modifier = Modifier.size(16.dp))
+                    Text(branch, fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = lerp(if (on) c.action else c.fg2, c.bg, flip), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Icon(Symbols.ExpandMore, contentDescription = null, tint = lerp(if (on) c.action else c.faint, c.bg, flip), modifier = Modifier.size(16.dp))
                 }
             }
-            Text(
+            if (Clauderc.style == UiStyle.Ink) DirCount(dir) else Text(
                 buildAnnotatedString {
                     append("${dir.shown.size} 个")
                     if (dir.pending > 0) {
@@ -1377,19 +1386,54 @@ private fun DirRow(dir: DirGroup, onToggle: () -> Unit, modifier: Modifier = Mod
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp).rotate(turn))
+        Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp).rotate(turn))
+    }
+}
+
+/** 浮墨 says how many wait for the user when any do, and only then leaves out how many there are. */
+@Composable
+private fun DirCount(dir: DirGroup) {
+    val c = Clauderc.colors
+    val wait = dir.shown.count(::needsYou)
+    Row(Modifier.testTag("dirCount:${dir.cwd}"), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (wait > 0) WaitDot()
+        Text(
+            if (wait > 0) "$wait 个等你" else "${dir.shown.size} 个",
+            fontSize = 13.sp,
+            fontWeight = if (wait > 0) FontWeight.SemiBold else null,
+            color = if (wait > 0) c.fg else c.fg2,
+            maxLines = 1,
+        )
     }
 }
 
 /**
  * A directory title's name, branch button (when there is one) and counts in a row. As in the mockup the
  * name and branch keep their width and the counts give way first. When the name and branch alone do not
- * fit, the branch keeps at least half the row and the name shortens.
+ * fit, the branch keeps at least half the row and the name shortens. On 浮墨 the counts stay whole at the
+ * end instead, the branch gives way down to 60dp and then the name down to 64dp.
  */
 @Composable
 private fun DirTitleLayout(modifier: Modifier, content: @Composable () -> Unit) {
+    val ink = Clauderc.style == UiStyle.Ink
     Layout(content, modifier) { parts, c ->
         val loose = c.copy(minWidth = 0)
+        if (ink) {
+            val gap = 8.dp.roundToPx()
+            val count = parts.last().measure(loose)
+            val room = (c.maxWidth - count.width - gap).coerceAtLeast(0)
+            val wantName = parts[0].maxIntrinsicWidth(c.maxHeight)
+            val branch = parts.getOrNull(1)?.takeIf { parts.size == 3 }?.let { b ->
+                b.measure(loose.copy(maxWidth = minOf(b.maxIntrinsicWidth(c.maxHeight), maxOf(room - wantName, minOf(60.dp.roundToPx(), room - 64.dp.roundToPx())).coerceAtLeast(0))))
+            }
+            val name = parts[0].measure(loose.copy(maxWidth = (room - (branch?.width ?: 0)).coerceAtLeast(0)))
+            val h = maxOf(name.height, branch?.height ?: 0, count.height)
+            return@Layout layout(c.maxWidth, h) {
+                name.placeRelative(0, (h - name.height) / 2)
+                branch?.placeRelative(name.width, (h - branch.height) / 2)
+                count.placeRelative(c.maxWidth - count.width, (h - count.height) / 2)
+            }
+        }
         val branch = if (parts.size == 3) {
             // Both whole when they fit; else the branch keeps half the row, or what the whole name leaves if more.
             val room = c.maxWidth - parts[0].maxIntrinsicWidth(c.maxHeight)
@@ -1435,10 +1479,11 @@ private fun AgentRows(
     // Kept while the block shrinks away, so the last rows leave with it.
     var shown by remember { mutableStateOf(agents) }
     if (agents.isNotEmpty()) shown = agents
-    val dashColor = if (plate) c.fg2 else c.fg3.copy(alpha = 0.55f)
-    val spinStart = Clauderc.look.rowStart + indent + GlyphWidth + sp.sp4
+    val dashColor = if (plate) c.fg2 else c.faint.copy(alpha = 0.55f)
+    val ink = Clauderc.style == UiStyle.Ink
+    val spinStart = Clauderc.look.rowStart + indent + GlyphWidth + rowGap()
     Fold(visible = agents.isNotEmpty()) {
-        Column(Modifier.fillMaxWidth().animateContentSize(Motion.enter()).padding(bottom = 8.dp).testTag("agentRows")) {
+        Column(Modifier.fillMaxWidth().animateContentSize(Clauderc.motion.enter()).padding(bottom = 8.dp).testTag("agentRows")) {
             shown.forEachIndexed { i, a ->
                 val last = i == shown.lastIndex
                 key(a.id) {
@@ -1476,8 +1521,8 @@ private fun AgentRows(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spinner(size = 12.dp, color = c.fg3, kind = SpinKind.Ring)
-                        Text(a.description.ifEmpty { a.type }, Modifier.weight(1f), fontSize = Clauderc.fontSizes.label, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(a.type, fontFamily = MonoFamily, fontSize = 11.sp, color = c.fg3, maxLines = 1)
+                        Text(a.description.ifEmpty { a.type }, Modifier.weight(1f), fontSize = if (ink) 13.sp else Clauderc.fontSizes.label, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(a.type, fontFamily = MonoFamily, fontSize = if (ink) 13.sp else 11.sp, color = c.fg3, maxLines = 1)
                     }
                 }
             }
@@ -1499,10 +1544,20 @@ private data class GlyphSpot(val x: Dp, val y: Dp, val half: Dp)
 
 @Composable
 private fun glyphSpot(indent: Dp = DirIndent): GlyphSpot {
-    // 印版 sets a 14 x 16dp terminal character; the others a 10dp symbol. Both sit 6dp under the row's 14dp top gap.
+    // 印版 sets a 14 x 16dp terminal character; the others a 10dp symbol.
     val (w, h) = if (Clauderc.style == UiStyle.Plate) 14.dp to 16.dp else GlyphWidth to GlyphWidth
-    return GlyphSpot(Clauderc.look.rowStart + indent + w / 2, 14.dp + 6.dp + h / 2, w / 2)
+    return GlyphSpot(Clauderc.look.rowStart + indent + w / 2, rowPad() + glyphTop() + h / 2, w / 2)
 }
+
+/** Space over and under a session row, where its symbol sits below that, and the gap between symbol and text. */
+@Composable
+private fun rowPad(): Dp = if (Clauderc.style == UiStyle.Ink) 12.dp else 14.dp
+
+@Composable
+private fun glyphTop(): Dp = if (Clauderc.style == UiStyle.Ink) 7.dp else 6.dp
+
+@Composable
+private fun rowGap(): Dp = if (Clauderc.style == UiStyle.Ink) 10.dp else Clauderc.spacing.sp4
 
 /**
  * The fork tree's line: 清玻/素卡/浮墨 a soft line with round elbows, 印版 a solid ink line with square elbows.
@@ -1515,8 +1570,8 @@ private fun treeLine(): TreeLine {
     return when (Clauderc.style) {
         UiStyle.Clear -> TreeLine(c.fg.copy(alpha = 0.26f), 1.5.dp, 6.dp)
         UiStyle.Plate -> TreeLine(c.fg, 1.5.dp, 0.dp)
-        UiStyle.Tile -> TreeLine(c.fg3.copy(alpha = 0.55f), 1.5.dp, 6.dp)
-        UiStyle.Ink -> TreeLine(c.fg3.copy(alpha = 0.55f), 1.5.dp, 6.dp)
+        UiStyle.Tile -> TreeLine(c.faint.copy(alpha = 0.55f), 1.5.dp, 6.dp)
+        UiStyle.Ink -> TreeLine(c.faint.copy(alpha = 0.55f), 1.5.dp, 6.dp)
     }
 }
 
@@ -1574,7 +1629,7 @@ private fun SessionNodeRows(
     val forks = node.forks
     val spot = glyphSpot(indent)
     val tree = treeLine()
-    val m = Clauderc.motion
+    val m = Motion.base
     val stub = (m.durM * 0.3f).roundToInt()
     val line = remember { Animatable(if (node.forksCollapsed) 0f else 1f) }
     val grown = remember { Animatable(if (node.forksCollapsed) 0f else 1f) }
@@ -1829,18 +1884,18 @@ private fun SessionRow(
                         }
                     }
                     // Without the fold button the time keeps the page margin from the right edge.
-                    .padding(start = Clauderc.look.rowStart + indent, end = if (forks > 0) 0.dp else sp.page - sp.sp2, top = 14.dp, bottom = if (tight) 4.dp else 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(sp.sp4),
+                    .padding(start = Clauderc.look.rowStart + indent, end = if (forks > 0) 0.dp else sp.page - sp.sp2, top = rowPad(), bottom = if (tight) 4.dp else rowPad()),
+                horizontalArrangement = Arrangement.spacedBy(rowGap()),
             ) {
                 // A change of state crossfades: the old symbol leaves in durS while the new one comes in over durM.
                 AnimatedContent(
                     if (needsReply(s)) Glyph.Need else glyphOf(s.state),
-                    Modifier.padding(top = 6.dp).offset(x = if (forks > 0) -ForkShift else 0.dp),
+                    Modifier.padding(top = glyphTop()).offset(x = if (forks > 0) -ForkShift else 0.dp),
                     transitionSpec = { fadeIn(Motion.enter()) togetherWith fadeOut(Motion.exit()) using null },
                     label = "glyph",
                 ) { StatusGlyph(it) }
                 Column(Modifier.weight(1f).clipToBounds()) {
-                    Column(Modifier.graphicsLayer { translationX = slide.value }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(Modifier.graphicsLayer { translationX = slide.value }, verticalArrangement = Arrangement.spacedBy(if (Clauderc.style == UiStyle.Ink) 0.dp else 3.dp)) {
                         SessionRowText(s, showBranch, draft, dirPrefix, stopping = s.id in acts.stopping, cacheClock = cacheClock)
                     }
                 }
@@ -1880,6 +1935,19 @@ private fun SessionRowText(s: Session, showBranch: Boolean, draft: String?, dirP
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     val plate = Clauderc.style == UiStyle.Plate
+    // A worktree session leads with the worktree mark and its branch; others name their branch when [showBranch].
+    // A draft takes the whole line: 「草稿：」 and its first line (.draft).
+    val branch = s.branch?.takeIf { s.worktree != null || showBranch }
+    val drafted = draft?.trim()?.takeIf { it.isNotEmpty() }?.lineSequence()?.first()
+    if (Clauderc.style == UiStyle.Ink) {
+        val m = Clauderc.motion
+        AnimatedContent(
+            stopping,
+            transitionSpec = { fadeIn(m.enter()) togetherWith fadeOut(m.exit()) using null },
+            label = "stopping",
+        ) { inFlight -> Column { InkRowText(s, dirPrefix, branch, drafted, inFlight, cacheClock) } }
+        return
+    }
     val rowCache = s.cache?.takeIf { s.state != SessionState.Working && !stopping }
     val since = TimeText.relative(s.lastActiveAt)
     val metaText = contextPercent(s.context)?.let { "上下文 $it% · $since" } ?: since
@@ -1900,10 +1968,6 @@ private fun SessionRowText(s: Session, showBranch: Boolean, draft: String?, dirP
         }
     }
     // The directory is the row above, so the second line is the state and Claude Code's one-line progress, as in its agent view.
-    // A worktree session leads with the worktree mark and its branch; others name their branch when [showBranch].
-    // A draft takes the whole line: 「草稿：」 and its first line (.draft).
-    val branch = s.branch?.takeIf { s.worktree != null || showBranch }
-    val drafted = draft?.trim()?.takeIf { it.isNotEmpty() }?.lineSequence()?.first()
     Row(horizontalArrangement = Arrangement.spacedBy(sp.sp2), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(
             stopping,
@@ -1988,12 +2052,12 @@ private fun SwipeAction(
     }
 }
 
-private const val WorktreeMark = "worktree"
+internal const val WorktreeMark = "worktree"
 
 /** .wt: the alt_route symbol, 14dp in the faint text colour, 2dp before the worktree's branch. */
-private val worktreeMark = mapOf(
+internal val worktreeMark = mapOf(
     WorktreeMark to InlineTextContent(Placeholder(16.sp, 14.sp, PlaceholderVerticalAlign.TextCenter)) {
-        Icon(Symbols.AltRoute, contentDescription = "worktree", tint = Clauderc.colors.fg3, modifier = Modifier.padding(end = 2.dp).size(14.dp))
+        Icon(Symbols.AltRoute, contentDescription = "worktree", tint = Clauderc.colors.faint, modifier = Modifier.padding(end = 2.dp).size(14.dp))
     },
 )
 

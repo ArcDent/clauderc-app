@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,12 +63,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import clauderc.app.data.UiStyle
+import clauderc.app.machines.InkPanelTitle
 import clauderc.app.protocol.ModelTier
 import clauderc.app.ui.baseName
 import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.BarTitle
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.FieldLabel
+import clauderc.app.ui.components.LocalMorphLeave
 import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.CardCorner
 import clauderc.app.ui.components.LocalMorphClose
@@ -93,6 +98,7 @@ import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.page
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** Shows /Users/me/x and /home/me/x as ~/x; requests always carry the full path. */
 fun shortPath(path: String): String = Regex("""^/(Users|home)/[^/]+""").replace(path, "~")
@@ -119,7 +125,6 @@ private val TIERS = listOf(
  */
 @Composable
 fun CreateSessionMorphPanel(
-    machineName: String,
     state: CreateUiState,
     anchor: Rect?,
     onClose: () -> Unit,
@@ -134,7 +139,6 @@ fun CreateSessionMorphPanel(
     onUrl: (String) -> Unit = {},
     onKey: (String) -> Unit = {},
     onToggleKey: () -> Unit = {},
-    onToggleModels: () -> Unit = {},
     onModel: (ModelTier, String) -> Unit = { _, _ -> },
     onDismissNote: () -> Unit = {},
     createdSessionId: String? = null,
@@ -143,13 +147,15 @@ fun CreateSessionMorphPanel(
     onCreatedWhileClosing: () -> Unit = {},
 ) {
     val c = Clauderc.colors
-    val sp = Clauderc.spacing
     var panelClosing by remember { mutableStateOf(false) }
+    var trustShown by remember { mutableStateOf(false) }
     MorphOverlay(
         onDismiss = onClose,
         anchor = anchor,
         fromTop = true,
         tall = true,
+        // Its rows open in their own time, the buttons under them moving along.
+        smoothResize = false,
         tag = "inkCreateMorph",
         onClosing = {
             panelClosing = true
@@ -157,45 +163,20 @@ fun CreateSessionMorphPanel(
         },
     ) {
         val close = LocalMorphClose.current
+        val leave = LocalMorphLeave.current
         val closing = LocalMorphClosing.current
         val latestCreatedDone by rememberUpdatedState(onCreatedDone)
         LaunchedEffect(createdSessionId) {
             val id = createdSessionId ?: return@LaunchedEffect
+            // The trust sheet lies over this panel: it folds up first, or its scrim would cover the new page.
+            snapshotFlow { trustShown }.first { !it }
             if (closing()) onCreatedWhileClosing()
-            else if (close != null) close { latestCreatedDone(id) } else { onClose(); latestCreatedDone(id) }
+            else if (leave != null) leave { latestCreatedDone(id) } else { onClose(); latestCreatedDone(id) }
         }
         Column(Modifier.fillMaxWidth().imePadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (machineName.isNotEmpty()) "新建会话 · $machineName" else "新建会话",
-                    modifier = Modifier.weight(1f),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                SymbolButton(Symbols.Close, "关闭", onClick = { close?.invoke(null) ?: onClose() }, small = true)
-            }
+            InkPanelTitle("新建会话")
             Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
-                CreateSessionFields(
-                    state = state,
-                    compact = true,
-                    onDir = onDir,
-                    onShowAllDirs = onShowAllDirs,
-                    onName = onName,
-                    onPrompt = onPrompt,
-                    onPreset = onPreset,
-                    onUrl = onUrl,
-                    onKey = onKey,
-                    onToggleKey = onToggleKey,
-                    onToggleModels = onToggleModels,
-                    onModel = onModel,
-                )
+                InkCreateFields(state, onDir, onShowAllDirs, onName, onPrompt, onPreset, onUrl, onKey, onToggleKey, onModel)
                 NoteCard(state.note, onDismissNote, Modifier.align(Alignment.TopCenter))
             }
             Row(
@@ -210,7 +191,7 @@ fun CreateSessionMorphPanel(
             }
         }
     }
-    TrustSheetHost(if (panelClosing) null else state.untrusted, state.trusting, onTrust, onDismissTrust)
+    TrustSheetHost(if (panelClosing) null else state.untrusted, state.trusting, onTrust, onDismissTrust) { trustShown = it }
 }
 
 @Composable
@@ -241,7 +222,6 @@ fun CreateSessionScreen(
         Box(Modifier.fillMaxSize()) {
             CreateSessionFields(
                 state = state,
-                compact = false,
                 onDir = onDir,
                 onShowAllDirs = onShowAllDirs,
                 onName = onName,
@@ -262,7 +242,6 @@ fun CreateSessionScreen(
 @Composable
 private fun CreateSessionFields(
     state: CreateUiState,
-    compact: Boolean,
     onDir: (String) -> Unit,
     onShowAllDirs: () -> Unit,
     onName: (String) -> Unit,
@@ -276,10 +255,9 @@ private fun CreateSessionFields(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val card = Clauderc.look.cards && !compact
+    val card = Clauderc.look.cards
     val ui = Clauderc.style
     val field = when {
-        compact -> Modifier
         ui == UiStyle.Tile -> Modifier.tileSurface(c.card, CardCorner).padding(start = sp.sp4, end = sp.sp4, top = sp.sp3, bottom = sp.sp2)
         ui == UiStyle.Ink -> Modifier.inkSurface(c.card, c.edge, CardCorner).padding(start = sp.sp4, end = sp.sp4, top = sp.sp3, bottom = sp.sp2)
         ui == UiStyle.Plate -> Modifier.plateBox(c.bg, c.fg, 1.5.dp).padding(start = sp.sp4, end = sp.sp4, top = sp.sp3, bottom = sp.sp2)
@@ -288,70 +266,23 @@ private fun CreateSessionFields(
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (compact) Modifier else Modifier.fillMaxSize())
+            .fillMaxHeight()
             .verticalScroll(rememberScrollState())
             .padding(
-                start = if (compact) 20.dp else if (card) sp.sp4 else sp.page,
-                end = if (compact) 20.dp else if (card) sp.sp4 else sp.page,
-                top = if (compact) 4.dp else 0.dp,
-                bottom = if (compact) 16.dp else sp.sp8,
+                start = if (card) sp.sp4 else sp.page,
+                end = if (card) sp.sp4 else sp.page,
+                bottom = sp.sp8,
             ),
-        verticalArrangement = Arrangement.spacedBy(if (compact) sp.sp4 else if (card) sp.sp3 else sp.sp6),
+        verticalArrangement = Arrangement.spacedBy(if (card) sp.sp3 else sp.sp6),
     ) {
                 Column(field.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
                     FieldLabel("工作目录")
                     UnderlineField(state.dir, onDir, mono = true, error = CreateField.Dir in state.badFields, placeholder = "/path/to/project")
-                    Column(Modifier.testTag("dirs")) {
-                        val head = state.recent.take(5)
-                        head.forEach { DirRow(it, it == state.dir.trim(), onDir) }
-                        // 「全部 N 个」 grows the rest in with the lift rule instead of popping them in.
-                        Lift(visible = state.showAllDirs) {
-                            Column { state.recent.drop(head.size).forEach { DirRow(it, it == state.dir.trim(), onDir) } }
-                        }
-                        Lift(visible = !state.showAllDirs && state.recent.size > head.size) {
-                            Text(
-                                "全部 ${state.recent.size} 个",
-                                modifier = Modifier
-                                    .listRowPress(PressRow.Title, onClick = onShowAllDirs)
-                                    .padding(start = 40.dp, top = sp.sp2),
-                                fontSize = Clauderc.fontSizes.label,
-                                color = c.fg2,
-                            )
-                        }
-                    }
+                    CreateDirs(state, onShowAllDirs, onDir)
                 }
                 Column(field.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
                     FieldLabel("档位")
-                    Column(Modifier.padding(top = sp.sp2).testTag("presets")) {
-                        state.presets.forEach { p ->
-                            ChoiceRow(p.title, p.sub, p.id == state.preset, titleMono = p.titleIsHost, subMono = false) { onPreset(p.id) }
-                        }
-                        AnimatedVisibility(state.custom, enter = Motion.growIn, exit = Motion.growOut) {
-                            Column(Modifier.padding(start = 40.dp, end = sp.sp2, bottom = sp.sp1)) {
-                                SubField("接口地址") {
-                                    UnderlineField(
-                                        state.baseUrl, onUrl, mono = true, error = CreateField.Url in state.badFields, placeholder = "https://",
-                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
-                                    )
-                                }
-                                SubField("API key") {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(sp.sp1)) {
-                                        UnderlineField(
-                                            state.apiKey, onKey, Modifier.weight(1f).testTag("apiKey"), mono = true, error = CreateField.Key in state.badFields,
-                                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-                                            visualTransformation = if (state.keyShown) VisualTransformation.None else PasswordVisualTransformation(),
-                                        )
-                                        SymbolButton(
-                                            if (state.keyShown) Symbols.VisibilityOff else Symbols.Visibility,
-                                            if (state.keyShown) "隐藏 key" else "显示 key",
-                                            onClick = onToggleKey,
-                                            small = true,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    CreatePresets(state, onUrl, onKey, onToggleKey, onPreset)
                 }
                 ModelsField(state, field, onToggleModels, onModel)
                 Column(field.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
@@ -363,6 +294,86 @@ private fun CreateSessionFields(
                     UnderlineField(state.prompt, onPrompt, singleLine = false, minLines = 2, placeholder = "不填就只启动会话")
                 }
             }
+}
+
+/** .recent: the directories used lately, the rest behind 「全部 N 个」. */
+@Composable
+internal fun CreateDirs(state: CreateUiState, onShowAllDirs: () -> Unit, onPick: (String) -> Unit) {
+    val c = Clauderc.colors
+    val sp = Clauderc.spacing
+    Column(Modifier.testTag("dirs")) {
+        val head = state.recent.take(5)
+        head.forEach { DirRow(it, it == state.dir.trim(), onPick) }
+        // 「全部 N 个」 grows the rest in with the lift rule instead of popping them in.
+        Lift(visible = state.showAllDirs) {
+            Column { state.recent.drop(head.size).forEach { DirRow(it, it == state.dir.trim(), onPick) } }
+        }
+        Lift(visible = !state.showAllDirs && state.recent.size > head.size) {
+            Text(
+                "全部 ${state.recent.size} 个",
+                modifier = Modifier
+                    .listRowPress(PressRow.Title, onClick = onShowAllDirs)
+                    .padding(start = 40.dp, top = sp.sp2),
+                fontSize = Clauderc.fontSizes.label,
+                color = c.fg2,
+            )
+        }
+    }
+}
+
+/** The 「档位」 list, with 「自己填」's address and key growing in under it. */
+@Composable
+internal fun CreatePresets(state: CreateUiState, onUrl: (String) -> Unit, onKey: (String) -> Unit, onToggleKey: () -> Unit, onPick: (String) -> Unit) {
+    val sp = Clauderc.spacing
+    Column(Modifier.padding(top = sp.sp2).testTag("presets")) {
+        state.presets.forEach { p ->
+            ChoiceRow(p.title, p.sub, p.id == state.preset, titleMono = p.titleIsHost, subMono = false) { onPick(p.id) }
+        }
+        AnimatedVisibility(state.custom, enter = Motion.growIn, exit = Motion.growOut) {
+            Column(Modifier.padding(start = 40.dp, end = sp.sp2, bottom = sp.sp1)) {
+                SubField("接口地址") {
+                    UnderlineField(
+                        state.baseUrl, onUrl, mono = true, error = CreateField.Url in state.badFields, placeholder = "https://",
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+                    )
+                }
+                SubField("API key") {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(sp.sp1)) {
+                        UnderlineField(
+                            state.apiKey, onKey, Modifier.weight(1f).testTag("apiKey"), mono = true, error = CreateField.Key in state.badFields,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+                            visualTransformation = if (state.keyShown) VisualTransformation.None else PasswordVisualTransformation(),
+                        )
+                        SymbolButton(
+                            if (state.keyShown) Symbols.VisibilityOff else Symbols.Visibility,
+                            if (state.keyShown) "隐藏 key" else "显示 key",
+                            onClick = onToggleKey,
+                            small = true,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The seven tiers' models. */
+@Composable
+internal fun CreateModels(state: CreateUiState, onModel: (ModelTier, String) -> Unit) {
+    val c = Clauderc.colors
+    val sp = Clauderc.spacing
+    val plate = Clauderc.style == UiStyle.Plate
+    Column(Modifier.padding(top = sp.sp2, bottom = sp.sp1), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
+        TIERS.forEach { (tier, label, env) ->
+            Row(horizontalArrangement = Arrangement.spacedBy(sp.sp4), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.width(52.dp), fontSize = Clauderc.fontSizes.label, color = c.fg2, fontFamily = if (plate) MonoFamily else null)
+                UnderlineField(
+                    state.models[tier].orEmpty(), { onModel(tier, it) }, Modifier.weight(1f).testTag("model:${tier.name}"),
+                    mono = true, fontSize = 13.sp, error = tier in state.badModels, placeholder = env,
+                )
+            }
+        }
+    }
 }
 
 /** .csub: a small label over its field, under 「自己填」. */
@@ -379,7 +390,6 @@ private fun SubField(label: String, content: @Composable () -> Unit) {
 private fun ModelsField(state: CreateUiState, field: Modifier, onToggle: () -> Unit, onModel: (ModelTier, String) -> Unit) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val plate = Clauderc.style == UiStyle.Plate
     Column(field.fillMaxWidth()) {
         Row(
             Modifier
@@ -394,20 +404,10 @@ private fun ModelsField(state: CreateUiState, field: Modifier, onToggle: () -> U
             Text("模型", Modifier.weight(1f), fontSize = Clauderc.fontSizes.caption, color = c.fg2)
             Text(state.modelsSummary, fontSize = Clauderc.fontSizes.caption, color = c.fg3)
             val turn by animateFloatAsState(if (state.modelsOpen) 180f else 0f, Motion.enter(), label = "models")
-            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.rotate(turn))
+            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.rotate(turn))
         }
         AnimatedVisibility(state.modelsOpen, enter = Motion.growIn, exit = Motion.growOut) {
-            Column(Modifier.padding(top = sp.sp2, bottom = sp.sp1), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
-                TIERS.forEach { (tier, label, env) ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(sp.sp4), verticalAlignment = Alignment.CenterVertically) {
-                        Text(label, Modifier.width(52.dp), fontSize = Clauderc.fontSizes.label, color = c.fg2, fontFamily = if (plate) MonoFamily else null)
-                        UnderlineField(
-                            state.models[tier].orEmpty(), { onModel(tier, it) }, Modifier.weight(1f).testTag("model:${tier.name}"),
-                            mono = true, fontSize = 13.sp, error = tier in state.badModels, placeholder = env,
-                        )
-                    }
-                }
-            }
+            CreateModels(state, onModel)
         }
     }
 }
@@ -496,7 +496,7 @@ private fun NoteCard(note: FormNote?, onDismiss: () -> Unit, modifier: Modifier 
  * when 「信任并新建」 succeeds), leaving the other styles untouched.
  */
 @Composable
-private fun TrustSheetHost(dir: String?, trusting: Boolean, onTrust: () -> Unit, onDismiss: () -> Unit) {
+private fun TrustSheetHost(dir: String?, trusting: Boolean, onTrust: () -> Unit, onDismiss: () -> Unit, onShown: (Boolean) -> Unit = {}) {
     if (Clauderc.style != UiStyle.Ink) {
         dir?.let { TrustSheet(it, trusting, onTrust, onDismiss) }
         return
@@ -514,6 +514,10 @@ private fun TrustSheetHost(dir: String?, trusting: Boolean, onTrust: () -> Unit,
         closingByState = true
     }
     val active = shownDir ?: return
+    DisposableEffect(Unit) {
+        onShown(true)
+        onDispose { onShown(false) }
+    }
     key(serial) {
         TrustSheet(
             dir = active,
@@ -564,7 +568,7 @@ private fun TrustSheet(
             horizontalArrangement = Arrangement.spacedBy(sp.sp3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Symbols.Folder, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
+            Icon(Symbols.Folder, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
             Text(shortPath(dir), fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = c.fg)
         }
         // .sheet .btns
@@ -600,7 +604,7 @@ private fun ChoiceRow(title: String, sub: String, checked: Boolean, titleMono: B
         Icon(
             if (checked) Symbols.RadioChecked else Symbols.RadioUnchecked,
             contentDescription = null,
-            tint = if (checked) c.accent else c.fg3,
+            tint = if (checked) c.action else c.faint,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = if (titleMono) 14.sp else 15.sp, fontFamily = if (titleMono) MonoFamily else null, maxLines = 1, overflow = TextOverflow.Ellipsis)

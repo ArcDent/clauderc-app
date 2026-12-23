@@ -223,12 +223,12 @@ class BranchSheetTest {
         compose.waitUntil(5_000) { !has("工具视图重写") }
         compose.onNodeWithText("README 截图").assertIsDisplayed()
         compose.onNodeWithText("clauderc 协议 ⑂ 补错误码测试").assertIsDisplayed()
-        compose.onNode(hasText("clauderc-app") and hasText("3 个 · 1 个等你")).assertIsDisplayed()
+        compose.onNode(hasText("clauderc-app") and hasText("1 个等你")).assertIsDisplayed()
 
         compose.onNode(branchButton("dev")).performClick()
         compose.onNode(hasText("全部分支") and hasClickAction()).performClick()
         compose.waitUntil(5_000) { has("工具视图重写") }
-        compose.onNode(hasText("clauderc-app") and hasText("4 个 · 1 个等你")).assertIsDisplayed()
+        compose.onNode(hasText("clauderc-app") and hasText("1 个等你")).assertIsDisplayed()
     }
 
     @Test fun switchingAsksFirstWhileASessionWorksThere() {

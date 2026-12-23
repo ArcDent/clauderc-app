@@ -24,14 +24,18 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import clauderc.app.data.UiStyle
 import clauderc.app.protocol.SessionState
 import clauderc.app.sessions.display
 import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.BarTitle
+import clauderc.app.ui.components.InkPageBar
+import clauderc.app.ui.components.InkTitlePill
 import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.SymbolButton
+import clauderc.app.ui.components.inkPillSurface
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.Lift
@@ -64,7 +68,10 @@ fun AgentScreen(state: ChatUiState, header: AgentHeader, actions: ChatActions, s
     CompositionLocalProvider(LocalThumbSpots provides thumbSpots) {
     Box(Modifier.fillMaxSize().page()) {
         Column(Modifier.fillMaxSize().then(if (viewing == null) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() })) {
-            AppBar(
+            if (Clauderc.style == UiStyle.Ink) InkPageBar(actions.onBack) {
+                val sub = header.type.ifEmpty { "子代理" }
+                InkTitlePill(header.description.ifEmpty { "子代理" }, sub.takeIf { it != "子代理" || header.description.isNotEmpty() }, Modifier.inkPillSurface())
+            } else AppBar(
                 navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = actions.onBack) },
                 title = {
                     BarTitle(header.description.ifEmpty { "子代理" }) {

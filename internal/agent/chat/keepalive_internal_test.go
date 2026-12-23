@@ -155,6 +155,7 @@ func TestKeepAliveRoundOnlyOff(t *testing.T) {
 }
 
 func TestKeepAliveConfirmedAfterEnterError(t *testing.T) {
+	t.Parallel()
 	gate := filepath.Join(t.TempDir(), "answer")
 	const draw = `printf '\033[2J\033[H────────\r\n❯\302\240%s\r\n────────\033[2;3H' `
 	script := `stty raw -echo; ` + draw + `''; ` + fmt.Sprintf(`head -c %d >/dev/null; `, len(attach.SendKeys(btwCommand, nil, 0)[0].Keys)) + draw + `'` + btwCommand + `'; ` +
@@ -291,6 +292,7 @@ func TestKeepAliveClearWaitsForLatePaste(t *testing.T) {
 }
 
 func TestKeepAliveLeadShortenedWhileClearing(t *testing.T) {
+	t.Parallel()
 	const draw = `printf '\033[2J\033[H────────\r\n❯\302\240%s\r\n────────\033[2;3H' `
 	// The paste is read but never drawn: Enter is not written and the clear finds nothing to remove.
 	script := `stty raw -echo; ` + draw + `''; ` + fmt.Sprintf(`head -c %d >/dev/null; `, len(attach.SendKeys(btwCommand, nil, 0)[0].Keys)) + `exec cat >/dev/null`
