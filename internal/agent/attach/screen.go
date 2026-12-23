@@ -24,6 +24,8 @@ type Screen struct {
 	alternate                bool
 	width, height, parkedRow int
 	lastWidth, lastHeight    int
+	// sessionRows is the height of the session's own terminal, 0 if unknown.
+	sessionRows int
 	// hidden is set while the program hides the cursor; Claude Code hides
 	// it while it draws and shows it again at the input.
 	hidden               bool
@@ -98,6 +100,14 @@ func dimText(cells []rune) bool {
 func (s *Screen) size() (int, int) {
 	if !s.alternate {
 		return s.cols, s.rows
+	}
+	if s.sessionRows > 0 {
+		width := s.width
+		if width == 0 {
+			width = s.lastWidth
+		}
+		// The terminal can shrink before Claude repaints the previous frame.
+		return width, max(s.sessionRows, s.height)
 	}
 	// The input rule spans the full width. Claude parks at column 1 on the
 	// last row before moving the cursor back to the input.
