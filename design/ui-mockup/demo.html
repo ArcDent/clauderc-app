@@ -601,8 +601,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 :root[data-look="ink"] .drawer { position: absolute; inset: 0; padding: 72px 0 0; z-index: 1; opacity: 0; transform: translateX(-24px); transition: opacity var(--d-l), transform var(--d-l) var(--ease); }
 :root[data-look="ink"] .phone.drawer-open .drawer { opacity: 1; transform: none; }
 :root[data-look="ink"] .dr-head { display: flex; align-items: center; gap: 12px; padding: 0 28px 18px; font-size: 26px; font-weight: 500; letter-spacing: -0.01em; }
-:root[data-look="ink"] .dr-mark { width: 30px; height: 30px; border-radius: 50%; background: var(--c-acc); position: relative; }
-:root[data-look="ink"] .dr-mark::after { content: ""; position: absolute; left: 7px; right: 7px; top: 13px; height: 4px; border-radius: 2px; background: var(--c-bg); transform: rotate(-8deg); }
+/* 第二十五轮：和应用图标同一架纸飞机。上面两个折面跟点缀色，下面那个跟文字颜色，深底上也看得见。 */
+:root[data-look="ink"] .dr-mark { width: 38px; height: 25px; flex: none; --p1: var(--c-acc); --p2: color-mix(in srgb, var(--c-acc) 80%, #000); --p3: var(--c-fg); }
 :root[data-look="ink"] .dr-line { height: 1px; background: var(--c-edge); margin: 0 24px 14px; width: 252px; }
 :root[data-look="ink"] .dr-sec { font-size: 12px; color: var(--c-fg3); padding: 12px 28px 6px; }
 :root[data-look="ink"] .dr-item { display: flex; align-items: center; gap: 14px; width: 270px; margin: 2px 14px; padding: 10px 14px; border-radius: 22px; text-align: left; border: 1px solid transparent; transition: background var(--d-s), border-color var(--d-s); }
@@ -2820,8 +2820,7 @@ svg.hs { display: none; flex: none; overflow: visible; }
 .upd-sys-tag { font-size: 11px; color: #67636E; margin-bottom: 10px; }
 :root[data-theme="dark"] .upd-sys-tag { color: #9E9AA4; }
 .upd-sys-app { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-.upd-sys-ico { width: 40px; height: 40px; border-radius: 12px; background: #1D1B20; color: #fff; display: grid; place-items: center; font-weight: 700; font-family: var(--mono); font-size: 16px; flex: none; }
-:root[data-theme="dark"] .upd-sys-ico { background: #E6E0E9; color: #1D1B20; }
+.upd-sys-ico { width: 40px; height: 40px; border-radius: 12px; background: #F6F4F1; flex: none; --p1: #E37A48; --p2: #C85C2C; --p3: #24201D; }
 .upd-sys-app b { display: block; font-size: 18px; font-weight: 500; line-height: 1.3; }
 .upd-sys-app span { display: block; font-size: 12.5px; color: #49454F; font-family: var(--mono); }
 :root[data-theme="dark"] .upd-sys-app span { color: #CAC4D0; }
@@ -2977,6 +2976,7 @@ svg.hs { display: none; flex: none; overflow: visible; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="plane" viewBox="28.9 37.9 50.1 33.2"><path style="fill:var(--p1)" d="M28.91,49.99 Q53.73,43.22 78.91,37.94 Q57.24,46.55 35.8,54.98 Q32.24,52.66 28.91,49.99 Z"/><path style="fill:var(--p2)" d="M37.82,56.46 Q58.48,47.85 78.91,37.94 Q60.03,53.26 40.08,66.68 Q38.77,61.69 37.82,56.46 Z"/><path style="fill:var(--p3)" d="M46.96,63.71 Q63.83,51.71 78.91,37.94 L56.29,71.07 L46.96,63.71 Z"/></symbol></svg>
 <div class="desk">
   <div class="phone" id="phone"></div>
   <aside class="review">
@@ -3007,9 +3007,10 @@ svg.hs { display: none; flex: none; overflow: visible; }
       </div>
     </div>
     <div>
-      <h2>第二十四轮</h2>
+      <h2>第二十五轮</h2>
       <div class="rrow">
-        <button class="rbtn" id="rv-work">让 Claude 工作或停下</button>
+        <button class="rbtn" id="rv-drawer">打开或收起浮墨侧栏</button>
+        <button class="rbtn" id="rv-install">弹出系统安装</button>
       </div>
     </div>
     <div>
@@ -5743,23 +5744,6 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       });
     }
     requestAnimationFrame(drawSpin);
-    // 第二十四轮：审阅栏让开着的聊天页在工作中和停下之间切换，看箭头进出工作中的过渡。
-    A.demoWork = function (ctx) {
-      var top = ctx.stack.top();
-      var s = top && top.classList.contains("chat") ? K.session(RC, top.dataset.s) : null;
-      if (!s) { ctx.toast("先打开一个会话的聊天页"); return; }
-      if (s.state === "stop") { ctx.toast("会话已停止，先发一条消息唤醒"); return; }
-      if (s.state === "need") { ctx.toast("先处理待确认"); return; }
-      var ws = top.querySelector(".work-sec"), work = s.state !== "work";
-      s.state = work ? "work" : "idle";
-      s.detail = work ? "正在跑 go test ./..." : "";
-      if (work) s.startedAt = Date.now();
-      else { s.agents = null; s.time = "刚刚"; }
-      if (ws) ws.classList.toggle("on", work);
-      A.cacheActivity(s);
-      ctx.refresh(false);
-      ctx.toast(work ? "Claude 开始工作" : "这轮回复结束");
-    };
     function keepOff(s, why) {
       s.keep.mode = "off"; s.keep.until = null; s.keep.off = why;
     }
@@ -7277,7 +7261,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         var scrim = h('<div class="upd-sys-scrim"></div>');
         var sheet = h('<div class="upd-sys-sheet" data-sys-install="1">' +
           '<div class="upd-sys-tag">系统界面模拟</div>' +
-          '<div class="upd-sys-app"><span class="upd-sys-ico">c</span><div><b>clauderc</b><span>1.4.0 → ' + esc(st.version) + "</span></div></div>" +
+          '<div class="upd-sys-app"><svg class="upd-sys-ico" viewBox="18 18 72 72" aria-hidden="true"><use href="#plane" x="28.9" y="37.9" width="50.1" height="33.2"/></svg><div><b>clauderc</b><span>1.4.0 → ' + esc(st.version) + "</span></div></div>" +
           '<p class="upd-sys-q">要安装此应用的更新吗？</p>' +
           '<div class="upd-sys-acts"><button type="button" class="upd-sys-btn" data-sys-inst="cancel">取消</button><button type="button" class="upd-sys-btn pri" data-sys-inst="install">安装</button></div></div>');
         layer.appendChild(scrim); layer.appendChild(sheet);
@@ -7382,6 +7366,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
         rowHTML: rowHTML,
         handleClick: handleClick,
         syncDOM: syncDOM,
+        openSysInstall: openSysInstall,
         showInterrupted: function () {
           stopTimers();
           st.phase = "interrupted";
@@ -8327,7 +8312,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
     function drawDrawer() {
       var mine = RC.sessions.filter(function (s) { return s.machine === S.machine; }), dirs = [];
       mine.forEach(function (s) { if (dirs.indexOf(s.dir) < 0) dirs.push(s.dir); });
-      drawer.innerHTML = '<div class="dr-head"><i class="dr-mark"></i>clauderc</div><div class="dr-line"></div>' +
+      drawer.innerHTML = '<div class="dr-head"><svg class="dr-mark" aria-hidden="true"><use href="#plane"/></svg>clauderc</div><div class="dr-line"></div>' +
         '<button class="dr-item' + (S.dir ? "" : " on") + '" data-dir="">' + ic("stacks") + "<div><b>全部目录</b><span>" + esc(cur().name) + " · " + mine.length + " 个会话</span></div></button>" +
         '<div class="dr-sec">目录</div>' + dirs.map(function (d) {
           var n = mine.filter(function (s) { return s.dir === d; }).length, g = RC.dirs[d] || {};
@@ -9507,10 +9492,10 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
   }
 
   /* ---------- 审阅栏 ---------- */
-  var R24_ITEMS = [
-    "换到浮墨，打开「修复重连」：Claude 在工作、开着缓存自动续期，顶栏缓存圈的箭头长在绕圈那段亮弧的前端，跟着一起转",
-    "点「让 Claude 工作或停下」看进出工作中：进工作中时 12 点的箭头淡出、亮弧前端那支淡入，停下反过来",
-    "配「慢放 5 倍」看得更清楚；另外三套工作中不绕圈，箭头照旧在 12 点"
+  var R25_ITEMS = [
+    "换到浮墨，点左上角打开侧栏：顶上的标志换成和应用图标一样的纸飞机",
+    "切深色浅色、换点缀色：上面两个折面跟着点缀色变，下面那个跟着文字颜色变",
+    "点「弹出系统安装」：弹窗里换成真正的应用图标"
   ];
   var LOOK_INFO = {
     tile: { name: "素卡", acc: "主题色", lead: "暖灰底上的白色大圆角块，打开就是这台目标机的概览和会话。" },
@@ -9539,7 +9524,7 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       pnavBtn.textContent = S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏";
     }
     byId("rv-slow").classList.toggle("on", K.slow > 1);
-    byId("rv-list").innerHTML = R24_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
+    byId("rv-list").innerHTML = R25_ITEMS.map(function (x) { return "<li>" + K.esc(x) + "</li>"; }).join("");
   }
 
   function goSettings() {
@@ -9675,7 +9660,17 @@ $$|A_{11}|^2+|A_{21}|^2 = |A_{12}|^2+(A_{21}^*)^2$$
       drawReview();
       api.toast(S.plateNav === "float" ? "印版底栏：方形悬浮" : "印版底栏：贴底通栏");
     }
-    else if (t.id === "rv-work") A.demoWork(api);
+    else if (t.id === "rv-drawer") {
+      var away = S.look !== "ink", shown = phone.classList.contains("drawer-open");
+      K.closeOverlays();
+      if (away) switchLook("ink");
+      if (!shown) setTimeout(function () {
+        if (S.look !== "ink" || phone.classList.contains("drawer-open")) return;
+        if (api.stack.pages.length > 1) api.stack.popToRoot();
+        phone.querySelector('[data-act="drawer"]').click();
+      }, away ? K.dur(800) : 0);
+    }
+    else if (t.id === "rv-install") { K.closeOverlays(); A.update.openSysInstall(); }
     else if (t.id === "rv-slow") { K.setSlow(K.slow === 1); drawReview(); }
     else if (t.id === "rv-reset") {
       cancelFakeReply();

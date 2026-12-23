@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,9 +59,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
@@ -293,25 +296,12 @@ fun InkPushDrawerHost(
                         .padding(top = 24.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    // Brand header with 30dp orange dr-mark + tilted dash.
                     Row(
                         Modifier.padding(start = 26.dp, end = 20.dp, bottom = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Canvas(Modifier.size(30.dp)) {
-                            drawCircle(c.accent)
-                            rotate(-8f) {
-                                val bw = size.width - 14.dp.toPx()
-                                val bh = 4.dp.toPx()
-                                drawRoundRect(
-                                    color = c.bg,
-                                    topLeft = Offset((size.width - bw) / 2f, (size.height - bh) / 2f),
-                                    size = Size(bw, bh),
-                                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                                )
-                            }
-                        }
+                        BrandMark()
                         Text("clauderc", fontSize = 25.sp, fontWeight = FontWeight.Medium, color = c.fg)
                     }
                     HorizontalDivider(Modifier.padding(start = 24.dp, bottom = 12.dp).width(248.dp), thickness = 1.dp, color = c.edge)
@@ -395,6 +385,23 @@ fun InkPushDrawerHost(
             }
         }
     }
+}
+
+/** .dr-mark: the launcher icon's paper plane, drawn from design/app-icon/icon.svg, in the theme's colours. */
+@Composable
+private fun BrandMark() {
+    val c = Clauderc.colors
+    val plane = remember(c.accent, c.fg) {
+        val fold = c.accent.run { copy(red = red * 0.8f, green = green * 0.8f, blue = blue * 0.8f) }
+        ImageVector.Builder("plane", 38.dp, 25.dp, 50.1f, 33.2f).apply {
+            addGroup(translationX = -28.9f, translationY = -37.9f)
+            addPath(addPathNodes("M28.91,49.99 Q53.73,43.22 78.91,37.94 Q57.24,46.55 35.8,54.98 Q32.24,52.66 28.91,49.99 Z"), fill = SolidColor(c.accent))
+            addPath(addPathNodes("M37.82,56.46 Q58.48,47.85 78.91,37.94 Q60.03,53.26 40.08,66.68 Q38.77,61.69 37.82,56.46 Z"), fill = SolidColor(fold))
+            addPath(addPathNodes("M46.96,63.71 Q63.83,51.71 78.91,37.94 L56.29,71.07 L46.96,63.71 Z"), fill = SolidColor(c.fg))
+            clearGroup()
+        }.build()
+    }
+    Image(plane, contentDescription = null)
 }
 
 @Composable
