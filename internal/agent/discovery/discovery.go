@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -298,6 +299,38 @@ func (s Source) agents(ctx context.Context, args ...string) ([]agentEntry, error
 		return nil, fmt.Errorf("claude agents: parse output: %w", err)
 	}
 	return entries, nil
+}
+
+// Terminal returns the device path of the terminal the background session
+// with short id id runs in, or "" when it does not run or has none.
+func (s Source) Terminal(id string) string {
+	if filepath.Base(id) != id || !shortID.MatchString(id) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	files, _ := filepath.Glob(filepath.Join(s.ClaudeDir, "sessions", "*.json"))
+	for _, file := range files {
+		var session struct {
+			JobID string `json:"jobId"`
+			PID   int    `json:"pid"`
+			Kind  string `json:"kind"`
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil || json.Unmarshal(raw, &session) != nil || session.JobID != id || session.Kind != "bg" || session.PID <= 0 {
+			continue
+		}
+		// A respawn can leave a record for the old process alongside the live one.
+		cmd := exec.CommandContext(ctx, "ps", "-o", "tty=", "-p", strconv.Itoa(session.PID))
+		cmd.Env = config.Environ()
+		cmd.WaitDelay = time.Second
+		out, err := cmd.Output()
+		tty := strings.TrimSpace(string(out))
+		if err == nil && tty != "" && tty != "?" && tty != "??" {
+			return "/dev/" + tty
+		}
+	}
+	return ""
 }
 
 // readJob reads the record of the session with short id id. Anything that

@@ -111,17 +111,17 @@ func TestInfo(t *testing.T) {
 }
 
 var unofferedCommands = []string{
-	"advisor", "auto-mode-setup", "autocompact", "background", "branch", "btw", "bug", "cd", "color",
+	"advisor", "auto-mode-setup", "autocompact", "background", "branch", "btw", "buddy", "bug", "cd", "changelog", "color",
 	"copy", "design-login", "exit", "export", "fast", "feedback", "focus",
-	"ide", "import", "keybindings", "list-agents", "login", "logout",
+	"ide", "import", "keybindings", "letter", "list-agents", "login", "logout",
 	"memory", "mobile", "output-style", "powerup", "radio",
-	"release-notes", "resume", "sandbox", "scroll-speed", "skill-doctor",
+	"resume", "sandbox", "scroll-speed", "skill-doctor", "snow",
 	"stickers", "stop", "terminal-setup", "theme", "tui", "workflows",
 	"access", "artifacts", "autofix-pr", "chrome", "desktop", "install-github-app",
 	"install-slack-app", "privacy-settings", "rate-limit-options",
 	"remote-control", "remote-env", "send-to-project", "ship", "teleport",
 	"ultrareview", "upgrade", "usage-credits", "voice", "web-setup",
-	"batch", "debug", "deep-research", "design", "design-sync", "doctor", "insights",
+	"batch", "debug", "deep-research", "design", "design-sync", "doctor", "eval-builder", "insights",
 	"run-skill-generator", "slides", "statusline", "team-onboarding", "verify", "whiteboard",
 }
 

@@ -133,6 +133,8 @@ func TestScreenPartial(t *testing.T) {
 		{"custom status line", "❯ hi\n\n⏺ 第一段。\n\n  喵呜~\n\n ☀ 27.6k │ 5h 17%\n                    ○ low · /effort\n────\n❯ \n────", "第一段。\n\n喵呜~"},
 		{"tool summary inside code", "⏺ Example:\n  ```text\n\n  Running 1 shell command…\n  ```\n────\n❯ ", "Example:\n```text\n\nRunning 1 shell command…\n```"},
 		{"ordinary paragraph", "⏺ Example:\n\n  Running 1 shell command is enough.\n────\n❯ ", "Example:\n\nRunning 1 shell command is enough."},
+		{"thinking continuation is excluded", "⏺ 我先找找。\n\n  Thinking for 4s…\n────\n❯ ", "我先找找。"},
+		{"thinking summary at block head", "⏺ Thinking for 9s, running 1 shell command…\n────\n❯ ", ""},
 		{"call-like prose", "⏺ Example:\n\n  Name(value) is a function.\n────\n❯ ", "Example:\n\nName(value) is a function."},
 		{"tool result rejects whole block", "⏺ Example:\n  ⎿ result\n────\n❯ ", ""},
 		{"text after a tool", "❯ hi\n\n⏺ Bash(ls)\n  ⎿  a.txt\n\n⏺ 目录里只有\n  a.txt。\n\n✻ Whirring… (3s)\n\n────\n❯ ", "目录里只有a.txt。"},

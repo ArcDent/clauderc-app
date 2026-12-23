@@ -157,6 +157,39 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
+func TestTerminal(t *testing.T) {
+	src := discovery.Source{ClaudeDir: t.TempDir()}
+	ps := `#!/bin/sh
+case "$*" in
+  '-o tty= -p 1') echo '??';;
+  '-o tty= -p 2') echo '?';;
+  '-o tty= -p 3') echo ' ttys015 ';;
+  '-o tty= -p 4') echo 'pts/3';;
+  *) exit 1;;
+esac`
+	if err := os.WriteFile(filepath.Join(src.ClaudeDir, "ps"), []byte(ps), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", src.ClaudeDir)
+	dir := filepath.Join(src.ClaudeDir, "sessions")
+	writeFile(t, filepath.Join(dir, "1.json"), `{"jobId":"abcd1234","pid":1,"kind":"bg"}`)
+	writeFile(t, filepath.Join(dir, "2.json"), `{"jobId":"abcd1234","pid":2,"kind":"bg"}`)
+	writeFile(t, filepath.Join(dir, "3.json"), `{"jobId":"../badid","pid":3,"kind":"bg"}`)
+	writeFile(t, filepath.Join(dir, "4.json"), `{"jobId":"abcd1234","pid":4,"kind":"fg"}`)
+	for _, id := range []string{"../badid", "none0000", "abcd1234"} {
+		if got := src.Terminal(id); got != "" {
+			t.Errorf("Terminal(%q) = %q, want no terminal", id, got)
+		}
+	}
+	writeFile(t, filepath.Join(dir, "3.json"), `{"jobId":"abcd1234","pid":3,"kind":"bg"}`)
+	writeFile(t, filepath.Join(dir, "4.json"), `{"jobId":"work0001","pid":4,"kind":"bg"}`)
+	for id, want := range map[string]string{"abcd1234": "/dev/ttys015", "work0001": "/dev/pts/3"} {
+		if got := src.Terminal(id); got != want {
+			t.Errorf("Terminal(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestRecentDirs(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()

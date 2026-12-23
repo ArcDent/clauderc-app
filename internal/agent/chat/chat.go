@@ -209,6 +209,9 @@ func New(opts Options) *Handler {
 		claude := opts.Source.ClaudePath
 		opts.Attach.Command = func(id string) []string { return []string{claude, "attach", id} }
 	}
+	if opts.Attach.Terminal == nil {
+		opts.Attach.Terminal = opts.Source.Terminal
+	}
 	if opts.ImageWait <= 0 {
 		opts.ImageWait = attach.DefaultImageWait
 	}

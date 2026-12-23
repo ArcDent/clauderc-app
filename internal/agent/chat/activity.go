@@ -58,12 +58,19 @@ func screenActivity(lines []string) string {
 }
 
 // Tool calls as Claude Code draws them: "Bash(ls)", "server - tool (MCP)(…)",
-// "Read 2 files (ctrl+o to expand)", and 2.1.341's folded summaries such as
-// "Searching for 3 patterns, reading 1 file…" or "Ran 1 shell command · 1 failed".
+// "Read 2 files (ctrl+o to expand)", and folded summaries such as
+// "Thinking for 4s, searching for 3 patterns…" or "Ran 1 shell command · 1 failed".
+// Only known verbs count: a reply's own heading may read "Phase 2 changes".
+const (
+	summaryCall    = `(?:running|ran|searching for|searched for|reading|read|listing|listed|recalling|recalled) [0-9]+ [a-z]+(?: [a-z]+){0,2}`
+	summaryThought = `(?:thinking|thought) for [0-9]+[hms](?: [0-9]+[ms]){0,2}`
+	summaryPart    = `(?:` + summaryCall + `|` + summaryThought + `)`
+)
+
 var (
 	toolCall    = regexp.MustCompile(`^[\w.:-]+\(`)
 	mcpTool     = regexp.MustCompile(`^.+ - .+ \(MCP\)(?:\(|$)`)
-	toolSummary = regexp.MustCompile(`(?i)^[a-z]+(?: for)? [0-9]+ [a-z]+(?: [a-z]+){0,2}(?:, [a-z]+(?: for)? [0-9]+ [a-z]+(?: [a-z]+){0,2})*(?: · [^·…]+)*…?$`)
+	toolSummary = regexp.MustCompile(`(?i)^` + summaryPart + `(?:, ` + summaryPart + `)*(?: · [^·…]+)*…?$`)
 )
 
 // Continuations can look like prose, so only block heads accept Name(.

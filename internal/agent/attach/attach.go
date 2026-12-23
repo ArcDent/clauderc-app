@@ -53,6 +53,10 @@ type Options struct {
 	// Command returns the argv that attaches to session id, normally
 	// {claude_path, "attach", id}.
 	Command func(id string) []string
+	// Terminal returns the device path of the terminal session id runs in,
+	// empty when unknown. The attach takes its size over: Claude Code lays a
+	// session out for the client that attached last, on the computer too.
+	Terminal func(id string) string
 	// Env is added to the agent's own environment, before TERM.
 	Env []string
 	// Quiet, ReadyTimeout and Linger default to the constants above.
@@ -126,7 +130,8 @@ func (p *Pool) Acquire(ctx context.Context, id string) (*Conn, error) {
 		p.entries[id] = e
 	}
 	var stale *Conn
-	if e.run == nil || !e.run.usable() {
+	reused := e.run != nil && e.run.usable()
+	if !reused {
 		if e.run != nil {
 			stale = e.run.conn
 		}
@@ -154,6 +159,11 @@ func (p *Pool) Acquire(ctx context.Context, id string) (*Conn, error) {
 	if r.err != nil {
 		p.Release(id)
 		return nil, r.err
+	}
+	if reused && p.opts.Terminal != nil {
+		// The attach outlives a stop and wake of the session, which then runs
+		// in another terminal; the old path may be some other window's by now.
+		r.conn.setTerminal(p.opts.Terminal(id))
 	}
 	return r.conn, nil
 }
@@ -229,9 +239,10 @@ type writeReq struct {
 
 // Conn is one attach process.
 type Conn struct {
-	cmd  *exec.Cmd
-	ptmx *os.File
-	done chan struct{}
+	cmd      *exec.Cmd
+	ptmx     *os.File
+	done     chan struct{}
+	terminal string // the session's own, under mu
 	// replies wakes the goroutine that answers cursor position queries.
 	replies chan struct{}
 
@@ -255,16 +266,27 @@ func childEnv(extra []string) []string {
 }
 
 func open(opts Options, id string) (*Conn, error) {
-	return start(opts.Command(id), "", opts.Env, opts.Quiet, opts.ReadyTimeout)
+	var terminal string
+	if opts.Terminal != nil {
+		terminal = opts.Terminal(id)
+	}
+	return start(opts.Command(id), "", terminal, opts.Env, opts.Quiet, opts.ReadyTimeout)
 }
 
-// start runs argv in dir (the agent's own when empty) in a new terminal
-// and waits until its output stays quiet for quiet, at most ready.
-func start(argv []string, dir string, env []string, quiet, ready time.Duration) (*Conn, error) {
+// start runs argv in dir (the agent's own when empty) in a new terminal, as
+// large as the session's when that is known, and waits until its output stays
+// quiet for quiet, at most ready.
+func start(argv []string, dir, terminal string, env []string, quiet, ready time.Duration) (*Conn, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = childEnv(env)
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: Rows, Cols: Cols})
+	rows, cols := terminalSize(terminal)
+	// 200x50 is what a session has before any client opened it, too wide for
+	// the phone's terminal view.
+	if rows == 0 || cols == 200 && rows == 50 {
+		rows, cols = Rows, Cols
+	}
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +298,8 @@ func start(argv []string, dir string, env []string, quiet, ready time.Duration) 
 		ops:      make(chan struct{}, 1),
 		writeSem: make(chan struct{}, 1),
 		writes:   make(chan writeReq),
-		screen:   NewScreen(Rows, Cols),
+		terminal: terminal,
+		screen:   NewScreen(rows, cols),
 		lastOut:  time.Now(),
 	}
 	go func() {
@@ -307,6 +330,7 @@ func (c *Conn) pump() {
 		if n > 0 {
 			chunk := buf[:n]
 			c.mu.Lock()
+			c.readRows()
 			c.screen.Write(chunk)
 			c.lastOut = time.Now()
 			c.mu.Unlock()
@@ -434,11 +458,22 @@ func (c *Conn) canWrite(cond func(View) bool) (bool, error) {
 	if c.screen.unreliable() {
 		return false, ErrUnreliableScreen
 	}
+	c.readRows()
 	if width, height := c.screen.size(); width < MinCols || height < MinRows {
 		return false, ErrScreenTooSmall
 	}
 	return cond == nil || cond(c.screen.currentView()), nil
 }
+
+func (c *Conn) setTerminal(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.terminal = path
+}
+
+// readRows tells the screen how high the session's terminal is now; c.mu
+// must be held.
+func (c *Conn) readRows() { c.screen.sessionRows, _ = terminalSize(c.terminal) }
 
 // writeLocked writes in chunks. A paste cut short is still ended with
 // pasteEnd so the input does not stay in paste mode.
@@ -562,9 +597,7 @@ func (c *Conn) sendStep(ctx context.Context, st Step, checkScreen bool, cond fun
 // Screen returns the current screen text without waiting for an
 // operation in progress.
 func (c *Conn) Screen() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.screen.Text()
+	return c.View().Text()
 }
 
 // View returns the current screen and cursor without waiting for an
@@ -572,6 +605,7 @@ func (c *Conn) Screen() string {
 func (c *Conn) View() View {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.readRows()
 	return c.screen.View()
 }
 
@@ -652,21 +686,15 @@ func (t *Term) Detached(d time.Duration) (*Term, context.CancelFunc) {
 
 // Screen returns text for automatic operations, or empty if unreliable.
 func (t *Term) Screen() string {
-	t.c.mu.Lock()
-	defer t.c.mu.Unlock()
-	t.c.screen.expireFrame(time.Now())
-	if t.c.screen.unreliable() {
+	v := t.View()
+	if v.Unreliable {
 		return ""
 	}
-	return t.c.screen.text()
+	return v.Text()
 }
 
 // View returns the current screen and cursor.
-func (t *Term) View() View {
-	t.c.mu.Lock()
-	defer t.c.mu.Unlock()
-	return t.c.screen.View()
-}
+func (t *Term) View() View { return t.c.View() }
 
 // WaitQuiet waits until no output arrived for quiet, at most max.
 func (t *Term) WaitQuiet(quiet, max time.Duration) { t.c.waitQuiet(t.ctx, quiet, max) }

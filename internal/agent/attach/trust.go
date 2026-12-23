@@ -31,7 +31,7 @@ const (
 // prompt is gone. Claude Code records the trust itself. ctx bounds the wait
 // for the prompt.
 func Trust(ctx context.Context, dir string, argv, env []string) error {
-	c, err := start(argv, dir, env, 0, 0)
+	c, err := start(argv, dir, "", env, 0, 0)
 	if err != nil {
 		return err
 	}
