@@ -37,6 +37,13 @@ func TestToolLine(t *testing.T) {
 		{"server - search (MCP)", true, true},
 		{"server - search (MCP) is prose", false, false},
 		{"Running 1 shell command…", true, true},
+		{"Thinking for 4s…", true, true},
+		{"Thinking for 9s, running 1 shell command…", true, true},
+		{"Thinking for 3s, reading 1 file…", true, true},
+		{"Thinking for 4s, searching for 1 pattern…", true, true},
+		{"Thinking for 28s, searching for 2 patterns, reading 1 file, running 1 shell command…", true, true},
+		{"Thought for 6s", true, true},
+		{"Thought for 1m 5s, ran 1 shell command", true, true},
 		{"running 1 shell command · 2s…", true, true},
 		{"Searching for 3 patterns, reading 1 file, running 1 shell command…", true, true},
 		{"Ran 1 shell command", true, true},
@@ -45,6 +52,11 @@ func TestToolLine(t *testing.T) {
 		{"Running 1 shell command is enough.", false, false},
 		{"Running 1 shell command is enough", false, false},
 		{"Running shell commands…", false, false},
+		{"Phase 2 changes", false, false},
+		{"All 42 tests passed", false, false},
+		{"Step 3 results", false, false},
+		{"Thinking for a while…", false, false},
+		{"Thought for 6s about it", false, false},
 	} {
 		for _, head := range []bool{true, false} {
 			want := c.continuation
