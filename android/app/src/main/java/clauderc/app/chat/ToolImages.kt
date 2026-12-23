@@ -96,7 +96,7 @@ fun ToolThumb(image: ToolImage, maxHeight: Dp, widthShare: Float, onOpen: OpenIm
         .testTag("toolThumb")
     if (image.thumb == null) {
         Column(modifier.then(tile).size(148.dp, 96.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Symbols.Image, contentDescription = null, tint = c.fg3, modifier = Modifier.padding(bottom = 4.dp).size(22.dp))
+            Icon(Symbols.Image, contentDescription = null, tint = c.faint, modifier = Modifier.padding(bottom = 4.dp).size(22.dp))
             Text("点开查看", fontSize = Clauderc.fontSizes.caption, color = c.fg2)
             Text(listOf(imageType(image.mediaType), byteSize(image.size)).joinToString(" · "), fontFamily = MonoFamily, fontSize = 10.5.sp, color = c.fg3)
         }

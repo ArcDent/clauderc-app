@@ -241,7 +241,6 @@ class TrustSheetTest {
                 if (open) {
                     val state by vm.state.collectAsState()
                     CreateSessionMorphPanel(
-                        machineName = "工作室 Mac mini",
                         state = state,
                         anchor = null,
                         onClose = { open = false },
@@ -265,7 +264,7 @@ class TrustSheetTest {
         try {
             compose.onNodeWithText("取消").performClick()
             compose.mainClock.advanceTimeBy(delayMillis)
-            assertEquals(delayMillis < 330, has("新建会话 · 工作室 Mac mini"))
+            assertEquals(delayMillis < 330, has("新建会话"))
             gate.complete(Unit)
             compose.waitUntil(5_000) { notices.isNotEmpty() }
             compose.mainClock.advanceTimeBy(60)

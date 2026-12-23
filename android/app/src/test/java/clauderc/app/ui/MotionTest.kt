@@ -52,6 +52,7 @@ import clauderc.app.sessions.CreateUiState
 import clauderc.app.testing.T0
 import clauderc.app.ui.theme.ClaudercMotion
 import clauderc.app.ui.theme.ClaudercTheme
+import clauderc.app.ui.theme.Motion
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -286,5 +287,16 @@ class MotionTest {
         compose.onNodeWithTag("timeline").assertDoesNotExist()
         compose.onNodeWithTag("changes").assertExists()
         assertEquals(statusX, x("tabUnderline"), 1f)
+    }
+
+    /** 浮墨's times as settled in round 26 (design/ui-mockup/demo.html); the other looks keep theirs. */
+    @Test fun inkTimesAreTheSettledOnes() {
+        val m = clauderc.app.ui.theme.InkMotion
+        assertEquals("fade, change in place, move, page", listOf(120, 180, 240, 280), listOf(m.durFade, m.durS, m.durM, m.durL))
+        assertEquals("panel open, shut, resize", listOf(380, 200, 240), listOf(Motion.INK_MORPH_OPEN_MS, Motion.INK_MORPH_CLOSE_MS, Motion.INK_MORPH_RESIZE_MS))
+        assertEquals("its body", listOf(60, 160), listOf(Motion.INK_MORPH_BODY_DELAY_MS, Motion.INK_MORPH_BODY_MS))
+        assertEquals("orb ring, brush, drawer", listOf(480, 300, 340), listOf(Motion.INK_ORB_RING_MS, Motion.INK_BRUSH_MS, Motion.INK_DRAWER_MS))
+        val other = clauderc.app.ui.theme.ClaudercMotion()
+        assertEquals(listOf(150, 150, 280, 350), listOf(other.durFade, other.durS, other.durM, other.durL))
     }
 }

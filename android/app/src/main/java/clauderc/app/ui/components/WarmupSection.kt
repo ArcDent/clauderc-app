@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -182,7 +183,7 @@ fun WarmupControls(
     var lastNote by remember { mutableStateOf(note) }
     if (note.isNotEmpty()) lastNote = note
     val noteColor by animateColorAsState(
-        targetValue = if (warmup.clash) c.accent else c.fg2,
+        targetValue = if (warmup.clash) c.action else c.fg2,
         animationSpec = if (animated) tween(m.durM) else snap(),
         label = "wuNoteColor",
     )
@@ -218,6 +219,7 @@ fun WarmupControls(
                 style = TextStyle(
                     fontSize = 13.sp,
                     lineHeight = 20.8.sp,
+                    fontWeight = if (warmup.clash && Clauderc.style == UiStyle.Ink) FontWeight.SemiBold else null,
                     color = noteColor,
                 ),
             )
@@ -246,7 +248,8 @@ private fun WarmupSwitchRow(
                 role = Role.Switch,
                 onValueChange = { onClick() },
             )
-            .padding(vertical = 10.dp)
+            .heightIn(min = if (Clauderc.style == UiStyle.Ink) 44.dp else 0.dp)
+            .padding(vertical = if (Clauderc.style == UiStyle.Ink) 4.dp else 10.dp)
             .testTag(tag),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

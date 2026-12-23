@@ -58,7 +58,8 @@ object Clauderc {
 /**
  * The colours of [style] in light or [dark].
  * - 印版 derives its entire monochrome print palette from [plateInk] on cotton paper.
- * - 浮墨 / 素卡 / 清玻 take an optional custom [accent] override (or keep their default accent when null).
+ * - 浮墨 / 素卡 / 清玻 take an optional custom [accent] override (or keep their default accent when null);
+ *   浮墨's number on it turns black when white is too weak.
  */
 fun palette(
     style: UiStyle,
@@ -72,7 +73,9 @@ fun palette(
         UiStyle.Tile -> if (dark) TileDarkColors else TileLightColors
         UiStyle.Ink -> if (dark) InkDarkColors else InkLightColors
     }
-    return if (accent == null) base else base.copy(accent = accent, onAccent = onAccent(accent), lane2 = accent)
+    if (accent == null) return base
+    if (style == UiStyle.Ink) return base.copy(accent = accent, onAccent = if (contrast(accent, Color.White) >= 3f) Color.White else Color(0xFF111111))
+    return base.copy(accent = accent, onAccent = onAccent(accent), lane2 = accent)
 }
 
 private fun platePalette(ink: PlateInk, dark: Boolean): ClaudercColors {
@@ -137,9 +140,10 @@ fun ClaudercTheme(
     content: @Composable () -> Unit,
 ) {
     val c = palette(style, darkTheme, accent, plateInk)
-    val sizes = ClaudercFontSizes()
+    val ink = style == UiStyle.Ink
+    val sizes = if (ink) InkFontSizes else ClaudercFontSizes()
     val spacing = ClaudercSpacing()
-    val base = if (darkTheme) darkColorScheme(primary = c.accent) else lightColorScheme(primary = c.accent)
+    val base = if (darkTheme) darkColorScheme(primary = c.action) else lightColorScheme(primary = c.action)
     val scheme = base.copy(
         onPrimary = c.onAccent, background = c.bg, onBackground = c.fg,
         surface = c.bg, onSurface = c.fg, onSurfaceVariant = c.fg2, surfaceContainerLow = c.sheet,
@@ -154,7 +158,7 @@ fun ClaudercTheme(
         LocalFontSizes provides sizes,
         LocalSpacing provides spacing,
         LocalRadii provides ClaudercRadii(),
-        LocalMotion provides ClaudercMotion(),
+        LocalMotion provides if (ink) InkMotion else ClaudercMotion(),
         LocalUiStyle provides style,
         LocalLook provides look(style, spacing),
         LocalPlateNav provides plateNav,

@@ -13,18 +13,29 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.lerp
+import clauderc.app.protocol.Session
+import clauderc.app.ui.components.OnlineDot
 import clauderc.app.ui.components.PlateSweep
 import clauderc.app.ui.components.plateSweepFill
 import clauderc.app.ui.components.plateHardShadow
@@ -97,6 +108,8 @@ import clauderc.app.ui.components.plateHatchedBar
 import clauderc.app.ui.components.rememberAnchorBox
 import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.components.glassPane
+import clauderc.app.ui.theme.InkMotion
+import clauderc.app.ui.theme.inkText
 import dev.chrisbanes.haze.HazeState
 import clauderc.app.ui.needsYou
 import clauderc.app.ui.theme.pressProgress
@@ -194,7 +207,7 @@ fun InkTopBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (showDot) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) c.ok else c.fg3))
+                    OnlineDot(online)
                 }
                 Text(
                     title,
@@ -238,7 +251,7 @@ fun InkTopBar(
                     Icon(
                         icon,
                         contentDescription = null,
-                        tint = if (rightEnabled) c.fg else c.fg3,
+                        tint = if (rightEnabled) c.fg else c.faint,
                         modifier = Modifier
                             .size(21.dp)
                             .graphicsLayer { rotationZ = spin.value },
@@ -252,8 +265,12 @@ fun InkTopBar(
 /**
  * 浮墨's signature push-aside drawer layout (demo.html `.phone.drawer-open .app`):
  * The drawer lives UNDERNEATH the main app. Opening shrinks the entire app (including the floating
- * nav bar) to 0.84x with 40dp corners and shifts it 292dp to the right; tapping the shrunk card
+ * nav bar) to 0.84x with 40dp corners and shifts it 290dp to the right; tapping the shrunk card
  * springs it smoothly back.
+ *
+ * Its first row searches the machine's sessions: the app goes all the way out, the drawer takes the whole
+ * width and the row turns into the search field in its place. Back first puts the keyboard away, then
+ * returns to the drawer as it was scrolled.
  */
 @Composable
 fun InkPushDrawerHost(
@@ -266,13 +283,28 @@ fun InkPushDrawerHost(
     onScanPairAt: (Rect?) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    sessions: List<Session> = emptyList(),
+    /** Opens a session found by searching; its page has to be in place at once, the app layer brings it in. */
+    onOpenSession: (Session) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val c = Clauderc.colors
     val density = LocalDensity.current
-    val p by animateFloatAsState(if (open) 1f else 0f, tween(340, easing = Motion.inkEase), label = "inkDrawer")
+    val p by animateFloatAsState(if (open) 1f else 0f, tween(Motion.INK_DRAWER_MS, easing = Motion.inkEase), label = "inkDrawer")
+    var finding by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val q by animateFloatAsState(if (finding) 1f else 0f, tween(if (open) InkMotion.durM else Motion.INK_DRAWER_MS, easing = Motion.inkEase), label = "inkFind")
+    val swap by animateFloatAsState(if (finding) 1f else 0f, tween(InkMotion.durFade, easing = Motion.inkEase), label = "inkFindSwap")
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    @OptIn(ExperimentalLayoutApi::class)
+    val typing = WindowInsets.isImeVisible
+    LaunchedEffect(open) { if (!open) finding = false }
+    LaunchedEffect(finding) { if (finding) focus.requestFocus() else focusManager.clearFocus() }
     val scanAnchor = rememberAnchorBox()
     BackHandler(enabled = open, onBack = onClose)
+    BackHandler(enabled = open && finding) { if (typing) keyboard?.hide() else finding = false }
 
     Box(modifier.fillMaxSize().background(c.bg)) {
         // Layer 1 (underneath): the directory drawer with bottom-left 56dp QR scan orb.
@@ -288,68 +320,106 @@ fun InkPushDrawerHost(
                     .navigationBarsPadding()
                     .testTag("inkDrawer"),
             ) {
-                Column(
-                    Modifier
-                        .width(286.dp)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 24.dp, bottom = 104.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
+                Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
                     Row(
                         Modifier.padding(start = 26.dp, end = 20.dp, bottom = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         BrandMark()
-                        Text("clauderc", fontSize = 25.sp, fontWeight = FontWeight.Medium, color = c.fg)
+                        Text("clauderc", fontSize = 24.sp, fontWeight = FontWeight.Medium, color = c.fg)
                     }
                     HorizontalDivider(Modifier.padding(start = 24.dp, bottom = 12.dp).width(248.dp), thickness = 1.dp, color = c.edge)
-                    DrawerRow(
-                        icon = Symbols.Forum,
-                        title = "全部目录",
-                        subtitle = "${machine?.name ?: "未配对"} · $totalSessions 个会话",
-                        selected = selectedDir == null,
-                        onClick = { at -> onSelectDir(null, at); onClose() },
-                    )
-                    if (dirs.isNotEmpty()) {
-                        Text(
-                            "目录",
-                            modifier = Modifier.padding(start = 28.dp, top = 12.dp, bottom = 6.dp),
-                            fontSize = 12.sp,
-                            color = c.fg3,
-                        )
-                        dirs.forEach { d ->
-                            val sub = buildString {
-                                append("${d.sessions.size} 个会话")
-                                d.currentBranch?.let { append(" · $it") }
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(52.dp), contentAlignment = Alignment.CenterStart) {
+                        if (swap < 1f) {
+                            Row(
+                                Modifier
+                                    .graphicsLayer { alpha = 1f - swap }
+                                    .width(270.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .listRowPress(PressRow.Panel, enabled = open && !finding) { query = ""; finding = true }
+                                    .padding(horizontal = 14.dp)
+                                    .testTag("inkDrawerFind"),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Symbols.Search, contentDescription = null, tint = c.fg2, modifier = Modifier.size(22.dp))
+                                Text("搜索会话", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg)
                             }
+                        }
+                        if (finding || swap > 0f) {
+                            SearchField(query, { query = it }, focus, Modifier.graphicsLayer { alpha = swap }.width(lerp(270.dp, maxWidth, q)).height(48.dp))
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
+                        val scroll = rememberScrollState()
+                        if (swap < 1f) Column(
+                            Modifier
+                                .graphicsLayer { alpha = 1f - swap }
+                                .width(286.dp)
+                                .fillMaxHeight()
+                                .verticalScroll(scroll)
+                                .padding(bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             DrawerRow(
-                                icon = Symbols.Folder,
-                                title = d.title,
-                                subtitle = sub,
-                                selected = selectedDir == d.cwd,
-                                onClick = { at -> onSelectDir(d.cwd, at); onClose() },
+                                icon = Symbols.Forum,
+                                title = "全部目录",
+                                subtitle = "${machine?.name ?: "未配对"} · $totalSessions 个会话",
+                                selected = selectedDir == null,
+                                onClick = { at -> if (!finding) { onSelectDir(null, at); onClose() } },
+                            )
+                            if (dirs.isNotEmpty()) {
+                                Text(
+                                    "目录",
+                                    modifier = Modifier.padding(start = 28.dp, top = 12.dp, bottom = 6.dp),
+                                    fontSize = 13.sp,
+                                    color = c.fg2,
+                                )
+                                dirs.forEach { d ->
+                                    val sub = buildString {
+                                        append("${d.sessions.size} 个会话")
+                                        d.currentBranch?.let { append(" · $it") }
+                                    }
+                                    DrawerRow(
+                                        icon = Symbols.Folder,
+                                        title = d.title,
+                                        subtitle = sub,
+                                        selected = selectedDir == d.cwd,
+                                        onClick = { at -> if (!finding) { onSelectDir(d.cwd, at); onClose() } },
+                                    )
+                                }
+                            }
+                        }
+                        if (finding || swap > 0f) {
+                            SearchHits(
+                                sessions, dirs, query,
+                                onOpen = { s -> if (finding) { onOpenSession(s); finding = false; onClose() } },
+                                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = swap },
                             )
                         }
                     }
                 }
-                val scanPress = remember { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 24.dp, bottom = 24.dp)
-                        .captureAnchor(scanAnchor)
-                        .pressShrink(scanPress, PressKind.Icon)
-                        .size(56.dp)
-                        .shadow(if (c.isDark) 0.dp else 10.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
-                        .inkSurface(c.float, c.edge, 28.dp)
-                        .clickable(scanPress, controlPress(PressKind.Icon), role = Role.Button) { onScanPairAt(scanAnchor.rect) }
-                        .semantics { contentDescription = "扫码配对" }
-                        .testTag("inkDrawerScanOrb"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Symbols.QrCodeScanner, contentDescription = null, tint = c.fg, modifier = Modifier.size(23.dp))
+                if (swap < 1f) {
+                    val scanPress = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 24.dp, bottom = 24.dp)
+                            .graphicsLayer { alpha = 1f - swap }
+                            .captureAnchor(scanAnchor)
+                            .pressShrink(scanPress, PressKind.Icon)
+                            .size(56.dp)
+                            .shadow(if (c.isDark) 0.dp else 10.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
+                            .inkSurface(c.float, c.edge, 28.dp)
+                            .clickable(scanPress, controlPress(PressKind.Icon), enabled = !finding, role = Role.Button) { onScanPairAt(scanAnchor.rect) }
+                            .semantics { contentDescription = "扫码配对" }
+                            .testTag("inkDrawerScanOrb"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Symbols.QrCodeScanner, contentDescription = null, tint = c.fg, modifier = Modifier.size(23.dp))
+                    }
                 }
             }
         }
@@ -362,7 +432,7 @@ fun InkPushDrawerHost(
                 .fillMaxSize()
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0f, 0.5f)
-                    translationX = with(density) { 290.dp.toPx() } * p
+                    translationX = lerp(with(density) { 290.dp.toPx() } * p, size.width, q)
                     val s = lerp(1f, 0.84f, p)
                     scaleX = s
                     scaleY = s
@@ -371,7 +441,8 @@ fun InkPushDrawerHost(
                     shadowElevation = with(density) { (28f * p).dp.toPx() }
                 }
                 .then(if (p > 0.01f) Modifier.border(1.dp, c.edge, shape) else Modifier)
-                .background(c.bg),
+                .background(c.bg)
+                .testTag("inkAppLayer"),
         ) {
             content()
             if (open) {
@@ -428,7 +499,7 @@ private fun DrawerRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = if (selected) c.accent else c.fg2, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = if (selected) c.action else c.fg2, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, fontSize = 13.sp, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -454,18 +525,18 @@ fun InkBrushTabs(
     val padPx = with(density) { 8.dp.toPx() }
     val targetLeft = active?.let { it.first - padPx } ?: 0f
     val targetWidth = active?.let { it.second + padPx * 2f } ?: 0f
-    val brushLeft by animateFloatAsState(targetLeft, tween(300, easing = Motion.inkGoo), label = "brushL")
-    val brushWidth by animateFloatAsState(targetWidth, tween(300, easing = Motion.inkGoo), label = "brushW")
+    val brushLeft by animateFloatAsState(targetLeft, tween(Motion.INK_BRUSH_MS, easing = Motion.inkGoo), label = "brushL")
+    val brushWidth by animateFloatAsState(targetWidth, tween(Motion.INK_BRUSH_MS, easing = Motion.inkGoo), label = "brushW")
 
     Box(
         modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp)
+            .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 14.dp)
             .drawBehind {
                 if (brushWidth > 1f) {
                     // Exact hand-painted SVG brush path from demo.html (viewBox 0 0 100 30) mapped to active label.
                     val bx = brushLeft
-                    val by = with(density) { 14.dp.toPx() }
+                    val by = with(density) { 18.dp.toPx() }
                     val bw = brushWidth
                     val bh = with(density) { 26.dp.toPx() }
                     fun sx(x: Float) = bx + (x / 100f) * bw
@@ -501,17 +572,13 @@ fun InkBrushTabs(
                         .pressShrink(press, PressKind.Segment)
                         .captureTapPoint(tap)
                         .clickable(press, indication = null, role = Role.Tab) { onSelect(idx, tap.take()) }
-                        .padding(vertical = 2.dp)
                         .testTag("brushTab:$idx"),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
                     Text(
                         text,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (on) c.fg else lerp(c.fg3, c.fg, hit),
-                        lineHeight = 36.sp,
+                        style = inkText(30.sp, 38.sp, if (on) c.fg else lerp(c.faint, c.fg, hit), FontWeight.Medium),
                     )
                     if (!badge.isNullOrEmpty()) {
                         Text(

@@ -354,10 +354,13 @@ class NavGuardsTest {
             style = UiStyle.Ink
             compose.waitForIdle()
             compose.onNodeWithTag("clearPendingStrip").assertDoesNotExist()
+            // The orb alone says that somebody waits, not the 会话 tab.
+            compose.onNodeWithTag("navDot", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("inkPendingOrb").assertIsDisplayed().performClick()
             compose.waitForIdle()
-            compose.onNodeWithText("待确认 · ", substring = true).assertExists()
-            compose.onNodeWithText("工作室 Mac mini").assertExists().performClick()
+            compose.onNodeWithText("等你").assertExists()
+            assertTrue(compose.onAllNodesWithText("工作室 Mac mini · 待确认", substring = true).fetchSemanticsNodes().isNotEmpty())
+            compose.onNodeWithTag("machineRow:m-1").assertExists().performClick()
             compose.waitForIdle()
 
             // Plate renders both Float and Dock cleanly with 3 tabs.

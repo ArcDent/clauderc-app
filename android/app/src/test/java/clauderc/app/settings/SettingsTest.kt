@@ -25,6 +25,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -206,16 +208,26 @@ class SettingsTest {
         compose.onAllNodes(hasText("动画")).assertCountEquals(0)
     }
 
-    @Test fun inkSettingsFitsAppearanceConnectionAndAboutOnFirstScreenWithMorphOverlays() {
+    @Test fun inkSettingsNamesTheAccentAndMorphsItsPanelsFromTheRows() {
         openSettings()
-        // First screen shows 外观 + 深浅色 + 点缀色 + 连接 + 关于 simultaneously without scrolling!
         compose.onNodeWithText("外观").assertIsDisplayed()
         compose.onNodeWithText("深浅色").assertIsDisplayed()
-        compose.onNodeWithText("点缀色").assertIsDisplayed()
-        compose.onNodeWithText("连接").assertIsDisplayed()
-        compose.onNodeWithText("中转服务器").assertIsDisplayed()
-        compose.onNodeWithText("配对新的目标机").assertIsDisplayed()
-        compose.onNodeWithText("关于").assertIsDisplayed()
+        // Three equal parts across the page, and ten colours in two lines of five.
+        val modes = listOf("跟随系统", "浅色", "深色").map { compose.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.width }
+        assertEquals(modes[0], modes[1], 1f)
+        assertEquals(modes[0], modes[2], 1f)
+        compose.onNodeWithTag("inkSwatches").performScrollTo()
+        compose.onAllNodes(swatches).assertCountEquals(10)
+        val lines = compose.onAllNodes(swatches).fetchSemanticsNodes().groupBy { it.boundsInRoot.top }
+        assertEquals(listOf(5, 5), lines.values.map { it.size })
+        compose.onNodeWithText(AccentChoice.Default.label).assertIsDisplayed()
+        compose.onNode(hasContentDescription(AccentChoice.Yellow.label)).performClick()
+        waitForSelection(hasContentDescription(AccentChoice.Yellow.label))
+        compose.onNodeWithText(AccentChoice.Yellow.label).assertIsDisplayed()
+
+        // At the end of the page every row stands clear of the bar at the bottom.
+        repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }
+        compose.waitForIdle()
 
         // Tapping 中转服务器 opens live relay status morph panel.
         compose.onNodeWithTag("settingsRelayRow").performClick()
@@ -241,7 +253,7 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("连接").performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("中转服务器") and hasText("未配对")).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("settingsPairRow").performScrollTo().performClick()
+        compose.onNodeWithTag("settingsPairRow").performClick()
         waitFor("扫描配对二维码")
         compose.onNodeWithText("扫描配对二维码").assertIsDisplayed()
     }

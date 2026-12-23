@@ -12,6 +12,7 @@ import clauderc.app.data.Fleet
 import clauderc.app.data.KeystoreCipher
 import clauderc.app.data.ProfileNameStore
 import clauderc.app.data.ThemeStore
+import clauderc.app.data.WaitRounds
 import clauderc.app.net.RelayAddress
 import clauderc.app.net.RelayConnection
 import clauderc.app.net.RelayHub
@@ -124,6 +125,7 @@ class AppContainer(context: Context) {
     val pairing: PairingApi = OkHttpPairingApi(http)
     val fleet = Fleet(connection, scope)
     val selection = Selection()
+    val waits = WaitRounds().also { it.follow(scope, fleet) }
     val chatCache = ChatCache()
 
     /** Where the picture viewer saves pictures: the phone's gallery. */

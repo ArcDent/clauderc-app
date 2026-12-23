@@ -53,7 +53,6 @@ import clauderc.app.ui.theme.PressIndication
 import clauderc.app.ui.components.glassPane
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
-import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.Symbols
 
 /** At most this many task rows show at once; more scroll inside the list. */
@@ -71,6 +70,7 @@ internal fun TaskBar(tasks: List<ChatTask>, modifier: Modifier = Modifier, inIsl
     val sp = Clauderc.spacing
     val ui = Clauderc.style
     val plate = ui == UiStyle.Plate
+    val m = Clauderc.motion
     var open by rememberSaveable { mutableStateOf(false) }
     val surface = if (inIsland) Modifier else Modifier.clip(RoundedCornerShape(20.dp)).glassPane(LocalGlassSource.current)
     val size = if (plate) 12.sp else Clauderc.fontSizes.label
@@ -82,8 +82,8 @@ internal fun TaskBar(tasks: List<ChatTask>, modifier: Modifier = Modifier, inIsl
     Column(modifier.fillMaxWidth().then(surface).testTag("taskBar")) {
         AnimatedVisibility(
             open,
-            enter = fadeIn(Motion.enter()) + expandVertically(Motion.enter(), expandFrom = Alignment.Bottom),
-            exit = fadeOut(Motion.exit()) + shrinkVertically(Motion.exit(), shrinkTowards = Alignment.Bottom),
+            enter = fadeIn(m.enter()) + expandVertically(m.enter(), expandFrom = Alignment.Bottom),
+            exit = fadeOut(m.exit()) + shrinkVertically(m.exit(), shrinkTowards = Alignment.Bottom),
         ) {
             Column(Modifier.heightIn(max = TaskRowHeight * TASK_ROWS + sp.sp2).verticalScroll(rememberScrollState()).padding(top = sp.sp2).testTag("taskList")) {
                 for (t in tasks) {
@@ -97,15 +97,15 @@ internal fun TaskBar(tasks: List<ChatTask>, modifier: Modifier = Modifier, inIsl
                         horizontalArrangement = Arrangement.spacedBy(sp.sp3),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TaskGlyph(t.status, if ((ui == UiStyle.Tile || ui == UiStyle.Ink) && t.status == TaskStatus.IN_PROGRESS) c.accent else tone)
-                        Text(t.subject, fontSize = size, fontFamily = family, fontWeight = weight, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TaskGlyph(t.status, if (ui == UiStyle.Tile && t.status == TaskStatus.IN_PROGRESS) c.accent else tone)
+                        Text(t.subject, fontSize = size, fontFamily = family, fontWeight = if (ui == UiStyle.Ink && t.status == TaskStatus.IN_PROGRESS) FontWeight.SemiBold else weight, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
         val press = remember { MutableInteractionSource() }
         // The chevron points up while folded, the list unfolding that way.
-        val turn by animateFloatAsState(if (open) 0f else 180f, Motion.enter(), label = "taskChevron")
+        val turn by animateFloatAsState(if (open) 0f else 180f, m.enter(), label = "taskChevron")
         Row(
             Modifier
                 .fillMaxWidth()
@@ -117,14 +117,14 @@ internal fun TaskBar(tasks: List<ChatTask>, modifier: Modifier = Modifier, inIsl
             horizontalArrangement = Arrangement.spacedBy(sp.sp3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TaskGlyph(if (all) TaskStatus.COMPLETED else head?.status ?: TaskStatus.PENDING, if (ui == UiStyle.Tile || ui == UiStyle.Ink) c.accent else c.fg)
+            TaskGlyph(if (all) TaskStatus.COMPLETED else head?.status ?: TaskStatus.PENDING, if (ui == UiStyle.Tile) c.accent else c.fg)
             Text(
                 if (all) "全部完成" else head?.subject.orEmpty(),
                 Modifier.weight(1f),
                 fontSize = size, fontFamily = family, fontWeight = weight, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text("$done/${tasks.size}", fontSize = size, fontFamily = family, fontWeight = weight, color = c.fg3, modifier = Modifier.testTag("taskCount"))
-            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp).rotate(turn))
+            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp).rotate(turn))
         }
     }
 }

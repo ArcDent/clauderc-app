@@ -7,6 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +49,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -54,11 +59,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
+import clauderc.app.ui.theme.InkMotion
 import clauderc.app.ui.theme.Motion
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Holds the last window-space bounds of a clickable trigger for 浮墨's morph-from-trigger overlays. */
 @Stable
@@ -81,6 +88,28 @@ fun Modifier.captureAnchor(box: AnchorBox): Modifier = onGloballyPositioned { co
 val LocalMorphClose = staticCompositionLocalOf<((after: (() -> Unit)?) -> Unit)?> { null }
 
 val LocalMorphConfirm = staticCompositionLocalOf<((action: () -> Unit) -> Unit)?> { null }
+
+/**
+ * Opens a page from a [MorphOverlay] without waiting for it to shrink: the panel goes away with the old
+ * page, and the new one coming in from the right wipes it off (demo.html `m.leave`). The page has to carry
+ * [pushEdge].
+ */
+val LocalMorphLeave = staticCompositionLocalOf<((open: () -> Unit) -> Unit)?> { null }
+
+/** The left edge, in the window, of the page last pushed in. */
+@Stable
+class PushEdge {
+    var x by mutableFloatStateOf(Float.POSITIVE_INFINITY)
+}
+
+internal val LocalPushEdge = staticCompositionLocalOf { PushEdge() }
+
+/** Tells a panel that opened this page how far the page has come. */
+@Composable
+fun Modifier.pushEdge(): Modifier {
+    val edge = LocalPushEdge.current
+    return onGloballyPositioned { if (it.isAttached) edge.x = it.positionInWindow().x }
+}
 
 /** True once the enclosing [MorphOverlay] has started closing. */
 internal val LocalMorphClosing = staticCompositionLocalOf<() -> Boolean> { { false } }
@@ -122,8 +151,8 @@ internal fun panelConfirm(): ((() -> Unit) -> Unit)? {
  * [anchor] with [Motion.inkGoo] overshoot into a 30dp floating panel while the body fades & rises
  * into place, and shrinks right back into [anchor] on dismiss.
  *
- * When [tall] is true the caller owns internal scrolling (such as a sticky header + scrollable diff +
- * pinned footer); otherwise the panel wraps [content] in a vertical scroll up to 82% viewport height.
+ * The panel grows to at most 80% of the screen. When [tall] is true the caller owns the scrolling inside
+ * (such as a sticky header, a scrolling diff and a pinned footer); otherwise [content] scrolls as a whole.
  */
 @Composable
 fun MorphOverlay(
@@ -147,8 +176,11 @@ fun MorphOverlay(
     val progress = remember { Animatable(0f) }
     val scrimAlpha = remember { Animatable(0f) }
     val bodyAlpha = remember { Animatable(0f) }
-    val bodyShift = remember { Animatable(if (fromTop) -10f else 10f) }
+    val bodyShift = remember { Animatable(if (fromTop) -8f else 8f) }
     var closing by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    val leaveAlpha = remember { Animatable(1f) }
+    val edge = LocalPushEdge.current
 
     var outerWindowBounds by remember { mutableStateOf(Rect.Zero) }
     val bleedDp = 12.dp
@@ -158,13 +190,11 @@ fun MorphOverlay(
     var opening by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(Unit) {
         opening = coroutineContext.job
-        launch { scrimAlpha.animateTo(1f, tween(240)) }
+        launch { scrimAlpha.animateTo(1f, tween(InkMotion.durS, easing = Motion.inkEase)) }
         launch { progress.animateTo(1f, tween(Motion.INK_MORPH_OPEN_MS, easing = Motion.inkGoo)) }
-        launch {
-            delay(95)
-            launch { bodyAlpha.animateTo(1f, tween(220, easing = Motion.inkEase)) }
-            launch { bodyShift.animateTo(0f, tween(280, easing = Motion.inkEase)) }
-        }
+        val body = tween<Float>(Motion.INK_MORPH_BODY_MS, Motion.INK_MORPH_BODY_DELAY_MS, Motion.inkEase)
+        launch { bodyAlpha.animateTo(1f, body) }
+        launch { bodyShift.animateTo(0f, body) }
     }
 
     val latestDismiss by rememberUpdatedState(onDismiss)
@@ -184,9 +214,8 @@ fun MorphOverlay(
                 latestClosing()
                 opening?.cancel()
                 scope.launch {
-                    launch { bodyAlpha.animateTo(0f, tween(110)) }
-                    launch { scrimAlpha.animateTo(0f, tween(220)) }
-                    delay(50)
+                    launch { bodyAlpha.animateTo(0f, tween(InkMotion.durFade, easing = Motion.inkEaseIn)) }
+                    launch { scrimAlpha.animateTo(0f, tween(InkMotion.durS, easing = Motion.inkEase)) }
                     progress.animateTo(0f, tween(Motion.INK_MORPH_CLOSE_MS, easing = Motion.inkEaseIn))
                     latestDismiss()
                     if (confirmed) finishConfirm() else after?.invoke()
@@ -195,15 +224,45 @@ fun MorphOverlay(
         }
     }
     val requestClose: ((() -> Unit)?) -> Unit = { beginClose(it, false) }
+    val leave: (() -> Unit) -> Unit = remember {
+        { open ->
+            if (!closing) {
+                closing = true
+                leaving = true
+                latestClosing()
+                opening?.cancel()
+                edge.x = Float.POSITIVE_INFINITY
+                open()
+                scope.launch {
+                    launch { leaveAlpha.animateTo(0f, tween(InkMotion.durFade, easing = Motion.inkEaseIn)) }
+                    // Until the page has covered everything, or turns round because the user went back.
+                    var nearest = Float.POSITIVE_INFINITY
+                    val covered = withTimeoutOrNull(LEAVE_LIMIT_MS) {
+                        snapshotFlow { edge.x }.first { x ->
+                            val back = x > nearest + 1f
+                            nearest = minOf(nearest, x)
+                            back || x <= 0.5f
+                        } <= 0.5f
+                    }
+                    if (covered != true) scrimAlpha.animateTo(0f, tween(InkMotion.durFade, easing = Motion.inkEaseIn))
+                    latestDismiss()
+                }
+            }
+        }
+    }
 
-    FullScreenDialog(dismissEnabled, requestClose) {
+    FullScreenDialog(dismissEnabled, requestClose, passThrough = leaving) {
         val notice = LocalAppNotice.current.takeIf { showAppNotice }
         val panel = remember { Any() }
         if (notice != null) DisposableEffect(notice, panel) {
             notice.panels.add(panel)
             onDispose { notice.panels.remove(panel) }
         }
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize().drawWithContent {
+                if (leaving) clipRect(right = edge.x.coerceIn(0f, size.width)) { this@drawWithContent.drawContent() } else drawContent()
+            },
+        ) {
             // Scrim behind the floating morph panel.
             Box(
                 Modifier
@@ -241,11 +300,17 @@ fun MorphOverlay(
                     .graphicsLayer {
                         clip = true
                         shape = clipShape
+                        if (leaving) {
+                            // The old page gives way by a quarter, and the panel with it.
+                            val width = size.width + 8.dp.toPx()
+                            translationX = -(width - edge.x.coerceIn(0f, width)) / 4
+                            alpha = leaveAlpha.value
+                        }
                     }
                     .padding(bleedDp)
                     .testTag(tag),
             ) {
-                val maxH = if (tall) screenHeightDp * 0.86f else screenHeightDp * 0.80f
+                val maxH = screenHeightDp * 0.80f
                 val cardShape = RoundedCornerShape(30.dp)
                 Column(
                     Modifier
@@ -279,6 +344,7 @@ fun MorphOverlay(
                         CompositionLocalProvider(
                             LocalOverlayActions provides true,
                             LocalMorphClose provides requestClose,
+                            LocalMorphLeave provides leave,
                             LocalMorphConfirm provides { beginClose(it, true) },
                             LocalMorphClosing provides { closing },
                         ) {
@@ -295,6 +361,9 @@ fun MorphOverlay(
         }
     }
 }
+
+/** Longest a leaving panel waits for its page to come in. */
+private const val LEAVE_LIMIT_MS = 1_000L
 
 /**
  * Custom [Shape] driving 浮墨's clip-path morph from [anchorInWindow] to the inset panel bounds

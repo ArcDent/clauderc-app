@@ -692,7 +692,7 @@ fun ImageViewer(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val m = Clauderc.motion
+    val m = Motion.base
     val density = LocalDensity.current
     val animOn = Motion.animationsEnabled()
     val latestAnimOn by rememberUpdatedState(animOn)
@@ -1037,7 +1037,7 @@ private fun ViewerSlide(
 @Composable
 private fun SaveButton(ready: Boolean, saving: Boolean, saved: Boolean, onSave: () -> Unit) {
     val c = Clauderc.colors
-    val m = Clauderc.motion
+    val m = Motion.base
     val tint by animateColorAsState(if (ready || saved) c.onCamera else c.onCamera.copy(alpha = 0.38f), tween(m.durS, easing = m.easeEmph), label = "save")
     val swap = remember { TickSwap(iconShown = !saving && !saved, ticked = saved) }
     val late = (m.durS * 0.5f).toInt()

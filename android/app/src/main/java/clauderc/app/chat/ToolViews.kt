@@ -1,5 +1,6 @@
 package clauderc.app.chat
 
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import clauderc.app.data.UiStyle
@@ -124,6 +125,9 @@ class Fold(expanded: Boolean) {
 
     private var job: Job? = null
 
+    /** The look's own times; both ways take as long as a change in place on 浮墨. */
+    internal var spec: FiniteAnimationSpec<Float> = Motion.enter()
+
     /** Row [i]'s opacity as it fades in after an opening. */
     fun rowAlpha(i: Int): Float = if (i in 0 until 40) Motion.rowIn(i, inClock) else 1f
 
@@ -172,7 +176,7 @@ class Fold(expanded: Boolean) {
         laidOut()
         if (anew) launch { rowsIn() }
         var last = h0
-        animate(0f, 1f, animationSpec = Motion.enter()) { p, _ ->
+        animate(0f, 1f, animationSpec = spec) { p, _ ->
             val h = h0 + (visible(scroll, natural.toFloat(), h0) - h0) * p
             shown = h
             alpha = a0 + (1f - a0) * p
@@ -193,7 +197,7 @@ class Fold(expanded: Boolean) {
         scroll.keepTop(from - h0)
         val a0 = alpha
         var last = from
-        animate(1f, 0f, animationSpec = Motion.enter()) { p, _ ->
+        animate(1f, 0f, animationSpec = spec) { p, _ ->
             val h = from * p
             shown = h
             alpha = a0 * p
@@ -229,7 +233,10 @@ class Fold(expanded: Boolean) {
 
 /** Every tool row starts folded (tool view A); what the user opened stays open when the row scrolls back into view. */
 @Composable
-fun rememberFold(key: String): Fold = rememberSaveable(key, saver = Fold.Saver) { Fold(false) }
+fun rememberFold(key: String): Fold {
+    val spec = if (Clauderc.style == UiStyle.Ink) Clauderc.motion.change<Float>() else Motion.enter()
+    return rememberSaveable(key, saver = Fold.Saver) { Fold(false) }.also { it.spec = spec }
+}
 
 /** Text color of a diff row: the git diff page's add and del. */
 fun patchTone(kind: RowKind, c: ClaudercColors): Color = when (kind) {

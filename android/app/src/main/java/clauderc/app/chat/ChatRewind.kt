@@ -64,6 +64,8 @@ import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.MenuItem
+import clauderc.app.ui.components.PillButton
+import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.TextTone
@@ -280,7 +282,8 @@ internal fun RewindSheet(
     val (rule, ruleWidth) = when (Clauderc.style) {
         UiStyle.Clear -> c.surface2 to 2.dp
         UiStyle.Plate -> c.fg to 2.dp
-        UiStyle.Tile, UiStyle.Ink -> c.accent to 3.dp
+        UiStyle.Tile -> c.accent to 3.dp
+        UiStyle.Ink -> c.fg to 3.dp
     }
     ClaudercSheet(onDismiss = onDismiss) {
         val close = LocalMorphClose.current
@@ -316,15 +319,24 @@ internal fun RewindSheet(
                 color = c.fg3,
             )
         }
-        Row(Modifier.fillMaxWidth().padding(start = sp.sp3, end = sp.sp3, top = sp.sp3), horizontalArrangement = Arrangement.End) {
-            TextAction("取消", onClick = { close?.invoke(null) ?: onDismiss() }, tone = TextTone.Quiet)
-            TextAction("回溯", onClick = {
-                if (!closing()) {
-                    val rewind = { onRewind(effectiveMode) }
-                    onConfirmed()
-                    if (confirm != null) confirm(rewind) else { onDismiss(); rewind() }
-                }
-            })
+        val cancel = { close?.invoke(null) ?: onDismiss() }
+        val go = {
+            if (!closing()) {
+                val rewind = { onRewind(effectiveMode) }
+                onConfirmed()
+                if (confirm != null) confirm(rewind) else { onDismiss(); rewind() }
+            }
+        }
+        if (Clauderc.style == UiStyle.Ink) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = sp.sp4), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton("取消", onClick = cancel, style = PillStyle.Tonal, modifier = Modifier.weight(1f))
+                PillButton("回溯", onClick = go, modifier = Modifier.weight(1.4f))
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(start = sp.sp3, end = sp.sp3, top = sp.sp3), horizontalArrangement = Arrangement.End) {
+                TextAction("取消", onClick = cancel, tone = TextTone.Quiet)
+                TextAction("回溯", onClick = go)
+            }
         }
     }
 }

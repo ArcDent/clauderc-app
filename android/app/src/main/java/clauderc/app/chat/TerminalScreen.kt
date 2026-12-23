@@ -1,6 +1,9 @@
 package clauderc.app.chat
 
 import clauderc.app.ui.components.CardCorner
+import clauderc.app.ui.components.InkPageBar
+import clauderc.app.ui.components.InkTitlePill
+import clauderc.app.ui.components.inkPillSurface
 import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.components.plateBox
 import clauderc.app.ui.components.tileSurface
@@ -115,7 +118,7 @@ fun TerminalScreen(state: TermUiState, onBack: () -> Unit, onKey: (String) -> Un
     val sp = Clauderc.spacing
     Box(Modifier.fillMaxSize().page()) {
         Column(Modifier.fillMaxSize()) {
-            AppBar(
+            if (Clauderc.style == UiStyle.Ink) InkPageBar(onBack) { InkTitlePill(state.session?.let(::display) ?: "终端", "终端".takeIf { state.session != null }, Modifier.inkPillSurface()) } else AppBar(
                 navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = onBack) },
                 title = {
                     BarTitle("终端") {
@@ -152,7 +155,7 @@ fun TerminalScreen(state: TermUiState, onBack: () -> Unit, onKey: (String) -> Un
                         horizontalArrangement = Arrangement.spacedBy(sp.sp2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Symbols.PowerSettingsNew, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
+                        Icon(Symbols.PowerSettingsNew, contentDescription = null, tint = c.faint, modifier = Modifier.size(16.dp))
                         Text(state.error ?: "会话已退出", fontSize = Clauderc.fontSizes.caption, color = c.fg3)
                     }
                 }

@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,11 +38,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import clauderc.app.protocol.UsageResponse
 import clauderc.app.sessions.ClearGlassTopBar
 import clauderc.app.sessions.TileMiniBar
+import clauderc.app.ui.components.WarmupUiState
+import clauderc.app.ui.theme.inkText
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
@@ -99,7 +107,6 @@ import clauderc.app.ui.components.TextTone
 import clauderc.app.ui.components.captureAnchor
 import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.inkMorphConfirm
-import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.components.rememberAnchorBox
 import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.components.topLine
@@ -167,6 +174,12 @@ fun SettingsScreen(
     onPairAt: ((Rect?) -> Unit)? = null,
     machine: Machine? = null,
     machines: List<Machine> = emptyList(),
+    usage: UsageResponse? = null,
+    warmup: WarmupUiState = WarmupUiState(),
+    onOpenUsage: () -> Unit = {},
+    onCloseUsage: () -> Unit = {},
+    onToggleWarmupWeekly: () -> Unit = {},
+    onToggleWarmupFiveHour: () -> Unit = {},
     updateState: UpdateState = UpdateState(),
     onCheckUpdate: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
@@ -316,18 +329,24 @@ fun SettingsScreen(
                 AboutMetaRow("协议", "v1 · WebSocket Relay", mono = true)
                 val onlineCount = machines.count { it.online }
                 AboutMetaRow("目标机", "${onlineCount} 台在线 / ${machines.size} 台已配对", mono = false)
+                if (ui == UiStyle.Ink) machines.filter { it.claudeVersion.isNotEmpty() }.forEach { AboutMetaRow(it.name, "Claude Code ${it.claudeVersion}", mono = true) }
             }
             Spacer(Modifier.height(Clauderc.spacing.sp3))
         }
         is SettingsOverlay.MachineStatus -> if (machine != null) {
+            DisposableEffect(machine.id) {
+                onOpenUsage()
+                onDispose { onCloseUsage() }
+            }
             InkStatusPanel(
                 machine = machine,
-                usage = null,
+                usage = usage,
                 profileCount = 0,
-                relays = relays,
                 anchor = o.anchor,
                 onDismiss = { overlay = null },
-                onOpenRelay = { overlay = SettingsOverlay.Relay(o.anchor) },
+                warmup = warmup,
+                onToggleWarmupWeekly = onToggleWarmupWeekly,
+                onToggleWarmupFiveHour = onToggleWarmupFiveHour,
             )
         }
         null -> Unit
@@ -348,7 +367,7 @@ private fun relaySummary(relays: List<RelayLink>): Pair<String?, String> {
 private fun AboutMetaRow(label: String, value: String, mono: Boolean) {
     val c = Clauderc.colors
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = Clauderc.fontSizes.label, color = c.fg3)
+        Text(label, if (Clauderc.style == UiStyle.Ink) Modifier.weight(1f).padding(end = 12.dp) else Modifier, fontSize = Clauderc.fontSizes.label, color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(value, fontSize = if (mono) Clauderc.fontSizes.monoSm else Clauderc.fontSizes.label, fontFamily = if (mono) MonoFamily else null, color = c.fg)
     }
 }
@@ -568,7 +587,7 @@ private fun RowScope.MiniStyleOption(
         }
         Text(
             style.label,
-            fontSize = 12.5.sp,
+            fontSize = if (Clauderc.style == UiStyle.Ink) 13.sp else 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) c.fg else c.fg2,
             maxLines = 1,
@@ -609,7 +628,7 @@ private fun TileSettingsRow(
             Text(trailing, fontSize = 13.5.sp, color = c.fg2)
         }
         if (chevron) {
-            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(19.dp))
+            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -802,7 +821,7 @@ private fun ClearSettingsRow(
             Text(trailing, fontSize = 14.sp, color = c.fg2)
         }
         if (chevron) {
-            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
+            Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -1141,10 +1160,9 @@ private fun PlateSettingsRow(
 }
 
 /**
- * 浮墨's compact single-screen settings (demo.html `.title` + `.sec` + `.blk`):
- * fits 外观 (4-col mini previews + single-row segmented mode pill + compact accent dots),
- * 连接 (live relay + pair + clear), and 关于 right on the first screen, with every action row
- * morphing its card straight from the tapped row.
+ * 浮墨's settings, one plain page without blocks (demo.html round 26): 外观 with the four previews, the mode
+ * across the whole width and ten colours in two lines of five, then 连接 and 关于. Every row that opens a
+ * panel grows it from itself.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1191,7 +1209,7 @@ private fun InkSettingsContent(
         ) {
             Icon(icon, contentDescription = null, tint = if (danger) c.danger else c.fg2, modifier = Modifier.size(20.dp))
             val label: @Composable (Modifier) -> Unit = { modifier ->
-                Text(title, modifier = modifier, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = if (danger) c.danger else c.fg)
+                Text(title, modifier = modifier, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = if (danger) c.danger else c.fg)
             }
             if (subtitle == null) label(Modifier.weight(1f)) else {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1210,75 +1228,33 @@ private fun InkSettingsContent(
                 .verticalScroll(rememberScrollState())
                 .padding(top = inkTopPad, bottom = bottomClearance),
         ) {
-            Text(
-                "设置",
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 0.dp, bottom = 2.dp),
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Medium,
-                color = c.fg,
-            )
+            Text("设置", Modifier.padding(horizontal = 24.dp), style = inkText(30.sp, 38.sp, c.fg, FontWeight.Medium))
 
-            InkSettingsSectionLabel("外观")
-            Column(
-                Modifier
-                    .padding(horizontal = 14.dp)
-                    .fillMaxWidth()
-                    .inkSurface(c.card, c.edge, 24.dp),
+            // No boxes: the sections stand apart by their titles and the space over them.
+            InkSettingsSectionLabel("外观", first = true)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // 4-column compact mini phone previews
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (style in UiStyle.entries) {
-                        MiniStyleOption(style, look.style == style, dark, cardAccent, look.plateInk, onStyle)
-                    }
+                for (style in UiStyle.entries) {
+                    MiniStyleOption(style, look.style == style, dark, cardAccent, look.plateInk, onStyle)
                 }
-                HorizontalDivider(thickness = 1.dp, color = c.edge)
-                // Single-row 深浅色 with right-aligned capsule segmented pill
-                FlowRow(
-                    Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Symbols.Contrast, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-                        Text("深浅色", fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = c.fg)
-                    }
-                    ModeSegmentRow(look.mode, onMode)
-                }
-                HorizontalDivider(thickness = 1.dp, color = c.edge)
-                // Compact 点缀色 swatches
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = settingsRowMinHeight()).padding(start = 18.dp, end = 16.dp, top = 8.dp, bottom = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Symbols.Palette, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-                    Text("点缀色", fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = c.fg)
-                    Spacer(Modifier.weight(1f))
-                    Text(look.accent.label, fontSize = 12.5.sp, color = c.fg3)
-                }
-                val choices = AccentChoice.entries.filter { it != AccentChoice.Wallpaper || wallpaperAvailable }
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(start = 50.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    choices.forEach { choice ->
-                        CompactSwatch(choice, choice == look.accent, dark, onAccent)
+            }
+            InkSettingLabel("深浅色")
+            ModeSegmentRow(look.mode, onMode, wide = true)
+            InkSettingLabel("点缀色", look.accent.label)
+            val choices = AccentChoice.entries.filter { it != AccentChoice.Wallpaper || wallpaperAvailable }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).selectableGroup().testTag("inkSwatches")) {
+                choices.chunked(5).forEach { line ->
+                    Row(Modifier.fillMaxWidth()) {
+                        line.forEach { choice -> Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) { InkSwatch(choice, choice == look.accent, dark, onAccent) } }
+                        repeat(5 - line.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
 
             InkSettingsSectionLabel("连接")
-            Column(
-                Modifier
-                    .padding(horizontal = 14.dp)
-                    .fillMaxWidth()
-                    .inkSurface(c.card, c.edge, 24.dp),
-            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                 val (relayHost, relayStateText) = relaySummary(relays)
                 SettingsRow(Symbols.Dns, "中转服务器", "settingsRelayRow", onOpenRelay,
                     subtitle = {
@@ -1286,7 +1262,7 @@ private fun InkSettingsContent(
                             Text(
                                 relayHost,
                                 fontFamily = MonoFamily,
-                                fontSize = 12.sp,
+                                fontSize = 13.sp,
                                 color = c.fg2,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1294,31 +1270,19 @@ private fun InkSettingsContent(
                         }
                     },
                 ) {
-                    Text(relayStateText, fontSize = 13.5.sp, color = if (relayStateText == "已连接") c.ok.takeIf { it != Color.Transparent } ?: c.fg2 else c.fg2)
+                    Text(relayStateText, fontSize = 14.sp, color = if (relayStateText == "已连接") c.ok.takeIf { it != Color.Transparent } ?: c.fg2 else c.fg2)
                 }
-
-                HorizontalDivider(thickness = 1.dp, color = c.edge)
                 SettingsRow(Symbols.QrCodeScanner, "配对新的目标机", "settingsPairRow", onPairAt) {
-                    Icon(Symbols.ChevronRight, contentDescription = null, tint = c.fg3, modifier = Modifier.size(18.dp))
+                    Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
                 }
-
-                if (relays.isNotEmpty()) {
-                    HorizontalDivider(thickness = 1.dp, color = c.edge)
-                    SettingsRow(Symbols.Delete, "清除全部配对", "settingsClearPairingsRow", onRequestClear, danger = true)
-                }
+                if (relays.isNotEmpty()) SettingsRow(Symbols.Delete, "清除全部配对", "settingsClearPairingsRow", onRequestClear, danger = true)
             }
 
             InkSettingsSectionLabel("关于")
-            Column(
-                Modifier
-                    .padding(horizontal = 14.dp)
-                    .fillMaxWidth()
-                    .inkSurface(c.card, c.edge, 24.dp),
-            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                 SettingsRow(Symbols.Description, "clauderc", "settingsAboutRow", onOpenAbout) {
                     Text(resolvedVersion, fontFamily = MonoFamily, fontSize = 13.sp, color = c.fg2)
                 }
-                HorizontalDivider(thickness = 1.dp, color = c.edge)
                 updateRow()
             }
         }
@@ -1339,28 +1303,76 @@ private fun InkSettingsContent(
 }
 
 @Composable
-private fun InkSettingsSectionLabel(text: String) {
+private fun InkSettingsSectionLabel(text: String, first: Boolean = false) {
     Text(
         text,
-        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 10.dp, bottom = 4.dp),
-        fontSize = 12.5.sp,
-        color = Clauderc.colors.fg3,
+        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = if (first) 8.dp else 28.dp, bottom = 6.dp),
+        fontSize = 13.sp,
+        color = Clauderc.colors.fg2,
     )
+}
+
+/** .set-l: one setting's name over its control, with what it stands at on the right. */
+@Composable
+private fun InkSettingLabel(text: String, value: String? = null) {
+    val c = Clauderc.colors
+    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp)) {
+        Text(text, Modifier.weight(1f).alignByBaseline(), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg)
+        if (value != null) Text(value, Modifier.alignByBaseline(), fontSize = 14.sp, color = c.fg2)
+    }
+}
+
+/** .sw: an accent colour, the picked one with a tick and a ring around it. */
+@Composable
+private fun InkSwatch(choice: AccentChoice, selected: Boolean, dark: Boolean, onPick: (AccentChoice, Offset) -> Unit) {
+    val color = accentColor(choice, dark) ?: palette(UiStyle.Ink, dark).accent
+    val ring = Clauderc.colors.fg
+    val m = Clauderc.motion
+    var center by remember { mutableStateOf(Offset.Zero) }
+    val press = remember { MutableInteractionSource() }
+    val on by animateFloatAsState(if (selected) 1f else 0f, tween(m.durFade, easing = m.easeEmph), label = "swatch")
+    val size by animateFloatAsState(if (selected) 1f else 0f, tween(m.durS, easing = m.easeSpring), label = "swatchSize")
+    Box(
+        Modifier
+            .size(38.dp)
+            .onGloballyPositioned { center = it.boundsInRoot().center }
+            .semantics { contentDescription = choice.label }
+            .pressShrink(press, PressKind.Swatch)
+            .selectable(selected, press, indication = null, role = Role.RadioButton) { onPick(choice, center) }
+            .drawBehind {
+                if (on > 0f) drawCircle(ring.copy(alpha = on), radius = (this.size.minDimension / 2 - 0.75.dp.toPx()) * (0.7f + 0.3f * size), style = Stroke(1.5.dp.toPx()))
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(30.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+            val tint = palette(UiStyle.Ink, dark, color).onAccent
+            if (choice == AccentChoice.Wallpaper && on < 1f) Icon(Symbols.Wallpaper, contentDescription = null, tint = tint.copy(alpha = 1f - on), modifier = Modifier.size(14.dp))
+            if (on > 0f) {
+                Icon(
+                    Symbols.Check, contentDescription = null, tint = tint,
+                    modifier = Modifier.size(18.dp).graphicsLayer { alpha = on; scaleX = 0.6f + 0.4f * size; scaleY = scaleX },
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun ModeSegmentRow(
     picked: ThemeMode,
     onPick: (ThemeMode, Offset) -> Unit,
+    /** As wide as the page, its three parts alike (浮墨). */
+    wide: Boolean = false,
 ) {
     val c = Clauderc.colors
     val ui = Clauderc.style
     val options = listOf(ThemeMode.System to "跟随系统", ThemeMode.Light to "浅色", ThemeMode.Dark to "深色")
     Row(
         Modifier
+            .then(if (wide) Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 44.dp).height(IntrinsicSize.Min) else Modifier)
             .clip(CircleShape)
             .background(c.surface2)
-            .padding(3.dp),
+            .padding(if (wide) 4.dp else 3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1380,6 +1392,7 @@ private fun ModeSegmentRow(
             }
             Box(
                 Modifier
+                    .then(if (wide) Modifier.weight(1f).fillMaxHeight() else Modifier)
                     .onGloballyPositioned { center = it.boundsInRoot().center }
                     .pressShrink(press, PressKind.Segment)
                     .clip(CircleShape)
@@ -1390,7 +1403,7 @@ private fun ModeSegmentRow(
             ) {
                 Text(
                     label,
-                    fontSize = 12.5.sp,
+                    fontSize = if (wide) 14.sp else 12.5.sp,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                     color = pillFg,
                     maxLines = 1,
@@ -1496,7 +1509,7 @@ private fun DrawScope.drawMini(style: UiStyle, p: ClaudercColors) {
             UiStyle.Plate -> drawRect(p.line, Offset(left, y + rowH - u), Size(width, u))
             UiStyle.Clear -> drawRect(p.line, Offset(left, y + rowH - u), Size(width, 0.8f * u))
         }
-        val dotColor = if (i == 0) p.accent else p.fg3
+        val dotColor = if (i == 0) p.accent else p.faint
         drawCircle(dotColor, 2.6f * u, Offset(left + 7 * u, y + rowH / 2))
         drawRoundRect(p.fg.copy(alpha = 0.45f), Offset(left + 14 * u, y + rowH / 2 - 2 * u), Size(width * 0.55f, 4 * u), CornerRadius(if (plate) 0f else 2 * u))
         y += rowH + 5 * u
