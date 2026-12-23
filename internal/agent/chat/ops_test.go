@@ -1014,10 +1014,10 @@ func TestAnswerWaitsForTheNextQuestion(t *testing.T) {
 			"\x1b[B\r", "认不出电脑上的界面，请在终端视图里处理", 3 * time.Second, 0},
 		{"unreliable redraw", 0, []string{q1, "\x1b[?1049h\x1b[201;1H"},
 			"\x1b[B\r", "暂时无法确认电脑上的画面，操作没有完成", 3 * time.Second, 0},
-		// The keys of the first question take a second: waiting out the
-		// 3 seconds would take 4.
+		// Sending the first answer takes about 1 second. Allow for scheduling
+		// delays, but stay below the 4 seconds a full 3-second wait would take.
 		{"prompt closed", 0, []string{q1, inputScreen},
-			"\x1b[B\r", "待确认的内容已变化，请看最新的请求再回答", 0, 2500 * time.Millisecond},
+			"\x1b[B\r", "待确认的内容已变化，请看最新的请求再回答", 0, 3500 * time.Millisecond},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

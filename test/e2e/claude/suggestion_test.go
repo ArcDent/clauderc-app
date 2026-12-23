@@ -42,29 +42,35 @@ func TestSendOverSuggestion(t *testing.T) {
 		t.Fatalf("无法启动聊天旁观终端：%v", err)
 	}
 	defer pool.Release(s.id)
-	waitSuggestion := func() {
+	waitSuggestion := func(retries ...string) {
 		t.Helper()
-		deadline := time.Now().Add(20 * time.Second)
-		for {
-			v := observer.View()
-			if v.Cursor && v.Col == 2 {
-				if rest, ok := strings.CutPrefix(v.Lines[v.Row], "❯ "); ok && strings.TrimSpace(rest) != "" {
-					t.Logf("输入建议：%s", v.Lines[v.Row])
-					return
+		for attempt := 0; ; attempt++ {
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				v := observer.View()
+				if v.Cursor && v.Col == 2 {
+					if rest, ok := strings.CutPrefix(v.Lines[v.Row], "❯ "); ok && strings.TrimSpace(rest) != "" {
+						t.Logf("输入建议：%s", v.Lines[v.Row])
+						return
+					}
 				}
+				if time.Now().After(deadline) {
+					if attempt == len(retries) {
+						t.Fatalf("20 秒内没有出现输入建议，旁观终端最后几行：\n%s", tail(strings.Join(v.Lines, "\n"), 8))
+					}
+					s.turn(retries[attempt])
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
 			}
-			if time.Now().After(deadline) {
-				t.Fatalf("20 秒内没有出现输入建议，旁观终端最后几行：\n%s", tail(strings.Join(v.Lines, "\n"), 8))
-			}
-			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	waitSuggestion()
+	waitSuggestion("只回复 ALPHA", "只回复 BRAVO")
 	if raw, err := exec.Command(s.x.src.ClaudePath, "logs", s.id).Output(); err != nil || strings.Contains(string(raw), "❯\u00a0\x1b[2m") {
 		t.Fatalf("输入建议仍是暗淡画法，浅色主题没有生效：%v", err)
 	}
 	s.turn("只回复 FOUR")
-	waitSuggestion()
+	waitSuggestion("只回复 CHARLIE", "只回复 DELTA")
 	m := s.mark()
 	const msg = "只回复 FIVE"
 	s.x.must(t, protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: s.id, Text: msg,

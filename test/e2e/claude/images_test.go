@@ -151,7 +151,7 @@ func TestImages(t *testing.T) {
 	sent := writePNG(t, filepath.Join(s.ws, "sent.png"), 640, 480, color.RGBA{30, 60, 220, 255})
 
 	m := s.mark()
-	s.send("请用 Read 工具读取 read.png，然后只回复图里的主要颜色")
+	s.send("请用 Read 工具读取 " + filepath.Join(s.ws, "read.png") + "，然后只回复图里的主要颜色")
 	id := s.toolUse("Read", "read.png", m, 120*time.Second)
 	s.allowUntilDone(id, 120*time.Second)
 	s.picture(id, read)
