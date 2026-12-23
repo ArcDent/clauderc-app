@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -448,14 +449,38 @@ func TestHalfInputFrame(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/complete=%t", op, complete), func(t *testing.T) {
 				t.Parallel()
 				draw := `cat "$d/2"`
+				var resume *os.File
 				if complete {
-					draw += `; sleep 0.3; cat "$d/1"`
+					gate := filepath.Join(t.TempDir(), "resume")
+					if err := syscall.Mkfifo(gate, 0600); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					resume, err = os.OpenFile(gate, os.O_RDWR, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { resume.Close() })
+					// Start the recovery delay only after the agent has observed the half frame.
+					draw += `; read -r ready < '` + gate + `'; sleep 0.3; cat "$d/1"`
 				}
-				f := newFixture(t, setup{status: "busy", state: "working", opts: keyScreens(t, inputScreen+workingFooter,
-					`"$(printf '\033')") cat "$d/1" ;; 1) `+draw+` ;; "$(printf '\003')") cat "$d/3" ;; "$(printf '\r')") printf '%s\n' '`+strings.TrimSpace(handbackUser("p2", "继续"))+`' >> "$FAKE_ATTACH_TRANSCRIPT" ;;`, handbackInput("原话"), strings.TrimSuffix(handbackInput("原话"), "\n────────"), inputScreen)})
+				f := newFixture(t, setup{status: "busy", state: "working", attachEnv: []string{"half="}, opts: keyScreens(t, inputScreen+workingFooter,
+					`"$(printf '\033')") cat "$d/1" ;; 1) if [ -z "$half" ]; then half=1; `+draw+`; fi ;; "$(printf '\003')") cat "$d/3" ;; "$(printf '\r')") printf '%s\n' '`+strings.TrimSpace(handbackUser("p2", "继续"))+`' >> "$FAKE_ATTACH_TRANSCRIPT" ;;`, handbackInput("原话"), strings.TrimSuffix(handbackInput("原话"), "\n────────"), inputScreen)})
 				p := f.offer(t, "p1", "原话")
 				f.openTerm(t, "term")
 				f.computerKey(t)
+				for end := time.Now().Add(3 * time.Second); ; {
+					e := f.nextEvent(t, protocol.EventTermScreen, time.Until(end))
+					screen := response[protocol.TermScreen](t, e.Body)
+					if screen.Lines[0] == "────────" && screen.Lines[1] == "❯\u00a0原话" && screen.Lines[2] == "" {
+						break
+					}
+				}
+				if complete {
+					if _, err := resume.WriteString("ready\n"); err != nil {
+						t.Fatal(err)
+					}
+				}
 				var r protocol.Envelope
 				if op == "send" {
 					r = f.call(t, "two", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "继续"})

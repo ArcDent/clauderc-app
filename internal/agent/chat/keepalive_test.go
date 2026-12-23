@@ -166,6 +166,7 @@ func TestKeepAliveWaitsForIdle(t *testing.T) {
 }
 
 func TestKeepAliveLeavesUserInputAndPanelsAlone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, env, want string
 		skip            protocol.KeepAliveSkip
@@ -203,6 +204,7 @@ func TestKeepAliveLeavesUserInputAndPanelsAlone(t *testing.T) {
 }
 
 func TestKeepAliveEnds(t *testing.T) {
+	t.Parallel()
 	for _, end := range []protocol.KeepAliveEnd{protocol.KeepAliveEndTimeUp, protocol.KeepAliveEndStopped, protocol.KeepAliveEndLimit} {
 		t.Run(string(end), func(t *testing.T) {
 			t.Parallel()
@@ -322,6 +324,7 @@ func TestKeepAliveCloseFailsWithoutEmptyInput(t *testing.T) {
 }
 
 func TestKeepAliveOffNeedsOnlyStoredEntry(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"stopped", "short", "no transcript", "not listed"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
@@ -404,6 +407,7 @@ func heldBtw(t *testing.T, unreliable bool) (*keepFixture, func()) {
 }
 
 func TestKeepAliveEditDuringAnswer(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []protocol.KeepAliveMode{protocol.KeepAlive3h, protocol.KeepAliveOff} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
@@ -438,6 +442,7 @@ func TestKeepAliveEditDuringAnswer(t *testing.T) {
 }
 
 func TestKeepAliveCloseWhileWaitingForAnswer(t *testing.T) {
+	t.Parallel()
 	for _, answer := range []bool{false, true} {
 		t.Run(fmt.Sprintf("answer=%t", answer), func(t *testing.T) {
 			t.Parallel()
@@ -468,6 +473,7 @@ func TestKeepAliveCloseWhileWaitingForAnswer(t *testing.T) {
 }
 
 func TestKeepAliveUsageIgnoresOldWindow(t *testing.T) {
+	t.Parallel()
 	future := requested.Add(5 * time.Hour)
 	past := requested.Add(55 * time.Minute)
 	for _, tc := range []struct {
@@ -491,6 +497,7 @@ func TestKeepAliveUsageIgnoresOldWindow(t *testing.T) {
 }
 
 func TestKeepAliveRepeatedSkipWaitsAMinute(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		env    string
 		reason protocol.KeepAliveSkip
@@ -574,6 +581,7 @@ func TestKeepAliveSmallerLeadAfterPaste(t *testing.T) {
 }
 
 func TestKeepAliveClearAfterRedraw(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{command, command + " 草稿"} {
 		t.Run(text, func(t *testing.T) {
 			t.Parallel()

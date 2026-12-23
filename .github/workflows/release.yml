@@ -1,15 +1,12 @@
-# Release: pushing a tag like v1.2.3 or v1.2.3-beta.1 runs the pre-commit
-# checks (check.yml) and, in parallel, builds everything each machine needs:
-#   relay server   multi-arch image on ghcr.io, plus relay binaries
-#   target machine npm packages @arcdent/clauderc*, plus agent binaries
-#   phone          APK, signed when the signing secrets are set
-# and once both pass, publishes them and attaches the files to a GitHub
-# Release. Caches come from check.yml runs on main; tag runs only read them.
-#
-# Repository secrets, all optional:
+# Tags like v1.2.3 or v1.2.3-beta.1 run checks and both builds in parallel.
+# The image and npm uploads can start together. GitHub Release waits for the
+# image, not for npm scans. Tag runs only read caches written on main.
+# npm trusted publishing uses GitHub's OIDC identity instead of NPM_TOKEN.
+#   npm uploads all five packages under candidate and verifies the downloads.
+#   npm-latest moves latest or next only after the image and all packages are ready.
+# Optional APK signing secrets:
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
 #   ANDROID_KEY_PASSWORD   sign a release APK; without them a debug APK ships
-#   NPM_TOKEN              publish to npm; without it npm is skipped
 name: 发布
 
 on:
@@ -24,25 +21,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: 检查
-    uses: ./.github/workflows/check.yml
-
-  build:
-    name: 构建
+  version:
+    name: 版本号
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.code }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v7
-
       - name: 从标签取版本号
         id: version
         run: |
           version=${GITHUB_REF_NAME#v}
-          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::标签 $GITHUB_REF_NAME 要是 v1.2.3 或 v1.2.3-beta.1 的形式，次版本号和修订号不超过 99"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}(-(alpha|beta|rc)\.[0-9]+)?$'; then
+            echo "::error::标签 $GITHUB_REF_NAME 要是 v1.2.3 或 v1.2.3-beta.1 的形式，次版本号和修订号不超过 99，预发布后缀只能是 -alpha、-beta 或 -rc 加一个点和数字"
             exit 1
           fi
           core=${version%%-*}
@@ -53,7 +45,7 @@ jobs:
             prerelease=false suffix=99
           else
             prerelease=true
-            suffix=$(printf '%s\n' "$version" | grep -Eo '[0-9]+$' || echo 0)
+            suffix=${version##*.}
             suffix=$(( 10#$suffix > 98 ? 98 : 10#$suffix ))
           fi
           code=$(( ((10#$major * 100 + 10#$minor) * 100 + 10#$patch) * 100 + suffix ))
@@ -64,15 +56,55 @@ jobs:
           } >>"$GITHUB_OUTPUT"
           echo "版本 $version，versionCode $code，预发布 $prerelease"
 
+  check:
+    name: 检查
+    uses: ./.github/workflows/check.yml
+
+  build-go:
+    name: 构建 Go 程序和 npm 包
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
-      - uses: ./.github/actions/android-setup
-
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+
+      - name: 构建 Go 程序
+        run: BUILD_PART=go scripts/build.sh "$VERSION"
+
+      - name: 打 npm 包
+        run: scripts/npm-pack.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries
+          path: |
+            dist/agent-*
+            dist/relay-*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+
+  build-apk:
+    name: 构建 APK
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/android-setup
 
       - name: 准备 APK 签名
         id: signing
@@ -102,32 +134,23 @@ jobs:
           } >.local/android-signing.properties
           echo "apk=release" >>"$GITHUB_OUTPUT"
 
-      - name: 构建二进制和 APK
+      - name: 构建 APK
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
           APK: ${{ steps.signing.outputs.apk }}
-          ORG_GRADLE_PROJECT_versionName: ${{ steps.version.outputs.version }}
-          ORG_GRADLE_PROJECT_versionCode: ${{ steps.version.outputs.code }}
-        run: scripts/ci-retry.sh scripts/build.sh "$VERSION"
-
-      - name: 打 npm 包
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: scripts/npm-pack.sh "$VERSION"
+          ORG_GRADLE_PROJECT_versionName: ${{ needs.version.outputs.version }}
+          ORG_GRADLE_PROJECT_versionCode: ${{ needs.version.outputs.code }}
+        run: BUILD_PART=apk scripts/ci-retry.sh scripts/build.sh "$VERSION"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dist
-          path: |
-            dist/agent-*
-            dist/relay-*
-            dist/*.apk
-            dist/npm/*.tgz
+          name: apk
+          path: dist/*.apk
           if-no-files-found: error
 
   image:
     name: 中转服务器镜像
-    needs: [check, build]
+    needs: [check, build-go, build-apk]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -137,7 +160,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: dist
+          name: binaries
           path: dist
 
       - name: 准备构建目录
@@ -181,7 +204,7 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [build, image]
+    needs: [version, image, build-go, build-apk]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -190,7 +213,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: dist
+          name: binaries
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk
           path: dist
 
       - name: 准备 Release 附件
@@ -205,78 +233,58 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: ../scripts/publish-release.sh "$TAG"
 
   npm:
     name: npm 包
-    needs: [build, image]
+    needs: [version, check, build-go, build-apk]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          registry-url: https://registry.npmjs.org
+
+      - run: npm --version
 
       - uses: actions/download-artifact@v8
         with:
-          name: dist
-          path: dist
+          name: npm
+          path: dist/npm
 
-      - name: 发布到 npm
-        timeout-minutes: 40
+      - name: 上传 npm 包并等待全部可安装
+        timeout-minutes: 70
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::warning::没有配置 NPM_TOKEN，跳过 npm 发布"
-            exit 0
-          fi
-          tag=latest
-          if [ "$PRERELEASE" = true ]; then tag=next; fi
-          # Platform packages first and the main package last, and each one
-          # must show on the registry as this very tarball before the next
-          # goes out: npm accepting an upload does not make it installable
-          # yet, and the main package is useless without its binary. A
-          # version already published with the same content is skipped,
-          # which makes a re-run safe; different content fails the job.
-          digest=$(mktemp)
-          for name in clauderc-darwin-arm64 clauderc-darwin-x64 clauderc-linux-arm64 clauderc-linux-x64 clauderc; do
-            tgz="dist/npm/arcdent-$name-$VERSION.tgz"
-            if ! openssl dgst -sha512 -binary -out "$digest" "$tgz"; then
-              echo "::error::读不到 $tgz"
-              exit 1
-            fi
-            want="sha512-$(openssl base64 -A -in "$digest")"
-            got=$(npm view "@arcdent/$name@$VERSION" dist.integrity 2>/dev/null) || got=
-            if [ -z "$got" ]; then
-              # The registry read cache can lag behind a publish for a few
-              # minutes, so on a re-run npm view may miss the version and the
-              # publish then fails with E403 (previously published) or E409
-              # (previously staged); the check below settles it.
-              if ! output=$(npm publish --access public --tag "$tag" "$tgz" 2>&1); then
-                printf '%s\n' "$output"
-                if ! printf '%s\n' "$output" | grep -Eq 'previously (published|staged) version'; then
-                  exit 1
-                fi
-              else
-                printf '%s\n' "$output"
-              fi
-              for pause in 0 30 60 90 120; do
-                sleep "$pause"
-                got=$(npm view "@arcdent/$name@$VERSION" dist.integrity 2>/dev/null) || got=
-                [ -n "$got" ] && break
-              done
-              if [ -z "$got" ]; then
-                echo "::error::@arcdent/$name@$VERSION 等了 5 分钟 registry 上仍查不到这个版本，稍后重跑"
-                exit 1
-              fi
-            fi
-            if [ "$got" != "$want" ]; then
-              echo "::error::@arcdent/$name@$VERSION 在 registry 上的内容和这次构建的包不一致：registry ${got}，本地 ${want}"
-              exit 1
-            fi
-            echo "@arcdent/$name@$VERSION 已在 registry 上，内容和这次构建一致"
-          done
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/publish-npm.sh publish "$VERSION" dist/npm
+
+  npm-latest:
+    name: npm 切换默认版本
+    needs: [version, npm, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: npm-latest
+      queue: max
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - run: npm --version
+
+      - name: 切换 npm 默认版本
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/publish-npm.sh promote "$VERSION"

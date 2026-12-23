@@ -3,6 +3,10 @@
   "version": "0.0.0-dev",
   "description": "用手机查看和操作 Claude Code 后台会话：装在电脑上的目标机程序",
   "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ArcDent/clauderc-app.git"
+  },
   "bin": {
     "clauderc": "bin/clauderc.js"
   },

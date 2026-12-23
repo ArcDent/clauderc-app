@@ -373,6 +373,7 @@ func TestRewindSeenOnTheScreen(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f := rewindFixture(t, setup{attachEnv: append([]string{fakeattach.RewindEnv(c.rows, rewindOptions)}, c.env...)})
 			f.ok(t, "c1", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: shortID})
 			f.openTerm(t, "c1")
@@ -694,6 +695,7 @@ func TestRewindIsNotFollowedOnTheScreen(t *testing.T) {
 }
 
 func TestRewindLabels341CaseInsensitive(t *testing.T) {
+	t.Parallel()
 	read := func(name string) string {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join("..", "attach", "testdata", name+"-341.txt"))
@@ -719,6 +721,7 @@ func TestRewindLabels341CaseInsensitive(t *testing.T) {
 		{"picked upper", "RESTORE CONVERSATION", protocol.RewindConversation, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			current := strings.Replace(list, "(current)", "(CURRENT)", 1)
 			selected := strings.Replace(strings.Replace(current, "❯ (CURRENT)", "  (CURRENT)", 1), "    "+row, "  ❯ "+row, 1)
 			choices := strings.Replace(options, "Restore conversation", c.label, 1)

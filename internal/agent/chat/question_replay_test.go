@@ -35,6 +35,7 @@ func replayAnswer(t *testing.T, input string, answers []protocol.Answer, frames 
 }
 
 func TestAnswerSingleMultiSelectReplay(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"337", "341"} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
@@ -99,6 +100,7 @@ func TestAnswerTwoSingleReplay341(t *testing.T) {
 }
 
 func TestAnswerUnrecognizedScreenSendsNoKeys(t *testing.T) {
+	t.Parallel()
 	single := questionFrame(t, "341-single")
 	for name, screen := range map[string]string{
 		"quoted hints":         "● 提示文字如下：\n  Ask · 水果\n  Submit\n  enter to confirm",
@@ -116,6 +118,7 @@ func TestAnswerUnrecognizedScreenSendsNoKeys(t *testing.T) {
 // The free-text checkbox stays selected after leaving its editor. Tabbed
 // questions need Up before Right; direct Submit is one Down from that row.
 func TestAnswerMultiSelectCustom341(t *testing.T) {
+	t.Parallel()
 	for _, direct := range []bool{false, true} {
 		name := "tabbed"
 		if direct {
@@ -209,6 +212,7 @@ func TestAnswerShortenedHeaders341(t *testing.T) {
 }
 
 func TestAnswerWrappedSummary341(t *testing.T) {
+	t.Parallel()
 	const apple, banana = "保留当前数据库里的所有历史记录", "继续支持旧版客户端的离线缓存"
 	labels := strings.NewReplacer("苹果", apple, "香蕉", banana)
 	frame := func(s string) string { return labels.Replace(questionFrame(t, "341-mixed"+s)) }
@@ -253,6 +257,7 @@ func TestAnswerWrappedCustom341(t *testing.T) {
 }
 
 func TestAnswerDescriptionWithPrompt341(t *testing.T) {
+	t.Parallel()
 	screen := "你喜欢哪种颜色？\n  ❯ 1. 红\n       ❯ npm test\n    2. 绿"
 	for _, tc := range []struct {
 		name, screen, keys string

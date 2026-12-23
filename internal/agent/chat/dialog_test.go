@@ -260,6 +260,7 @@ func TestUnknownDialogNeedsTwoScreens(t *testing.T) {
 }
 
 func TestAnswerUnknownDialogScreen(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, screen string
 		code         protocol.ErrorCode
@@ -292,6 +293,7 @@ func dialogAfterUp(t *testing.T, after string) func(*chat.Options) {
 }
 
 func TestAnswerDialogRechecksBeforeEnter(t *testing.T) {
+	t.Parallel()
 	for _, changed := range []bool{false, true} {
 		name := "cursor did not move"
 		cfg := setup{status: "waiting", state: "blocked", screen: mcpDialog(t)}
