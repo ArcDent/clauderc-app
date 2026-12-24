@@ -789,6 +789,7 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val dirFilter by container.selection.sessionDir.collectAsStateWithLifecycle()
+    val dirFolds by container.selection.sessionDirFolds.collectAsStateWithLifecycle()
     val inkTab by container.selection.sessionTab.collectAsStateWithLifecycle()
     val inkShell = LocalInkShell.current
     val snack = tabSnack(container.selection, vm.messages, MainTab.Sessions)
@@ -817,7 +818,9 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
         onDismissSwitch = vm::dismissSwitch,
         onPair = { rect -> inkShell.openPair(rect, true) },
         dirFilter = dirFilter,
-        onSelectDirFilter = { container.selection.sessionDir.value = it },
+        onSelectDirFilter = container.selection::pickSessionDir,
+        dirFolds = dirFolds,
+        onDirFold = container.selection::foldInDir,
         initialInkTab = inkTab,
         onInkTabChange = { container.selection.sessionTab.value = it },
         onOpenDrawer = inkShell.openDrawer,

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import clauderc.app.Selection
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.Subagent
 import clauderc.app.testing.machine
@@ -178,6 +180,40 @@ class ListHeadsTest {
         compose.onNodeWithText("官方").performClick()
         compose.onNodeWithText("one").assertIsDisplayed()
         compose.onNodeWithText("原会话").assertDoesNotExist()
+    }
+
+    @Test fun aTitleFoldedUnderAFilterStaysSoUntilAnotherDirectoryIsPicked() {
+        val selection = Selection()
+        selection.openSessionDir("/one")
+        var here by mutableStateOf(true)
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                if (here) SessionsScreen(SessionsUiState(machine("m", "电脑"), groups), {}, {}, {}, { _, _ -> }, {}, {},
+                    onToggleDir = { _, _ -> saves++ }, initialInkTab = InkListTab.All,
+                    dirFilter = selection.sessionDir.collectAsState().value, onSelectDirFilter = selection::pickSessionDir,
+                    dirFolds = selection.sessionDirFolds.collectAsState().value, onDirFold = selection::foldInDir)
+            }
+        }
+        fun leaveAndReturn() {
+            here = false
+            compose.waitForIdle()
+            here = true
+        }
+        compose.onNodeWithText("one").performClick()
+        compose.onNodeWithText("原会话").assertDoesNotExist()
+        leaveAndReturn()
+        compose.onNodeWithText("one").assertIsDisplayed()
+        compose.onNodeWithText("原会话").assertDoesNotExist()
+        compose.onNodeWithText("one").performClick()
+        leaveAndReturn()
+        compose.onNodeWithText("原会话").assertIsDisplayed()
+
+        compose.onNodeWithText("one").performClick()
+        selection.pickSessionDir("/two")
+        compose.onNodeWithText("另一条").assertIsDisplayed()
+        selection.pickSessionDir("/one")
+        compose.onNodeWithText("原会话").assertIsDisplayed()
+        assertEquals(0, saves)
     }
 
     @Test fun emptyActiveCountAndButtonFollowTheFilter() {

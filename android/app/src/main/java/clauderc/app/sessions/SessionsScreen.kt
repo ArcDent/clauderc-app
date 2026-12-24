@@ -215,6 +215,9 @@ fun SessionsScreen(
     onRetry: () -> Unit = {},
     dirFilter: String? = null,
     onSelectDirFilter: (String?) -> Unit = {},
+    /** Keys of the titles folded by hand while [dirFilter] is set; the caller keeps them until another directory is picked. */
+    dirFolds: Set<String> = emptySet(),
+    onDirFold: (key: String, folded: Boolean) -> Unit = { _, _ -> },
     initialInkTab: InkListTab = InkListTab.Active,
     /** 浮墨's 「活跃 / 全部」 changed; the caller keeps it so going back or switching tabs returns to it. */
     onInkTabChange: (InkListTab) -> Unit = {},
@@ -376,8 +379,10 @@ fun SessionsScreen(
                     val next = if (dirFilter == null) group.dirs else group.dirs.filter { it.cwd == dirFilter }
                     val dirs = key(id) { rememberHeld(contentIdentity, busy, next) { holdDirs(it, next) } }
                     if (dirFilter != null && dirs.isEmpty()) return@mapNotNull null
-                    val profile = folds.state("profile:$id", dirs.isEmpty() || dirFilter == null && group.collapsed)
-                    val items = dirs.map { dir -> folds.state("dir:$id:${dir.cwd}", dir.shown.isEmpty() || dirFilter == null && dir.collapsed) }
+                    fun fold(key: String, empty: Boolean, saved: Boolean) =
+                        folds.state(key, empty || if (dirFilter == null) saved else key in dirFolds)
+                    val profile = fold("profile:$id", dirs.isEmpty(), group.collapsed)
+                    val items = dirs.map { dir -> fold("dir:$id:${dir.cwd}", dir.shown.isEmpty(), dir.collapsed) }
                     ListSection(group, dirs, profile, items)
                 }
                 SideEffect { if (folds.running) folds.finishGone(sections.flatMapTo(HashSet()) { it.items + it.profile }) }
@@ -544,7 +549,7 @@ fun SessionsScreen(
                                             swipe.unlessOpen {
                                                 folds.toggle(profile, items)
                                                 // Toggle callbacks take the previous collapsed flag, even on a fast reversal.
-                                                if (dirFilter == null) onToggle(group.copy(collapsed = profile.open))
+                                                if (dirFilter == null) onToggle(group.copy(collapsed = profile.open)) else onDirFold(profile.key, !profile.open)
                                             }
                                         },
                                     )
@@ -566,7 +571,7 @@ fun SessionsScreen(
                                                 onToggle = {
                                                     swipe.unlessOpen {
                                                         folds.toggle(fold)
-                                                        if (dirFilter == null) onToggleDir(group, dir.copy(collapsed = fold.open))
+                                                        if (dirFilter == null) onToggleDir(group, dir.copy(collapsed = fold.open)) else onDirFold(fold.key, !fold.open)
                                                     }
                                                 },
                                                 onBranches = { rect ->

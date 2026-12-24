@@ -63,19 +63,29 @@ class Selection {
     val gitDirs = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Optional working directory filter set by 浮墨's left drawer; null shows all directories. */
     val sessionDir = MutableStateFlow<String?>(null)
+    /** The titles folded by hand while [sessionDir] is picked; the phone keeps only the folds made without one. */
+    val sessionDirFolds = MutableStateFlow<Set<String>>(emptySet())
     /** 浮墨's 「活跃 / 全部」 on the Sessions page: back from a chat or from another tab, it is as it was left. */
     val sessionTab = MutableStateFlow(InkListTab.Active)
 
     fun selectMachine(machineId: String) {
         if (this.machineId.value != machineId) {
             this.machineId.value = machineId
-            sessionDir.value = null
+            pickSessionDir(null)
         }
     }
 
+    /** Narrows 会话 to [dir], or shows every directory again. */
+    fun pickSessionDir(dir: String?) {
+        if (sessionDir.value != dir) sessionDirFolds.value = emptySet()
+        sessionDir.value = dir
+    }
+
+    fun foldInDir(key: String, folded: Boolean) = sessionDirFolds.update { if (folded) it + key else it - key }
+
     /** Picks a directory from 浮墨's drawer and switches to 会话 in one step; a specific directory lands on 「全部」. */
     fun openSessionDir(dir: String?) {
-        sessionDir.value = dir
+        pickSessionDir(dir)
         if (dir != null) sessionTab.value = InkListTab.All
         tab.value = MainTab.Sessions
     }
@@ -105,7 +115,7 @@ class Selection {
         val current = machineId.value
         if (current != null && machines != null && machines.none { it.id == current }) {
             machineId.value = null
-            sessionDir.value = null
+            pickSessionDir(null)
         }
         if (machineId.value == null && onMachineTab) {
             machines?.firstOrNull { it.online }?.id?.let { machineId.value = it }
