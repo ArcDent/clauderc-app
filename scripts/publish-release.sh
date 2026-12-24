@@ -140,9 +140,19 @@ for file do
 done
 
 if [[ "$is_draft" == true ]]; then
+  flags=(-F draft=false -F "prerelease=$PRERELEASE")
+  if [[ "$PRERELEASE" != true ]]; then
+    # An old tag may be run again after a newer release, which stays the latest.
+    versions=$(gh api "repos/$GH_REPO/releases" --paginate --slurp |
+      jq -er '[.[][] | select(.draft == false and .prerelease == false) | .tag_name] | join("\n")') || fail "无法列出 $GH_REPO 的 Release"
+    highest=$(printf '%s\n' "$tag" "$versions" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+    latest=true
+    if [[ "$highest" != "$tag" ]]; then latest=false; fi
+    flags+=(-f "make_latest=$latest")
+  fi
   confirm_draft
   echo "附件核对通过，公开 Release $tag"
-  gh api -X PATCH "repos/$GH_REPO/releases/$release_id" -F draft=false -F "prerelease=$PRERELEASE" >/dev/null ||
+  gh api -X PATCH "repos/$GH_REPO/releases/$release_id" "${flags[@]}" >/dev/null ||
     fail "无法公开 Release $tag"
 elif [[ "${#missing[@]}" -gt 0 ]]; then
   # Check every existing file before changing a published release.

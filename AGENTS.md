@@ -20,7 +20,7 @@ clauderc-app/
 ├── design/screenshots/     README 和 npm 页面的封面图，即 ./gradlew testDebugUnitTest -Pscreens 合成的 readme-cover*.png
 ├── test/e2e/               中转服务器、目标机、模拟手机一起跑的端到端测试，用假的 claude
 ├── test/e2e/claude/        对真实 Claude Code 的回归测试，带 e2e 构建标签，手动运行
-├── test/release/           用假的 gh、npm 检查发版脚本：附件的上传、核对和公开，npm 包的上传、等待和切换标签
+├── test/release/           用假的 gh、npm、curl 检查发版脚本：附件的上传、核对和公开，npm 包的上传、等待和切换标签，镜像标签的选择
 ├── npm/clauderc/           目标机 npm 主包的模板：package.json、node 启动脚本、npm 页面的说明
 ├── deploy/relay/           中转服务器镜像的 Dockerfile、拉镜像启动用的 compose.yaml 和容器启动脚本
 ├── .github/workflows/      check.yml：推 main 时跑提交前的检查并写缓存；release.yml：推 v* 标签时检查、构建，发布镜像、npm 包和 GitHub Release
@@ -29,12 +29,13 @@ clauderc-app/
 ├── scripts/build.sh        构建 8 个二进制和 APK，放进 dist/，默认 debug 版，APK=release 时出签名的正式版，BUILD_PART 可只构建其中一半
 ├── scripts/npm-pack.sh     打目标机的 npm 包，主包加 4 个平台包，放进 dist/npm/，不发布
 ├── scripts/publish-npm.sh  上传 5 个 npm 包并等到都能安装，再切换 latest 或 next 标签
+├── scripts/image-tags.sh   查镜像仓库里已有的版本，决定这次能不能占用 1.2 和 latest 标签
 ├── scripts/publish-release.sh 上传 GitHub Release 附件，核对齐全后公开草稿
 ├── scripts/deploy-relay.sh 经 ssh 把 compose.yaml 传到服务器，拉取发布好的镜像启动
 └── scripts/e2e-claude/     第 4 组的 Python 实测脚本和结果，已由 test/e2e/claude 取代
 ```
 
-Android 工程只有一个 `app` 模块，包名 `clauderc.app`，按页面分包：`pair`、`machines`、`sessions`、`chat`、`git`、`settings`，另有 `protocol`（对应 `internal/protocol`）、`net`（WebSocket 连接）、`data`（凭证、档位名、外观选择、目标机和会话状态）、`ui`（主题和通用组件）。
+Android 工程只有一个 `app` 模块，包名 `clauderc.app`，按页面分包：`pair`、`machines`、`sessions`、`chat`、`git`、`settings`，另有 `protocol`（对应 `internal/protocol`）、`net`（WebSocket 连接）、`data`（凭证、档位名、外观选择、目标机和会话状态）、`watch`（等你通知：后台连接、前台服务和系统通知）、`ui`（主题和通用组件）。
 
 ## 构建和运行
 
@@ -71,11 +72,11 @@ BUILD_PART=go scripts/build.sh       # 只构建 8 个二进制；BUILD_PART=apk
 
 推 `v1.2.3` 或 `v1.2.3-beta.1` 形式的标签，预发布后缀只能用 `alpha`、`beta`、`rc`。`.github/workflows/release.yml` 会调用 `check.yml` 跑下面「提交前必须通过的检查」，同时分两个任务构建 Go 程序和 APK，都通过才发布：
 
-- 中转服务器镜像推到 `ghcr.io/<仓库所有者>/clauderc-relay`，带 amd64 和 arm64，正式版另打 `1.2` 和 `latest` 标签
+- 中转服务器镜像推到 `ghcr.io/<仓库所有者>/clauderc-relay`，带 amd64 和 arm64，正式版另打 `1.2` 和 `latest` 标签；已有更高版本时不打，几个版本同时发时排队，所以重跑旧标签不会让它们倒退
 - 8 个二进制、APK、`compose.yaml` 和 `SHA256SUMS` 上传到同名的 GitHub Release，预发布版标成预发布
 - 5 个 npm 包和镜像同时发布，先挂在 `candidate` 标签下，都能安装、镜像也发好后才切到 `latest`，预发布版切到 `next`
 
-`scripts/publish-release.sh` 上传附件。新发版先建草稿，草稿重跑时重新上传本次构建的附件，核对齐全且摘要一致后才公开。已公开的 Release 重跑只补缺少的附件，发现任何同名附件内容不同时停止，不上传或删除任何附件。
+`scripts/publish-release.sh` 上传附件。新发版先建草稿，草稿重跑时重新上传本次构建的附件，核对齐全且摘要一致后才公开，已有更高正式版时不标成最新。已公开的 Release 重跑只补缺少的附件，发现任何同名附件内容不同时停止，不上传或删除任何附件。
 
 `scripts/publish-npm.sh` 发布 npm 包，分成两个任务：
 
