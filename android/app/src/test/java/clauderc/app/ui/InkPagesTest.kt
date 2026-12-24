@@ -26,9 +26,8 @@ import clauderc.app.chat.ChatActions
 import clauderc.app.chat.ChatUiState
 import clauderc.app.data.Appearance
 import clauderc.app.data.Fleet
-import clauderc.app.data.UiStyle
-import clauderc.app.git.CommitScreen
-import clauderc.app.git.DiffScreen
+import clauderc.app.git.CommitMorphPanel
+import clauderc.app.git.DiffMorphPanel
 import clauderc.app.git.GitActions
 import clauderc.app.git.GitScreen
 import clauderc.app.git.GitUiState
@@ -104,7 +103,7 @@ class InkPagesTest {
     private fun panel(): CreateSessionViewModel {
         val vm = CreateSessionViewModel("m-1", Fleet(relay, scope), relay, profileNames(tmp.root, storeScope))
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 val state by vm.state.collectAsState()
                 var created by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
                 androidx.compose.runtime.LaunchedEffect(vm) { vm.created.collect { created = it } }
@@ -199,7 +198,7 @@ class InkPagesTest {
     @Test fun aCommitsSubjectLeadsAndItsBranchSitsByTheHash() {
         val c = Commit("a1b2c3d4e5", emptyList(), "arcdent", Instant.now().minusSeconds(600), "修复断线后不重连", listOf(Ref("main", RefKind.Branch), Ref("v1.4.0", RefKind.Tag)))
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 GitScreen(GitUiState(dir = "/Users/me/github/clauderc-app", commits = listOf(c), status = GitStatusResponse(branch = "main")), GitActions())
             }
         }
@@ -215,9 +214,9 @@ class InkPagesTest {
 
     @Test fun aboutListsEachMachinesClaudeCode() {
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 SettingsScreen(
-                    Appearance(style = UiStyle.Ink), null, false, { _, _ -> }, { _, _ -> }, { _, _ -> }, versionName = "1.4.0",
+                    Appearance(), false, { _, _ -> }, { _, _ -> }, versionName = "1.4.0",
                     machines = listOf(machine("m-1", "工作室 Mac mini"), machine("m-2", "MacBook Pro", online = false).copy(claudeVersion = "2.1.356")),
                 )
             }
@@ -229,29 +228,39 @@ class InkPagesTest {
         compose.onNodeWithText("MacBook Pro").assertIsDisplayed()
     }
 
-    @Test fun theDeeperPagesNameThemselvesInThePillAndGoBackFromTheRoundButton() {
-        var page by mutableStateOf(0)
+    @Test fun theSubagentPageNamesItselfInThePillAndGoesBackFromTheRoundButton() {
         var backs = 0
-        val patch = "@@ -1,1 +1,2 @@\n-old\n+new\n+more"
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
-                when (page) {
-                    0 -> AgentScreen(ChatUiState(loading = false), AgentHeader("读一遍连接管理", "Explore"), ChatActions(onBack = { backs++ }))
-                    1 -> CommitScreen("a1b2c3d4e5", Loadable(), onBack = { backs++ }, onOpenFile = {}, dir = "/Users/me/github/clauderc-app")
-                    else -> DiffScreen("internal/relay/conn.go", "未暂存", Loadable(GitDiffResponse("conn.go", patch = patch)), onBack = { backs++ })
-                }
+            ClaudercTheme(darkTheme = true) {
+                AgentScreen(ChatUiState(loading = false), AgentHeader("读一遍连接管理", "Explore"), ChatActions(onBack = { backs++ }))
             }
         }
-        val middle = 195 * compose.density.density
-        for ((i, title) in listOf("读一遍连接管理 · Explore", "a1b2c3d · clauderc-app", "conn.go · 未暂存").withIndex()) {
-            page = i
-            compose.waitForIdle()
-            val pill = compose.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertEquals("$title in the middle", middle, pill.center.x, 12 * compose.density.density)
-            compose.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
-            assertEquals(i + 1, backs)
+        val pill = compose.onNodeWithText("读一遍连接管理 · Explore").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("the name in the middle", 195 * compose.density.density, pill.center.x, 12 * compose.density.density)
+        compose.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
+        assertEquals(1, backs)
+    }
+
+    @Test fun theCommitAndDiffPanelsNameWhatTheyShowAndClose() {
+        var diff by mutableStateOf(false)
+        var closed = 0
+        compose.setContent {
+            ClaudercTheme(darkTheme = true) {
+                if (diff) DiffMorphPanel("internal/relay/conn.go", "未暂存", Loadable(GitDiffResponse("conn.go", patch = "@@ -1,1 +1,2 @@\n-old\n+new\n+more")), anchor = null, onClose = { closed++ })
+                else CommitMorphPanel("/Users/me/github/clauderc-app", "a1b2c3d4e5", canGoBack = false, Loadable(), anchor = null, onBackParent = {}, onClose = { closed++ }, onOpenParent = {}, onOpenFileAt = { _, _ -> })
+            }
         }
+        compose.onNodeWithText("a1b2c3d · clauderc-app").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.waitForIdle()
+        assertEquals(1, closed)
+        diff = true
+        compose.onNodeWithText("conn.go").assertIsDisplayed()
+        compose.onNodeWithText("未暂存").assertIsDisplayed()
         compose.onNodeWithText("+2").assertIsDisplayed()
         compose.onNodeWithText("−1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.waitForIdle()
+        assertEquals(2, closed)
     }
 }

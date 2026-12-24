@@ -36,13 +36,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.ToolImage
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.Symbols
-import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressShrink
 import java.util.Base64
@@ -67,8 +65,7 @@ internal fun rememberThumb(image: ToolImage): ImageBitmap? {
 @Composable
 fun ToolThumb(image: ToolImage, maxHeight: Dp, widthShare: Float, onOpen: OpenImage, modifier: Modifier = Modifier, place: String = image.id) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
-    val corner = if (ui == UiStyle.Plate) 0.dp else 12.dp
+    val corner = 12.dp
     val cornerPx = with(LocalDensity.current) { corner.toPx() }
     val thumbSpots = LocalThumbSpots.current
     val spotSlot = remember { ThumbSpots.Slot() }
@@ -81,16 +78,16 @@ fun ToolThumb(image: ToolImage, maxHeight: Dp, widthShare: Float, onOpen: OpenIm
     }
     val shape = RoundedCornerShape(corner)
     val press = remember { MutableInteractionSource() }
-    val edge = if (Clauderc.look.cards) c.ink else c.line
+    val edge = c.line
     val hit = pressProgress(press, PressKind.ToolImage).value
     val bitmap = rememberThumb(image)
     val tile = Modifier
         .onPlaced { spotSlot.coords = it }
         .pressShrink(press, PressKind.ToolImage)
         .clip(shape)
-        .background(if (Clauderc.look.cards) c.panel else c.surface)
-        .border(if (Clauderc.look.cards) 1.5.dp else 1.dp, if (ui == UiStyle.Ink) lerp(edge, c.fg3, hit) else edge, shape)
-        .clickable(press, if (ui == UiStyle.Ink) null else controlPress(PressKind.ToolImage, fill = c.surface, corner = corner), role = Role.Button, onClickLabel = "查看 ${image.name ?: "图片"}") {
+        .background(c.surface)
+        .border(1.dp, lerp(edge, c.fg3, hit), shape)
+        .clickable(press, null, role = Role.Button, onClickLabel = "查看 ${image.name ?: "图片"}") {
             onOpen(Viewing(image, spotSlot.coords?.takeIf { it.isAttached }?.boundsInRoot(), place, fromRadiusPx = cornerPx, bitmap = bitmap))
         }
         .testTag("toolThumb")

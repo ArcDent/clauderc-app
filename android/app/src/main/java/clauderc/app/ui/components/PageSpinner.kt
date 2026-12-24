@@ -16,8 +16,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.Motion
 import kotlin.math.PI
@@ -35,11 +33,7 @@ import kotlin.math.sqrt
 fun PageSpinner(modifier: Modifier = Modifier, inPanel: Boolean = false) {
     val c = Clauderc.colors
     val label = modifier.semantics { contentDescription = "加载中" }.testTag("pageSpinner")
-    when (Clauderc.style) {
-        UiStyle.Ink -> BrushSpinner(label.size(if (inPanel) 36.dp else 44.dp), c.fg)
-        UiStyle.Plate -> CliSpinner(label, c.fg3, 24.sp)
-        else -> SpinningRing(label.size(26.dp), c.fg3, 2.25.dp)
-    }
+    BrushSpinner(label.size(if (inPanel) 36.dp else 44.dp), c.fg)
 }
 
 /** What [BrushSpinner] shows when the system's animations are off. */

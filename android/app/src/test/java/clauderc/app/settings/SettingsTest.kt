@@ -1,5 +1,16 @@
 package clauderc.app.settings
 
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.hasAnyAncestor
+import clauderc.app.ui.components.SnackState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import clauderc.app.protocol.SessionList
+import clauderc.app.sessions.groupSessions
+import clauderc.app.testing.machine
+import clauderc.app.testing.sampleSessions
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.collectAsState
@@ -11,8 +22,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
@@ -36,20 +45,13 @@ import clauderc.app.data.AccentChoice
 import clauderc.app.data.Appearance
 import clauderc.app.data.Credential
 import clauderc.app.data.CredentialStore
-import clauderc.app.data.PlateInk
-import clauderc.app.data.PlateNavStyle
 import clauderc.app.data.SecretCipher
-import clauderc.app.data.ThemeStore
 import clauderc.app.data.ThemeMode
-import clauderc.app.data.UiStyle
 import clauderc.app.net.RelayHub
 import clauderc.app.testing.FakeRelay
 import clauderc.app.testing.mount
 import clauderc.app.testing.recreateDuringClose
 import clauderc.app.ui.theme.ClaudercTheme
-import clauderc.app.ui.theme.PlateLightColors
-import clauderc.app.ui.theme.TileDarkColors
-import clauderc.app.ui.theme.TileLightColors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import clauderc.app.ui.theme.DarkColors
+import clauderc.app.ui.theme.LightColors
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -67,7 +71,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The 设置 tab in the real app: switches among all 4 styles, light/dark, accents, Plate ink/nav, animation, and connection/pairing. */
+/** The 设置 tab in the real app: light/dark, accents, animation, and connection/pairing. */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w390dp-h844dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -79,11 +83,8 @@ class SettingsTest {
 
     private fun resetLook() {
         runBlocking {
-            theme.setStyle(UiStyle.Ink)
             theme.setMode(ThemeMode.System)
             theme.setAccent(AccentChoice.Default)
-            theme.setPlateInk(PlateInk.Black)
-            theme.setPlateNav(PlateNavStyle.Float)
         }
     }
 
@@ -128,64 +129,33 @@ class SettingsTest {
         return px[0]
     }
 
-    @Test fun allStylesHaveThreeTabs() {
+    @Test fun settingsKeepTheThreeTabs() {
         compose.onAllNodes(tabs).assertCountEquals(3)
         openSettings()
-        for (style in UiStyle.entries) {
-            pick(style.label)
-            compose.onAllNodes(tabs).assertCountEquals(3)
-        }
+        compose.onAllNodes(tabs).assertCountEquals(3)
     }
 
-    @Test fun tileAndDarkRetintTheApp() {
+    @Test fun lightAndDarkRetintTheApp() {
         openSettings()
         compose.onNodeWithText("外观").assertIsDisplayed()
-        compose.onNodeWithText("浮墨").assertIsSelected()
+        compose.onNodeWithText("点缀色").assertIsDisplayed()
 
-        pick("素卡")
-        waitFor("主题色")
-        compose.waitUntil("素卡 light background", 5_000) { backgroundPixel() == TileLightColors.bg.toArgb() }
+        pick("浅色")
+        compose.waitUntil("light background", 5_000) { backgroundPixel() == LightColors.bg.toArgb() }
 
         pick("深色")
-        compose.waitUntil("素卡 dark background", 5_000) { backgroundPixel() == TileDarkColors.bg.toArgb() }
-    }
-
-    @Test fun plateShowsEightInksAndNavStyleToggleAndPersists() {
-        openSettings()
-        pick("印版")
-        waitFor("墨色")
-        compose.waitUntil("印版 light background", 5_000) { backgroundPixel() == PlateLightColors.bg.toArgb() }
-        compose.onNodeWithText("墨黑").assertIsSelected()
-        compose.onNodeWithText("群青").performScrollTo().performClick()
-        waitForSelection(hasText("群青"))
-        compose.onNodeWithText("底栏样式").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("贴底通栏").performScrollTo().performClick()
-        waitForSelection(hasText("贴底通栏"))
-        val saved = runBlocking { theme.appearance.first() }
-        assertEquals(UiStyle.Plate, saved.style)
-        assertEquals(PlateInk.Ultra, saved.plateInk)
-        assertEquals(PlateNavStyle.Dock, saved.plateNav)
-
-        compose.activityRule.scenario.recreate()
-        waitFor("墨色")
-        compose.onNodeWithText("印版").assertIsSelected()
-        compose.onNodeWithText("群青").performScrollTo().assertIsSelected()
-        compose.onNodeWithText("贴底通栏").performScrollTo().assertIsSelected()
+        compose.waitUntil("dark background", 5_000) { backgroundPixel() == DarkColors.bg.toArgb() }
     }
 
     @Config(sdk = [30])
     @Test fun noWallpaperAccentBeforeAndroid12() {
         openSettings()
-        pick("素卡")
-        waitFor("主题色")
         compose.onAllNodes(swatches).assertCountEquals(9)
         compose.onAllNodes(hasContentDescription("跟随壁纸")).assertCountEquals(0)
     }
 
     @Test fun wallpaperAccentFollowsTheSystemColours() {
         openSettings()
-        pick("素卡")
-        waitFor("主题色")
         compose.onAllNodes(swatches).assertCountEquals(10)
         compose.onNodeWithContentDescription("跟随壁纸").performClick()
         waitForSelection(hasContentDescription("跟随壁纸"))
@@ -260,8 +230,6 @@ class SettingsTest {
 
     @Test fun picksSurviveRecreatingTheActivity() {
         openSettings()
-        pick("素卡")
-        waitFor("主题色")
         pick("深色")
         compose.onNodeWithContentDescription("绿色").performClick()
         waitForSelection(hasContentDescription("绿色"))
@@ -269,7 +237,6 @@ class SettingsTest {
 
         compose.activityRule.scenario.recreate()
         waitFor("深浅色")
-        compose.onNodeWithText("素卡").assertIsSelected()
         compose.onNodeWithText("深色").assertIsSelected()
         compose.onNodeWithContentDescription("绿色").assertIsSelected()
     }
@@ -285,12 +252,10 @@ class ConnectionSettingsTest {
     @Test fun pairedRelayShowsConnectedAndClearAllAsksBeforeClearing() {
         var cleared = 0
         compose.setContent {
-            clauderc.app.ui.theme.ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            clauderc.app.ui.theme.ClaudercTheme(darkTheme = false) {
                 SettingsScreen(
-                    look = clauderc.app.data.Appearance(style = UiStyle.Ink),
-                    cardAccent = null,
+                    look = clauderc.app.data.Appearance(),
                     wallpaperAvailable = false,
-                    onStyle = { _, _ -> },
                     onMode = { _, _ -> },
                     onAccent = { _, _ -> },
                     relays = listOf(clauderc.app.net.RelayLink("wss://relay.example.com", "relay.example.com", clauderc.app.net.ConnectionState.Connected)),
@@ -308,64 +273,115 @@ class ConnectionSettingsTest {
         assertEquals(1, cleared)
     }
 
-    @Test fun clearingAllPairingsSurvivesImmediateRotationInEveryStyle() {
+    /** The pill's panel offers what the one on the 会话 tab does: with several profiles a list first, with one its name at once. */
+    @Test fun theMachinePanelRenamesTheProfiles() {
+        var names by mutableStateOf(mapOf("api.anthropic.com" to "官方"))
+        var list by mutableStateOf(sampleSessions)
+        var m by mutableStateOf(machine("m-1", "工作室 Mac mini"))
+        val saved = mutableListOf<Pair<String, String?>>()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                SettingsScreen(
+                    Appearance(), false, { _, _ -> }, { _, _ -> }, machine = m, groups = groupSessions(list, names),
+                    onRenameProfile = { id, name -> saved += id to name; names = names + (id to name!!) },
+                )
+            }
+        }
+        compose.onNodeWithTag("inkMachinePill").performClick()
+        compose.onNodeWithText("管理启动档位名").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("官方").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextReplacement("公司账号")
+        compose.onNodeWithText("保存").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<Pair<String, String?>>("api.anthropic.com" to "公司账号"), saved)
+        compose.onNodeWithTag("inkMachinePill").performClick()
+        compose.onNodeWithText("管理启动档位名").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("公司账号").assertIsDisplayed()
+
+        // Another machine takes over: the names shown were the old one's.
+        m = machine("m-2", "MacBook Pro")
+        compose.waitForIdle()
+        compose.onNodeWithText("公司账号").assertDoesNotExist()
+
+        // Nothing to rename: the panel does not offer it.
+        list = SessionList(emptyList(), emptyList())
+        compose.onNodeWithTag("inkMachinePill").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("inkStatusPanel").assertIsDisplayed()
+        compose.onNodeWithText("管理启动档位名").assertDoesNotExist()
+    }
+
+    /** What the machine panel's switches have to say shows over the panel, and on the page once that is shut. */
+    @Test fun theMachinePanelSaysWhatWentWrong() {
+        val snack = SnackState()
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) {
+                SettingsScreen(Appearance(), false, { _, _ -> }, { _, _ -> }, machine = machine("m-1", "工作室 Mac mini"), snack = snack)
+            }
+        }
+        snack.show("预热没存上")
+        compose.onNodeWithText("预热没存上").assertIsDisplayed()
+        compose.onNodeWithTag("inkMachinePill").performClick()
+        compose.waitForIdle()
+        snack.show("还在读取")
+        compose.onNode(hasText("还在读取") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+    }
+
+    @Test fun clearingAllPairingsSurvivesImmediateRotation() {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         val cipher = object : SecretCipher {
             override fun encrypt(plain: ByteArray) = plain
             override fun decrypt(sealed: ByteArray) = sealed
         }
         val credentials = CredentialStore(PreferenceDataStoreFactory.create(scope = scope, produceFile = { tmp.root.resolve("credentials.preferences_pb") }), cipher)
-        val theme = ThemeStore(PreferenceDataStoreFactory.create(scope = scope, produceFile = { tmp.root.resolve("theme.preferences_pb") }))
         val lines = java.util.concurrent.CopyOnWriteArrayList<FakeRelay>()
         val hub = RelayHub(scope) { FakeRelay().also { lines += it } }
         scope.launch { credentials.credentials.collect(hub::setCredentials) }
         try {
-            for (style in UiStyle.entries) {
-                val allowClear = CompletableDeferred<Unit>()
-                val clears = java.util.concurrent.atomic.AtomicInteger()
-                fun mount() = compose.mount {
-                    val links by hub.links.collectAsState()
-                    val look by theme.appearance.collectAsState(Appearance(style = style))
-                    ClaudercTheme(darkTheme = false, style = look.style) {
-                        SettingsScreen(
-                            look, null, false, { _, _ -> }, { _, _ -> }, { _, _ -> },
-                            relays = links,
-                            onClearAll = {
-                                scope.launch {
-                                    clears.incrementAndGet()
-                                    allowClear.await()
-                                    credentials.clear()
-                                }
-                            },
-                        )
-                    }
+            val allowClear = CompletableDeferred<Unit>()
+            val clears = java.util.concurrent.atomic.AtomicInteger()
+            fun mount() = compose.mount {
+                val links by hub.links.collectAsState()
+                ClaudercTheme(darkTheme = false) {
+                    SettingsScreen(
+                        Appearance(), false, { _, _ -> }, { _, _ -> },
+                        relays = links,
+                        onClearAll = {
+                            scope.launch {
+                                clears.incrementAndGet()
+                                allowClear.await()
+                                credentials.clear()
+                            }
+                        },
+                    )
                 }
-                runBlocking {
-                    theme.setStyle(style)
-                    credentials.add(Credential("wss://relay-a.example.com", "d-1", "t-1"))
-                    credentials.add(Credential("wss://relay-b.example.com", "d-2", "t-2"))
-                }
-                compose.waitUntil(5_000) { hub.links.value.size == 2 }
-                mount()
-                for (button in listOf("取消", "清除")) {
-                    compose.onNodeWithTag("settingsClearPairingsRow").performScrollTo().performClick()
-                    compose.onNodeWithText("清除全部配对？").assertIsDisplayed()
-                    compose.mainClock.autoAdvance = false
-                    compose.onNodeWithText(button).performClick()
-                    compose.recreateDuringClose()
-                    mount()
-                    if (button == "取消") {
-                        assertEquals("cancel keeps credentials in $style", 2, runBlocking { credentials.all().size })
-                        assertEquals(0, clears.get())
-                    }
-                }
-                allowClear.complete(Unit)
-                compose.waitUntil("both relays disconnected in $style", 5_000) { hub.links.value.isEmpty() }
-                assertEquals(0, runBlocking { credentials.all().size })
-                assertEquals(1, clears.get())
-                compose.waitUntil(5_000) { lines.takeLast(2).all { it.closed } }
-                assertEquals("style unchanged in $style", style, runBlocking { theme.appearance.first().style })
             }
+            runBlocking {
+                credentials.add(Credential("wss://relay-a.example.com", "d-1", "t-1"))
+                credentials.add(Credential("wss://relay-b.example.com", "d-2", "t-2"))
+            }
+            compose.waitUntil(5_000) { hub.links.value.size == 2 }
+            mount()
+            for (button in listOf("取消", "清除")) {
+                compose.onNodeWithTag("settingsClearPairingsRow").performScrollTo().performClick()
+                compose.onNodeWithText("清除全部配对？").assertIsDisplayed()
+                compose.mainClock.autoAdvance = false
+                compose.onNodeWithText(button).performClick()
+                compose.recreateDuringClose()
+                mount()
+                if (button == "取消") {
+                    assertEquals("cancel keeps credentials", 2, runBlocking { credentials.all().size })
+                    assertEquals(0, clears.get())
+                }
+            }
+            allowClear.complete(Unit)
+            compose.waitUntil("both relays disconnected", 5_000) { hub.links.value.isEmpty() }
+            assertEquals(0, runBlocking { credentials.all().size })
+            assertEquals(1, clears.get())
+            compose.waitUntil(5_000) { lines.takeLast(2).all { it.closed } }
         } finally {
             compose.mainClock.autoAdvance = true
             scope.cancel()

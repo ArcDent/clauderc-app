@@ -1,5 +1,8 @@
 package clauderc.app.sessions
 
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
@@ -16,17 +19,13 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.Fleet
-import clauderc.app.data.UiStyle
-import clauderc.app.machines.PendingEntry
 import clauderc.app.net.RemoteException
 import clauderc.app.protocol.DirsRecentResponse
 import clauderc.app.protocol.ErrorCode
@@ -92,9 +91,10 @@ class ListScreensTest {
         // Round 7: one 「+」 in the bar; the profile is picked on the form, so no group header has one.
         compose.onNodeWithContentDescription("新建会话").assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithContentDescription("档位新建会话", substring = true).fetchSemanticsNodes().size)
-        compose.onNodeWithTag("sessionList").performScrollToNode(hasText("读不到启动参数"))
+        compose.onNodeWithTag("sessionList").performScrollToNode(hasText("其他"))
         compose.onNodeWithText("没有会话").assertIsDisplayed()
-        compose.onNodeWithText("读不到启动参数").assertIsDisplayed()
+        compose.onNodeWithText("其他").assertIsDisplayed()
+        compose.onNodeWithText("读不到启动参数").assertDoesNotExist()
     }
 
     @Test fun pullingDownRefreshes() {
@@ -120,7 +120,7 @@ class ListScreensTest {
 
     /** The row's second line is the state and Claude Code's one-line progress; the context moved up beside the time. */
     @Test fun rowsShowStateAndProgress() {
-        var accent = Color.Unspecified
+        var strong = Color.Unspecified
         val list = SessionList(
             sessions = listOf(
                 session("s-ask", "collector 切换", SessionState.Idle, "default", minutesAgo = 3, context = SessionContext(370_000, 1_000_000))
@@ -132,7 +132,7 @@ class ListScreensTest {
         )
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                accent = Clauderc.colors.action
+                strong = Clauderc.colors.fg
                 SessionsScreen(
                     state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
@@ -142,13 +142,11 @@ class ListScreensTest {
         }
         // A third of the context is nothing to write about; from half on it is.
         compose.onNodeWithText("37%").assertDoesNotExist()
-        val ask = compose.onNodeWithText("等你回复 · 是否现在开始 collector 和 feed 切换？").assertIsDisplayed()
-        // The clickable row merges its texts: the name, the time and this line.
-        val text = ask.fetchSemanticsNode().config[SemanticsProperties.Text].first { it.text.startsWith("等你回复") }
-        val word = text.spanStyles.single { it.start == 0 }
-        assertEquals("等你回复", text.text.substring(word.start, word.end))
-        assertEquals(accent, word.item.color)
-        compose.onNodeWithText("工作中 · 正在查 22:04 订阅更新改了什么").assertIsDisplayed()
+        compose.onNode(hasText("是否现在开始 collector 和 feed 切换？") and hasText("等你回复")).assertIsDisplayed()
+        val word = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("等你回复", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(word)
+        assertEquals(strong, word.single().layoutInput.style.color)
+        compose.onNode(hasText("正在查 22:04 订阅更新改了什么") and hasText("工作中")).assertIsDisplayed()
         // Without progress the line is the state alone.
         compose.onNodeWithTag("sessionList").performScrollToNode(hasText("已完成"))
         compose.onNodeWithText("已完成").assertIsDisplayed()
@@ -166,8 +164,8 @@ class ListScreensTest {
         val picked = mutableListOf<String>()
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                CreateSessionScreen(
-                    state = CreateUiState(
+                CreateSessionMorphPanel(
+                    anchor = null, state = CreateUiState(
                         dir = "/Users/me/github/clauderc-ap",
                         recent = listOf("/Users/me/github/infra", "/Users/me/notes"),
                         presets = presetOptions(sampleSessions, emptyMap()),
@@ -183,7 +181,8 @@ class ListScreensTest {
         compose.onNodeWithText("目标机上没有这个目录").assertIsDisplayed()
         // The profile is picked on the form now; nothing says which profile's flags it copies.
         assertEquals(0, compose.onAllNodes(hasText("启动参数", substring = true)).fetchSemanticsNodes().size)
-        compose.onNodeWithText("~/notes").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("~/notes").performScrollTo().performClick()
         assertEquals(listOf("/Users/me/notes"), picked)
     }
 
@@ -191,13 +190,14 @@ class ListScreensTest {
         var state by mutableStateOf(CreateUiState(dir = "/Users/me/notes", presets = presetOptions(sampleSessions, emptyMap())))
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                CreateSessionScreen(
-                    state, onClose = {}, onSubmit = {}, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
+                CreateSessionMorphPanel(
+                    state, anchor = null, onClose = {}, onSubmit = {}, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
                     onPreset = { state = state.copy(preset = it) }, onToggleKey = { state = state.copy(keyShown = !state.keyShown) },
                 )
             }
         }
-        for (t in listOf("默认", "api.anthropic.com", "anyrouter.top", "自己填", "账户登录")) compose.onNodeWithText(t).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("createRow:Preset").performClick()
+        for (t in listOf("默认", "api.anthropic.com", "anyrouter.top", "自己填", "账户登录")) compose.onNode(hasText(t) and hasAnyAncestor(hasTestTag("presets"))).performScrollTo().assertIsDisplayed()
         assertEquals("「其他」 cannot start sessions", 0, compose.onAllNodes(hasText("其他")).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodes(hasText("接口地址")).fetchSemanticsNodes().size)
         compose.onNodeWithText("自己填").performScrollTo().performClick()
@@ -211,8 +211,8 @@ class ListScreensTest {
     @Test fun createButtonIsDisabledWithoutADirectory() {
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                CreateSessionScreen(
-                    state = CreateUiState(),
+                CreateSessionMorphPanel(
+                    anchor = null, state = CreateUiState(),
                     onClose = {}, onSubmit = {}, onDir = {}, onShowAllDirs = {}, onName = {}, onPrompt = {},
                 )
             }
@@ -286,8 +286,8 @@ class ListScreensTest {
             compose.setContent {
                 ClaudercTheme(darkTheme = false) {
                     val state by vm.state.collectAsState()
-                    CreateSessionScreen(
-                        state, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+                    CreateSessionMorphPanel(
+                        state, null, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
                         onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
                     )
                 }
@@ -398,7 +398,7 @@ class ListScreensTest {
         assertEquals(1, retried)
     }
 
-    @Test fun pendingDotIgnoresOfflineMachinesAndUnpairedRelays() {
+    @Test fun pendingOrbIgnoresOfflineMachinesAndUnpairedRelays() {
         val work = clauderc.app.data.Credential("wss://relay.example.com", "d-1", "t-1")
         val home = clauderc.app.data.Credential("wss://home.example.net", "d-2", "t-2")
         val a = FakeRelay().apply {
@@ -417,27 +417,29 @@ class ListScreensTest {
             val selection = clauderc.app.Selection()
             hub.setCredentials(listOf(work, home))
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                ClaudercTheme(darkTheme = false) {
                     clauderc.app.HomeNavBarContent(selection, fleet, visible = true)
                 }
             }
+            fun assertNobodyWaits() = compose.onNodeWithTag("inkPendingOrb").assert(hasContentDescription("换目标机"))
+            fun assertSomebodyWaits() = compose.onNodeWithTag("inkPendingOrb").assert(hasContentDescription("个会话在等你", substring = true))
             compose.waitForIdle()
-            compose.onNodeWithTag("navDot", useUnmergedTree = true).assertExists()
+            assertSomebodyWaits()
 
-            // Machine with pending sessions goes offline: dot turns off.
+            // Machine with pending sessions goes offline: the orb goes quiet.
             a.event(Method.MACHINE_STATUS, null, clauderc.app.protocol.Machine.serializer(), machine("m-1", "工作室 Mac mini", online = false))
             compose.waitForIdle()
-            compose.onNodeWithTag("navDot", useUnmergedTree = true).assertDoesNotExist()
+            assertNobodyWaits()
 
-            // Comes back online: dot returns.
+            // Comes back online: the number returns.
             a.event(Method.MACHINE_STATUS, null, clauderc.app.protocol.Machine.serializer(), machine("m-1", "工作室 Mac mini", online = true))
             compose.waitForIdle()
-            compose.onNodeWithTag("navDot", useUnmergedTree = true).assertExists()
+            assertSomebodyWaits()
 
-            // Unpair work relay: its sessions are dropped and dot turns off.
+            // Unpair work relay: its sessions are dropped and the orb goes quiet.
             hub.setCredentials(listOf(home))
             compose.waitForIdle()
-            compose.onNodeWithTag("navDot", useUnmergedTree = true).assertDoesNotExist()
+            assertNobodyWaits()
             assertEquals(setOf("m-9"), fleet.sessions.value.keys)
         } finally {
             scope.cancel()
@@ -504,7 +506,7 @@ class ListScreensTest {
             sevenDay = clauderc.app.protocol.UsageWindow(64.0, null),
         )
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(
                     state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groups, usage = usage),
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
@@ -548,7 +550,7 @@ class ListScreensTest {
             val fleet = Fleet(relay, scope)
             val selection = clauderc.app.Selection()
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = false) {
                     clauderc.app.HomeTabsContent(selection, fleet) { tab, machineId ->
                         when (tab) {
                             // Wired as AppNav's SessionsTab: the choice lives in Selection, the page leaves composition with its tab.
@@ -592,13 +594,13 @@ class ListScreensTest {
         var paired = 0
         val groups = groupSessions(sampleSessions, emptyMap())
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 val machine = machine("m-1", "工作室 Mac mini")
                 clauderc.app.InkDrawerPages(
                     open = open, machine = machine, dirs = dirGroups(sampleSessions.sessions), totalSessions = sampleSessions.sessions.size,
                     selection = selection, nav = androidx.navigation.compose.rememberNavController(),
                     onScanPairAt = { paired++; open = false }, onClose = { open = false },
-                ) { _, _ ->
+                ) {
                     SessionsScreen(
                         state = SessionsUiState(machine, groups),
                         onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
@@ -625,81 +627,4 @@ class ListScreensTest {
         assertEquals(firstDir.cwd, selection.sessionDir.value)
     }
 
-    @Test fun changingStylesOnlyAppliesTheRememberedDirectoryInInk() {
-        val list = SessionList(
-            sessions = listOf(session("a", "会话 A", SessionState.Working, "default", cwd = "/repo/a"),
-                session("b", "会话 B", SessionState.Working, "default", cwd = "/repo/b")),
-            profiles = sampleProfiles.filter { it.id == "default" },
-        )
-        var style by mutableStateOf(UiStyle.Ink)
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                SessionsScreen(
-                    state = SessionsUiState(machine("m-1", "Mac mini"), groupSessions(list, emptyMap())),
-                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                    dirFilter = "/repo/a", initialInkTab = InkListTab.All,
-                )
-            }
-        }
-        for (look in listOf(UiStyle.Ink, UiStyle.Tile, UiStyle.Clear, UiStyle.Plate, UiStyle.Ink)) {
-            compose.runOnUiThread { style = look }
-            compose.waitForIdle()
-            val b = hasText("会话 B")
-            if (look == UiStyle.Ink) compose.onNode(b).assertDoesNotExist()
-            else compose.onNodeWithTag("sessionList").performScrollToNode(b)
-            val a = hasText("会话 A")
-            compose.onNodeWithTag("sessionList").performScrollToNode(a)
-            compose.onNode(a).assertIsDisplayed()
-        }
-    }
-
-    @Test fun tileBentoCookieAndMachineStripWork() {
-        val m1 = machine("m-1", "工作室 Mac mini")
-        val m2 = machine("m-2", "家里的 iMac")
-        val pendingSession = sampleSessions.sessions.first { it.state == SessionState.Pending }
-        val jumped = mutableListOf<PendingEntry>()
-        val switched = mutableListOf<String>()
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
-                SessionsScreen(
-                    state = SessionsUiState(m1, groupSessions(sampleSessions, emptyMap())),
-                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                    machines = listOf(m1, m2),
-                    pendingEntries = listOf(PendingEntry("m-2", m2.name, pendingSession)),
-                    onSelectMachine = { switched += it.id },
-                    onOpenPending = { jumped += it },
-                )
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("tileMachineStrip").assertIsDisplayed()
-        compose.onNodeWithTag("tileCookieButton", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithTag("tilePendingCard").performClick()
-        assertEquals(listOf("m-2"), jumped.map { it.machineId })
-
-        compose.onNodeWithText("家里的 iMac").performClick()
-        assertEquals(listOf("m-2"), switched)
-    }
-
-    @Test fun plateMastheadHeadlineJumpsToCrossMachinePending() {
-        val m1 = machine("m-1", "工作室 Mac mini")
-        val m2 = machine("m-2", "家里的 iMac")
-        val pendingSession = sampleSessions.sessions.first { it.state == SessionState.Pending }
-        val jumped = mutableListOf<PendingEntry>()
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                SessionsScreen(
-                    state = SessionsUiState(m1, groupSessions(sampleSessions, emptyMap())),
-                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                    machines = listOf(m1, m2),
-                    pendingEntries = listOf(PendingEntry("m-2", m2.name, pendingSession)),
-                    onOpenPending = { jumped += it },
-                )
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("plateMasthead").assertIsDisplayed()
-        compose.onNodeWithTag("platePendingHeadline").performClick()
-        assertEquals(listOf("m-2"), jumped.map { it.machineId })
-    }
 }

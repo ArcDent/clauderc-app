@@ -1,13 +1,10 @@
 package clauderc.app.machines
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,46 +12,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.selected
 import clauderc.app.protocol.UsageWindow
 import clauderc.app.ui.components.LocalMorphLeave
 import clauderc.app.ui.components.WaitDot
-import clauderc.app.ui.components.plateStamp
 import clauderc.app.ui.theme.inkText
-import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.listRowPress
-import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.PressRow
-import clauderc.app.ui.theme.Motion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -63,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.net.ConnectionState
 import clauderc.app.net.RelayLink
 import clauderc.app.protocol.Machine
@@ -74,10 +52,8 @@ import clauderc.app.sessions.display
 import clauderc.app.ui.TimeText
 import clauderc.app.ui.components.AccountMetaRow
 import clauderc.app.ui.components.ClaudercSheet
-import clauderc.app.ui.components.CookieShape
 import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.LocalMorphClose
-import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.MorphOverlay
 import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.SnackState
@@ -85,23 +61,15 @@ import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.WarmupControls
 import clauderc.app.ui.components.WarmupUiState
-import clauderc.app.ui.components.topHighlight
 import clauderc.app.ui.waitWord
 import kotlin.math.roundToInt
 import clauderc.app.ui.needsYou
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
-import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.Symbols
-import clauderc.app.ui.theme.pressShrink
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
 
 /** Bottom space so the last row clears the floating nav bar (.screen.has-nav .content). */
-val NavClearance = 92.dp
+val NavClearance @Composable get() = 92.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 /** A session on an online machine currently waiting for the user's permission, answer or reply. */
 data class PendingEntry(
@@ -128,112 +96,6 @@ fun collectPendingOnline(
         compareByDescending<PendingEntry> { it.machineId == preferredMachineId }
             .thenByDescending { it.session.lastActiveAt },
     )
-}
-
-/**
- * 清玻's global floating frosted glass pending strip (demo.html .pstrip): sits right above the glass
- * bottom nav bar on all three tabs whenever any online machine has a session waiting for confirmation.
- */
-@Composable
-fun ClearPendingStrip(
-    entries: List<PendingEntry>,
-    currentMachineId: String?,
-    haze: HazeState?,
-    onOpenNext: (PendingEntry) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val first = entries.firstOrNull() ?: return
-    val c = Clauderc.colors
-    val shape = RoundedCornerShape(23.dp)
-    val press = remember { MutableInteractionSource() }
-    val rise = remember { Animatable(0f) }
-    val dotPulse = remember { Animatable(0f) }
-    var lastCount by remember { mutableIntStateOf(entries.size) }
-    val motion = Clauderc.motion
-    LaunchedEffect(Unit) {
-        rise.animateTo(1f, tween(motion.durL, easing = motion.easeSpring))
-    }
-    LaunchedEffect(entries.size) {
-        if (entries.size > lastCount) {
-            dotPulse.snapTo(0f)
-            dotPulse.animateTo(1f, tween(900, easing = Motion.inkEase))
-            dotPulse.snapTo(0f)
-        }
-        lastCount = entries.size
-    }
-    val glass = if (haze != null) {
-        Modifier.hazeBlur(
-            HazeInput.Sources(haze),
-            HazeBlurStyle {
-                blurRadius(22.dp)
-                noiseFactor(0f)
-                backgroundColor(c.bg)
-                colorEffects(
-                    listOf(
-                        HazeColorEffect.colorFilter(ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.8f) })),
-                        HazeColorEffect.tint(c.pane),
-                    ),
-                )
-                fallbackColorEffect(HazeColorEffect.tint(c.pane.copy(alpha = 0.94f)))
-            },
-        )
-    } else {
-        Modifier.background(c.pane.copy(alpha = 0.94f))
-    }
-    Row(
-        modifier
-            .padding(horizontal = 24.dp)
-            .widthIn(max = 312.dp)
-            .fillMaxWidth()
-            .graphicsLayer {
-                val p = rise.value
-                transformOrigin = TransformOrigin(0.5f, 1f)
-                translationY = (1f - p) * 48.dp.toPx()
-                scaleX = 0.86f + 0.14f * p
-                scaleY = 0.30f + 0.70f * p
-                alpha = p.coerceIn(0f, 1f)
-            }
-            .pressShrink(press, PressKind.Pending)
-            .shadow(10.dp, shape, ambientColor = c.glassShadow, spotColor = c.glassShadow)
-            .clip(shape)
-            .then(glass)
-            .topHighlight(c.rim)
-            .border(0.5.dp, c.edge, shape)
-            .clickable(press, controlPress(PressKind.Pending, corner = 23.dp), role = Role.Button, onClickLabel = "前往下一个待确认") { onOpenNext(first) }
-            .padding(start = 18.dp, end = 12.dp, top = 11.dp, bottom = 11.dp)
-            .testTag("clearPendingStrip"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.drawBehind {
-                val p = dotPulse.value
-                if (p > 0.01f && p < 0.99f) {
-                    drawCircle(
-                        color = c.accent.copy(alpha = (1f - p) * 0.7f),
-                        radius = size.minDimension / 2f + 9.dp.toPx() * p,
-                    )
-                }
-            },
-        ) {
-            StatusGlyph(Glyph.Need)
-        }
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.fg)) { append("${entries.size} 个待确认") }
-                append(" · ")
-                withStyle(SpanStyle(color = c.fg2)) {
-                    append(display(first.session))
-                    if (currentMachineId != null && first.machineId != currentMachineId) append(" · ${first.machineName}")
-                }
-            },
-            modifier = Modifier.weight(1f),
-            fontSize = 13.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(Symbols.ChevronRight, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
-    }
 }
 
 /** 浮墨's panel title (demo.html .pn-title). */
@@ -377,10 +239,11 @@ private fun MachineRow(m: Machine, current: Boolean, onClick: () -> Unit) {
 fun InkStatusPanel(
     machine: Machine,
     usage: UsageResponse?,
+    /** How many profiles can be renamed; without any the panel does not offer it. */
     profileCount: Int,
     anchor: Rect?,
     onDismiss: () -> Unit,
-    onManageProfiles: (() -> Unit)? = null,
+    onManageProfiles: () -> Unit,
     warmup: WarmupUiState = WarmupUiState(),
     onToggleWarmupWeekly: () -> Unit = {},
     onToggleWarmupFiveHour: () -> Unit = {},
@@ -416,7 +279,7 @@ fun InkStatusPanel(
                     modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }
-            if (onManageProfiles != null && profileCount > 0) {
+            if (profileCount > 0) {
                 HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 8.dp), thickness = 1.dp, color = c.edge)
                 Row(
                     Modifier
@@ -503,117 +366,5 @@ fun RelayStatusSheet(
             }
         }
         Spacer(Modifier.height(sp.sp2))
-    }
-}
-
-/** Shared machine switcher sheet for 清玻 / 素卡 / 印版. */
-@Composable
-fun MachineSwitcherSheet(
-    machines: List<Machine>,
-    sessions: Map<String, SessionList>,
-    currentMachineId: String?,
-    onDismiss: () -> Unit,
-    onSelectMachine: (Machine) -> Unit,
-    onPair: () -> Unit,
-) {
-    ClaudercSheet(onDismiss = onDismiss) {
-        SheetHead("目标机")
-        MachineSwitcherItems(machines, sessions, currentMachineId) { m -> onDismiss(); onSelectMachine(m) }
-        MenuItem(
-            text = "配对新的目标机",
-            onClick = { onDismiss(); onPair() },
-            icon = Symbols.QrCodeScanner,
-        )
-        Spacer(Modifier.height(Clauderc.spacing.sp2))
-    }
-}
-
-@Composable
-private fun MachineSwitcherItems(
-    machines: List<Machine>,
-    sessions: Map<String, SessionList>,
-    currentMachineId: String?,
-    onSelectMachine: (Machine) -> Unit,
-) {
-    machines.forEach { m ->
-        val list = sessions[m.id]?.sessions
-        val count = list?.size
-        val wait = list?.count(::needsYou) ?: 0
-        val sub = when {
-            !m.online -> "离线 · 最后在线 ${TimeText.clock(m.lastSeenAt)}"
-            count == null -> if (m.claudeVersion.isNotEmpty()) "在线 · claude ${m.claudeVersion}" else "在线"
-            wait > 0 -> "在线 · $count 个会话 · $wait 个待确认"
-            else -> "在线 · $count 个会话"
-        }
-        MenuItem(
-            text = m.name,
-            onClick = { onSelectMachine(m) },
-            icon = Symbols.Computer,
-            supporting = sub,
-            checked = m.id == currentMachineId,
-            muted = !m.online,
-        )
-    }
-}
-
-/**
- * Compact cross-machine pending jump badge for secondary tabs (git & settings) top-right:
- * - 素卡: small scalloped cookie badge with accent fill and count.
- * - 印版: solid ink `.stamp` seal (`02 待确认`).
- */
-@Composable
-fun PendingJumpBadge(
-    count: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (count <= 0) return
-    val c = Clauderc.colors
-    val press = remember { MutableInteractionSource() }
-    when (Clauderc.style) {
-        UiStyle.Tile -> Box(
-            modifier
-                .pressShrink(press, PressKind.Badge)
-                .size(38.dp)
-                .clip(CookieShape)
-                .background(c.accent)
-                .clickable(press, null, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = "$count 个待确认" }
-                .testTag("pendingJumpBadge"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(count.toString(), color = c.onAccent, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
-        }
-        UiStyle.Plate -> {
-            val arrowShift = 6.dp * pressProgress(press, PressKind.Badge).value
-            Row(
-                modifier
-                    .pressShrink(press, PressKind.Primary)
-                    .plateStamp(c.fg, c.bg, c.fg, source = press)
-                    .clickable(press, null, role = Role.Button, onClick = onClick)
-                    .padding(horizontal = 9.dp, vertical = 5.dp)
-                    .semantics { contentDescription = "$count 个待确认" }
-                    .testTag("pendingJumpBadge"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "%02d 待确认".format(count),
-                    color = c.bg,
-                    fontSize = 11.sp,
-                    fontFamily = MonoFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-                Text(
-                    "→",
-                    color = c.bg,
-                    fontSize = 11.sp,
-                    fontFamily = MonoFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.offset(x = arrowShift),
-                )
-            }
-        }
-        else -> Unit
     }
 }

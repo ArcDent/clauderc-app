@@ -31,34 +31,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.Account
-import clauderc.app.protocol.Machine
-import clauderc.app.protocol.UsageResponse
-import clauderc.app.protocol.UsageWindow
 import clauderc.app.protocol.Warmup
 import clauderc.app.protocol.WarmupFailure
 import clauderc.app.protocol.WarmupOutcome
 import clauderc.app.protocol.WarmupResult
-import clauderc.app.ui.TimeText
 import clauderc.app.ui.theme.Clauderc
-import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
 import java.time.ZoneId
-import kotlin.math.roundToInt
 
 /** Warmup switches and status shown for a machine, accounting for another online machine on the same account. */
 data class WarmupUiState(
@@ -138,25 +127,14 @@ fun AccountMetaRow(account: Account, modifier: Modifier = Modifier) {
 @Composable
 private fun AccountTag(text: String, modifier: Modifier = Modifier) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
-    val shape = when (ui) {
-        UiStyle.Tile -> RoundedCornerShape(7.dp)
-        UiStyle.Ink -> RoundedCornerShape(8.dp)
-        UiStyle.Clear -> RoundedCornerShape(6.dp)
-        UiStyle.Plate -> RectangleShape
-    }
-    val boxModifier = when (ui) {
-        UiStyle.Tile -> modifier.background(c.surface, shape)
-        UiStyle.Ink -> modifier.background(c.surface2, shape).border(1.dp, c.edge, shape)
-        UiStyle.Clear -> modifier.background(c.surface, shape).border(1.dp, c.line, shape)
-        UiStyle.Plate -> modifier.border(1.5.dp, c.fg, shape)
-    }
+    val shape = RoundedCornerShape(8.dp)
+    val boxModifier = modifier.background(c.surface2, shape).border(1.dp, c.edge, shape)
     Text(
         text,
         modifier = boxModifier.padding(horizontal = 8.dp, vertical = 2.dp),
         fontSize = 13.sp,
         lineHeight = 20.sp,
-        fontWeight = if (ui == UiStyle.Plate) FontWeight.SemiBold else FontWeight.Normal,
+        fontWeight = FontWeight.Normal,
         color = c.fg,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -183,7 +161,7 @@ fun WarmupControls(
     var lastNote by remember { mutableStateOf(note) }
     if (note.isNotEmpty()) lastNote = note
     val noteColor by animateColorAsState(
-        targetValue = if (warmup.clash) c.action else c.fg2,
+        targetValue = if (warmup.clash) c.fg else c.fg2,
         animationSpec = if (animated) tween(m.durM) else snap(),
         label = "wuNoteColor",
     )
@@ -219,7 +197,7 @@ fun WarmupControls(
                 style = TextStyle(
                     fontSize = 13.sp,
                     lineHeight = 20.8.sp,
-                    fontWeight = if (warmup.clash && Clauderc.style == UiStyle.Ink) FontWeight.SemiBold else null,
+                    fontWeight = if (warmup.clash) FontWeight.SemiBold else null,
                     color = noteColor,
                 ),
             )
@@ -248,8 +226,8 @@ private fun WarmupSwitchRow(
                 role = Role.Switch,
                 onValueChange = { onClick() },
             )
-            .heightIn(min = if (Clauderc.style == UiStyle.Ink) 44.dp else 0.dp)
-            .padding(vertical = if (Clauderc.style == UiStyle.Ink) 4.dp else 10.dp)
+            .heightIn(min = 44.dp)
+            .padding(vertical = 4.dp)
             .testTag(tag),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -264,115 +242,5 @@ private fun WarmupSwitchRow(
             overflow = TextOverflow.Ellipsis,
         )
         Switch(on = checked, press = press)
-    }
-}
-
-@Composable
-private fun UsageWindowRow(title: String, window: UsageWindow?, reset: String?) {
-    val w = window ?: return
-    val c = Clauderc.colors
-    val pct = w.utilization.roundToInt().coerceIn(0, 100)
-    UsageMetaRow(title) {
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Bold, color = c.fg)) {
-                    append("$pct%")
-                }
-                if (reset != null) append(" · $reset")
-            },
-            fontSize = 13.5.sp,
-            color = c.fg,
-        )
-    }
-}
-
-/** 「额度与用量」 modal for 素卡, 清玻 and 印版 (demo.html `openUsageModal`). */
-@Composable
-fun UsageSheet(
-    machine: Machine,
-    usage: UsageResponse,
-    warmup: WarmupUiState,
-    onDismiss: () -> Unit,
-    onRefreshUsage: () -> Unit,
-    onToggleWarmupWeekly: () -> Unit,
-    onToggleWarmupFiveHour: () -> Unit,
-    snack: SnackState? = null,
-) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val ui = Clauderc.style
-    val padH = if (ui == UiStyle.Plate) 16.dp else sp.page
-
-    ClaudercSheet(onDismiss = onDismiss, snack = snack) {
-        val close = LocalMorphClose.current
-        val dismiss = { close?.invoke(null) ?: onDismiss() }
-        SheetHead("额度与用量")
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = padH)
-                .padding(bottom = 10.dp)
-                .testTag("usageSheet"),
-        ) {
-            usage.account?.let { AccountMetaRow(it) }
-            // Reset texts are worked out here, as the sheet recomposes, so a day change shows on the next one.
-            UsageWindowRow("5 小时", usage.fiveHour, usage.fiveHour?.resetsAt?.let { TimeText.resets(it) })
-            UsageWindowRow("每周", usage.sevenDay, usage.sevenDay?.resetsAt?.let { TimeText.resets(it) })
-            UsageMetaRow("目标机") {
-                Text(
-                    if (machine.claudeVersion.isNotEmpty()) "${machine.name} · Claude Code ${machine.claudeVersion}" else machine.name,
-                    fontSize = 13.5.sp,
-                    color = c.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            usage.fetchedAt?.let { t ->
-                UsageMetaRow("更新") {
-                    Text(TimeText.clock(t), fontSize = 13.5.sp, color = c.fg)
-                }
-            }
-            usage.account?.let {
-                WarmupControls(
-                    warmup = warmup,
-                    onToggleWeekly = onToggleWarmupWeekly,
-                    onToggleFiveHour = onToggleWarmupFiveHour,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (ui == UiStyle.Plate) 12.dp else 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PillButton(
-                    text = "刷新用量",
-                    onClick = onRefreshUsage,
-                    style = PillStyle.Tonal,
-                    height = 44.dp,
-                    modifier = Modifier.weight(1f).testTag("usageRefreshButton"),
-                )
-                PillButton(
-                    text = "好",
-                    onClick = dismiss,
-                    style = PillStyle.Accent,
-                    height = 44.dp,
-                    modifier = Modifier.weight(1f).testTag("usageDoneButton"),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UsageMetaRow(label: String, value: @Composable () -> Unit) {
-    val c = Clauderc.colors
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, modifier = Modifier.width(52.dp), fontSize = 12.5.sp, color = c.fg3)
-        value()
     }
 }

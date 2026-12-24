@@ -180,7 +180,6 @@ class CreateSessionViewModel(
     fun setUrl(text: String) = edit { it.copy(baseUrl = text, badFields = it.badFields - CreateField.Url - CreateField.Key) }
     fun setKey(text: String) = edit { it.copy(apiKey = text, badFields = it.badFields - CreateField.Url - CreateField.Key) }
     fun toggleKey() = _state.update { it.copy(keyShown = !it.keyShown) }
-    fun toggleModels() = _state.update { it.copy(modelsOpen = !it.modelsOpen) }
     fun setModel(tier: ModelTier, text: String) = edit { it.copy(models = it.models + (tier to text), badModels = it.badModels - tier) }
     fun dismissNote() = _state.update { it.copy(note = null) }
 

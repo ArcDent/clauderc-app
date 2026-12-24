@@ -1,6 +1,5 @@
 package clauderc.app.chat
 
-import clauderc.app.data.UiStyle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,16 +11,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onLast
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -62,11 +58,10 @@ class LiveReplyTest {
 
     private var state by mutableStateOf(ChatUiState(loading = false))
 
-    private fun show(initial: ChatUiState, darkTheme: Boolean = false, style: UiStyle = UiStyle.Plate) {
+    private fun show(initial: ChatUiState, darkTheme: Boolean = false) {
         state = initial
         compose.mainClock.autoAdvance = false
-        // 印版 stacks the input under the list, so the list's bottom is where the messages end.
-        compose.setContent { ClaudercTheme(darkTheme = darkTheme, style = style) { ChatScreen(state, ChatActions()) } }
+        compose.setContent { ClaudercTheme(darkTheme = darkTheme) { ChatScreen(state, ChatActions()) } }
         compose.mainClock.advanceTimeByFrame()
     }
 
@@ -157,7 +152,7 @@ class LiveReplyTest {
 
     @Test fun whileItTypesTheListStaysAtTheBottom() {
         show(ChatUiState(loading = false, items = items(30)))
-        val listBottom = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot.bottom
+        val listBottom = compose.onNodeWithTag("inkChatIsland").fetchSemanticsNode().boundsInRoot.top
         next { it.copy(items = it.items + ChatItem(31, ItemKind.ASSISTANT, text = reply)) }
         // Once it has grown in, its bottom stays where the list ends while lines are added above it.
         compose.mainClock.advanceTimeBy(durM + 50)
@@ -187,7 +182,7 @@ class LiveReplyTest {
             last = n
             lengths += n
         }
-        // All of it in the end, a while before the last frame: 格栅 adds 「## 」 before the heading and code shows its tabs four wide.
+        // All of it in the end, a while before the last frame: code shows its tabs four wide.
         assertTrue("typed out in full: $lengths of $total", lengths.last() >= total && lengths[lengths.size - 10] == lengths.last())
         compose.onNodeWithText("重连退避", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("61s", useUnmergedTree = true).assertIsDisplayed()
@@ -211,7 +206,7 @@ class LiveReplyTest {
 
     @Test fun whileAMarkdownReplyTypesTheListStaysAtTheBottom() {
         show(ChatUiState(loading = false, items = items(30)))
-        val listBottom = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot.bottom
+        val listBottom = compose.onNodeWithTag("inkChatIsland").fetchSemanticsNode().boundsInRoot.top
         next { it.copy(items = it.items + ChatItem(31, ItemKind.ASSISTANT, text = markdown)) }
         compose.mainClock.advanceTimeBy(durM + 50)
         val bottoms = mutableListOf<Float>()
@@ -246,7 +241,7 @@ class LiveReplyTest {
         val preview = "重连退避\n先读配置。\n- $line"
         val written = "## 重连退避\n\n**先读**        配置。\n\n- $line\n- 最后检查日志。"
         val complete = "重连退避先读配置。${line}最后检查日志。"
-        fun visible() = lowestReply().shown().filterNot { it.isWhitespace() || it == '#' || it == '-' }
+        fun visible() = lowestReply().shown().filterNot { it.isWhitespace() || it == '•' }
 
         show(ChatUiState(loading = false, state = SessionState.Working, items = items(1)))
         next { it.copy(partial = PartialReply(preview, "partial-1", afterSeq = 1)) }
@@ -326,14 +321,14 @@ class LiveReplyTest {
     }
 
     @Test fun aReplyWithFormulaLedItemsTypesOutWithoutCrashing() {
-        show(ChatUiState(loading = false, items = items(6)), darkTheme = true, style = UiStyle.Ink)
+        show(ChatUiState(loading = false, items = items(6)), darkTheme = true)
         next { it.copy(items = it.items + ChatItem(7, ItemKind.ASSISTANT, text = formulaReply)) }
         advanceReplyFrames(8_000)
         assertFormulaReplyIsComplete()
     }
 
     @Test fun aFormulaLedReplyTakesOverItsScreenPreview() {
-        show(ChatUiState(loading = false, state = SessionState.Working, items = items(6)), darkTheme = true, style = UiStyle.Ink)
+        show(ChatUiState(loading = false, state = SessionState.Working, items = items(6)), darkTheme = true)
         var preview = ""
         for (chunk in formulaPreview.chunked(150)) {
             preview += chunk
@@ -379,7 +374,7 @@ class LiveReplyTest {
         compose.mainClock.advanceTimeBy(durM)
         compose.onNodeWithText("Incubating…").assertIsDisplayed()
         compose.onNodeWithText(" (1m 17s · ↓ 7.5k tokens)").assertIsDisplayed()
-        compose.onNodeWithContentDescription("中断").assertIsDisplayed()
+        compose.onNodeWithText("中断").assertIsDisplayed()
         compose.onNode(hasText("工作中", substring = true)).assertDoesNotExist()
         fun star() = compose.onNodeWithTag("cliStar").captureToImage().asAndroidBitmap()
         val a = star()
@@ -391,7 +386,7 @@ class LiveReplyTest {
         show(ChatUiState(loading = false, items = items(4), state = SessionState.Working, workingSinceMillis = System.currentTimeMillis() - 42_000))
         compose.mainClock.advanceTimeBy(durM)
         compose.onNode(hasText("工作中 · ", substring = true)).assertIsDisplayed()
-        compose.onNodeWithContentDescription("中断").assertIsDisplayed()
+        compose.onNodeWithText("中断").assertIsDisplayed()
         fun star() = compose.onNodeWithTag("cliStar").captureToImage().asAndroidBitmap()
         val a = star()
         compose.mainClock.advanceTimeBy(130)
@@ -408,28 +403,6 @@ class LiveReplyTest {
     private fun panel() = compose.onAllNodesWithTag("pendingPanel", useUnmergedTree = true).onLast()
 
     private fun DpRect.rect() = Rect(left.value, top.value, right.value, bottom.value)
-
-    @Test fun thePanelIsWholeFromTheFirstFrame() {
-        show(readme)
-        compose.mainClock.advanceTimeBy(durM)
-        val screen = compose.onRoot().getBoundsInRoot().rect()
-        next { it.copy(pending = goVet) }
-        val firstHeight = panel().fetchSemanticsNode().size.height
-        val allow = compose.onNodeWithText("允许", useUnmergedTree = true).getUnclippedBoundsInRoot().rect()
-        assertTrue("「允许」 at $allow inside the panel", panel().getUnclippedBoundsInRoot().rect().let { allow.top >= it.top && allow.bottom <= it.bottom })
-        // On the way up only the screen's edge hides part of it: nothing clips it to the composer's height.
-        for (t in listOf(durM / 8, durM / 4, durM / 2)) {
-            compose.mainClock.advanceTimeBy(durM / 8)
-            val clipped = panel().getBoundsInRoot().rect()
-            val whole = panel().getUnclippedBoundsInRoot().rect()
-            assertTrue("on screen at ${t}ms", whole.top < screen.bottom)
-            assertEquals("nothing clips it at ${t}ms", whole.height, clipped.height, 0.5f)
-        }
-        compose.mainClock.advanceTimeBy(durM)
-        assertEquals("laid out at its full height from the first frame", firstHeight, panel().fetchSemanticsNode().size.height)
-        val range = panel().fetchSemanticsNode().config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
-        assertEquals("the README panel fits without scrolling", 0f, range?.maxValue?.invoke() ?: 0f)
-    }
 
     @Test fun aTenThousandCharReplySplitsIntoOrderedChunksAndTypesContinuously() {
         // Each section is exactly 1000 chars so replyChunks produces 0..2, 3..5, 6..8, 9..9.

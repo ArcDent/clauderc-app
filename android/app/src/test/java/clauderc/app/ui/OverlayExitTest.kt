@@ -25,7 +25,6 @@ import clauderc.app.chat.ChatActions
 import clauderc.app.chat.ChatScreen
 import clauderc.app.chat.ChatUiState
 import clauderc.app.data.Appearance
-import clauderc.app.data.UiStyle
 import clauderc.app.git.GitActions
 import clauderc.app.git.GitConfirm
 import clauderc.app.git.GitFailure
@@ -44,8 +43,6 @@ import clauderc.app.protocol.GitStatusResponse
 import clauderc.app.protocol.ModelOption
 import clauderc.app.protocol.PairResponse
 import clauderc.app.protocol.RemoteBranch
-import clauderc.app.protocol.SessionList
-import clauderc.app.protocol.SessionState
 import clauderc.app.sessions.BranchSwitch
 import clauderc.app.sessions.CreateSessionMorphPanel
 import clauderc.app.sessions.CreateUiState
@@ -57,10 +54,6 @@ import clauderc.app.settings.SettingsScreen
 import clauderc.app.testing.branchSessions
 import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
-import clauderc.app.ui.components.ClaudercSheet
-import clauderc.app.ui.components.LocalMorphClose
-import clauderc.app.ui.components.TextAction
-import clauderc.app.ui.components.panelConfirm
 import clauderc.app.ui.theme.ClaudercTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -89,40 +82,6 @@ class OverlayExitTest {
     private fun advanceMid() = compose.mainClock.advanceTimeBy(100)
     private fun advanceEnd() = compose.mainClock.advanceTimeBy(500)
 
-    @Test fun cancelledPanelsIgnoreCommitAndSaveDuringExitInTheOtherStyles() {
-        var style by mutableStateOf(UiStyle.Tile)
-        var open by mutableStateOf(false)
-        val actions = mutableListOf<String>()
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                if (open) ClaudercSheet(onDismiss = { open = false }) {
-                    val close = LocalMorphClose.current!!
-                    val submit = panelConfirm()!!
-                    TextAction("取消", onClick = { close(null) })
-                    TextAction("提交", onClick = { submit { actions += "提交" } })
-                    TextAction("保存", onClick = { submit { actions += "保存" } })
-                }
-            }
-        }
-        for (look in listOf(UiStyle.Tile, UiStyle.Clear, UiStyle.Plate)) {
-            for (action in listOf("提交", "保存")) {
-                compose.runOnUiThread { style = look; open = true }
-                openPanel()
-                compose.onNodeWithText("取消").performClick()
-                compose.mainClock.advanceTimeBy(120)
-                compose.onNodeWithText(action).performClick()
-                advanceEnd()
-                assertEquals("$look $action", emptyList<String>(), actions)
-            }
-            compose.runOnUiThread { open = true }
-            openPanel()
-            repeat(2) { compose.onNodeWithText("提交").performClick() }
-            advanceEnd()
-            assertEquals(listOf("提交"), actions)
-            actions.clear()
-        }
-    }
-
     @Test fun sessionsConfirmDialogsExitBeforeRunningAndFireOnce() {
         val list = sampleSessions.copy(
             sessions = sampleSessions.sessions.filter { it.id in setOf("s-work", "s-stop") },
@@ -131,7 +90,7 @@ class OverlayExitTest {
         var removed = 0
         var forgotten = 0
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(
                     state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> },
@@ -225,7 +184,7 @@ class OverlayExitTest {
         var show by mutableStateOf(true)
         val actions = mutableListOf<String>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 if (show) SessionsScreen(
                     state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> },
@@ -255,12 +214,11 @@ class OverlayExitTest {
     @Test fun settingsClearAllConfirmExitsBeforeClearingAndFiresOnce() {
         var cleared = 0
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SettingsScreen(
-                    look = Appearance(style = UiStyle.Ink),
-                    cardAccent = null,
+                    look = Appearance(),
                     wallpaperAvailable = false,
-                    onStyle = { _, _ -> }, onMode = { _, _ -> }, onAccent = { _, _ -> },
+                    onMode = { _, _ -> }, onAccent = { _, _ -> },
                     relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
                     onClearAll = { cleared++ },
                 )
@@ -328,7 +286,7 @@ class OverlayExitTest {
         var confirmSwitch = 0
         var dismissSwitch = 0
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(
                     state = state,
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
@@ -427,7 +385,7 @@ class OverlayExitTest {
         var dismissedConfirm = 0
         var dismissedFailure = 0
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 GitScreen(
                     state,
                     GitActions(
@@ -561,7 +519,7 @@ class OverlayExitTest {
             ),
         )
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 ChatScreen(
                     state,
                     ChatActions(
@@ -640,7 +598,7 @@ class OverlayExitTest {
         var disposedActions = 0
 
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 if (pairOpen) {
                     PairMorphPanel(
                         state = pairState,
@@ -669,10 +627,9 @@ class OverlayExitTest {
                 }
                 if (showDisposeTest) {
                     SettingsScreen(
-                        look = Appearance(style = UiStyle.Ink),
-                        cardAccent = null,
+                        look = Appearance(),
                         wallpaperAvailable = false,
-                        onStyle = { _, _ -> }, onMode = { _, _ -> }, onAccent = { _, _ -> },
+                        onMode = { _, _ -> }, onAccent = { _, _ -> },
                         relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
                         onClearAll = { disposedActions++ },
                     )

@@ -48,7 +48,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.viewModelScope
 import clauderc.app.data.Fleet
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.ChatImageRequest
 import clauderc.app.protocol.ChatImageResponse
 import clauderc.app.protocol.ChatItem
@@ -720,15 +719,14 @@ class ImageViewerTest {
         assertEquals(null, viewed.last())
     }
 
-    @Test fun offscreenThumbFadesOutAndViewportClipAndPlateRadiusWork() {
+    @Test fun offscreenThumbFadesOutAndViewportClipWork() {
         val spots = ThumbSpots().apply { viewportTop = 100f; viewportBottom = 700f }
         val (img, _) = toolImg("spot-1", "spot.png")
         val (viewerImgs, whole) = sampleImages(1, start = 0)
         val viewerState = ViewerState(1, 0)
-        var style by mutableStateOf(UiStyle.Clear)
         var showViewer by mutableStateOf(false)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 CompositionLocalProvider(LocalThumbSpots provides spots) {
                     if (showViewer) ImageViewer(viewerImgs, wholeOf = { whole[it] }, failedOf = { false }, onClosed = {}, state = viewerState)
                     else ToolThumb(img, 120.dp, 0.5f, onOpen = {})
@@ -737,19 +735,15 @@ class ImageViewerTest {
         }
         compose.waitForIdle()
         spots.viewportTop = 0f; spots.viewportBottom = Float.POSITIVE_INFINITY
-        val clearSpot = spots.find("spot-1", marginPx = 8f)
-        assertNotNull(clearSpot)
-        assertTrue(clearSpot!!.radiusPx > 0f)
-        spots.viewportTop = clearSpot.rect.bottom + 4f
+        val spot = spots.find("spot-1", marginPx = 8f)
+        assertNotNull(spot)
+        assertTrue(spot!!.radiusPx > 0f)
+        spots.viewportTop = spot.rect.bottom + 4f
         assertNull("covered by top bar", spots.find("spot-1", marginPx = 8f))
-        spots.viewportTop = 0f; spots.viewportBottom = clearSpot.rect.top - 4f
+        spots.viewportTop = 0f; spots.viewportBottom = spot.rect.top - 4f
         assertNull("covered by dock", spots.find("spot-1", marginPx = 8f))
 
         spots.viewportBottom = Float.POSITIVE_INFINITY
-        compose.runOnUiThread { style = UiStyle.Plate }
-        compose.waitForIdle()
-        assertEquals(0f, spots.find("spot-1", marginPx = 8f)!!.radiusPx, 0.001f)
-
         // Viewer closing on an unregistered (offscreen) image fades out with morphThumb == null.
         compose.runOnUiThread { showViewer = true }
         compose.waitForIdle()

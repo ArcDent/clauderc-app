@@ -50,14 +50,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -94,7 +92,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.components.LocalSnack
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercMotion
@@ -102,8 +99,6 @@ import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.controlPress
-import clauderc.app.ui.theme.pressProgress
-import androidx.compose.ui.graphics.lerp
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.pressShrink
 import kotlinx.coroutines.CoroutineStart
@@ -306,7 +301,7 @@ private fun splitPromotedRuns(
     return out
 }
 
-/** Per-line boxes of `code` runs from the last text layout, drawn as style-specific pills behind the text. */
+/** Per-line boxes of `code` runs from the last text layout, drawn as pills behind the text. */
 private class CodeSpots {
     data class Spot(val left: Float, val right: Float, val baseline: Float)
     var spots by mutableStateOf<List<Spot>>(emptyList())
@@ -411,7 +406,6 @@ private fun InlineRunsText(
     val links = remember { TextLinks() }
     val codeSpots = remember { CodeSpots() }
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val muted = c.fg2
     val fontSize = style.fontSize.takeIf { it.isSpecified } ?: BubbleText.fontSize
     val math = premeasured ?: if (runs.any { it.kind == RunKind.MATH }) mathInline(runs, color, fontSize) else emptyMap()
@@ -435,31 +429,17 @@ private fun InlineRunsText(
                 .drawBehind {
                     val boxes = codeSpots.spots
                     if (boxes.isEmpty()) return@drawBehind
-                    if (ui == UiStyle.Plate) {
-                        val pad = 1.5.dp.toPx()
-                        val stroke = 1.5.dp.toPx()
-                        for (s in boxes) {
-                            val y = s.baseline + 2.5.dp.toPx()
-                            drawLine(c.line, Offset((s.left - pad).coerceAtLeast(0f), y), Offset((s.right + pad).coerceAtMost(size.width), y), strokeWidth = stroke)
-                        }
-                    } else {
-                        val padX = 3.dp.toPx()
-                        val radius = CornerRadius((if (ui == UiStyle.Clear) 5.dp else 6.dp).toPx())
-                        val fill = when (ui) {
-                            UiStyle.Tile -> c.card
-                            UiStyle.Ink -> c.surface2
-                            UiStyle.Clear -> c.surface
-                            UiStyle.Plate -> Color.Transparent
-                        }
-                        for (s in boxes) {
-                            val l = (s.left - padX).coerceAtLeast(0f)
-                            val r = (s.right + padX).coerceAtMost(size.width)
-                            val t = (s.baseline - fontSizePx * 0.86f).coerceAtLeast(0f)
-                            val b = (s.baseline + fontSizePx * 0.26f).coerceAtMost(size.height)
-                            if (r > l && b > t) {
-                                drawRoundRect(fill, Offset(l, t), Size(r - l, b - t), radius)
-                                if (ui == UiStyle.Ink) drawRoundRect(c.edge, Offset(l, t), Size(r - l, b - t), radius, style = Stroke(1.dp.toPx()))
-                            }
+                    val padX = 3.dp.toPx()
+                    val radius = CornerRadius((6.dp).toPx())
+                    val fill = c.surface2
+                    for (s in boxes) {
+                        val l = (s.left - padX).coerceAtLeast(0f)
+                        val r = (s.right + padX).coerceAtMost(size.width)
+                        val t = (s.baseline - fontSizePx * 0.86f).coerceAtLeast(0f)
+                        val b = (s.baseline + fontSizePx * 0.26f).coerceAtMost(size.height)
+                        if (r > l && b > t) {
+                            drawRoundRect(fill, Offset(l, t), Size(r - l, b - t), radius)
+                            drawRoundRect(c.edge, Offset(l, t), Size(r - l, b - t), radius, style = Stroke(1.dp.toPx()))
                         }
                     }
                 }
@@ -477,37 +457,22 @@ private fun InlineRunsText(
     }
 }
 
-/**
- * A heading at 18.5, 17 or 16sp (1.15em, 1.07em, 1em of 16sp body). 印版 sets it in mono after a
- * grey 「#」 run as long as its level.
- */
+/** A heading at 18.5, 17 or 16sp (1.15em, 1.07em, 1em of 16sp body). */
 @Composable
 private fun Heading(b: MdBlock.Heading, shown: Int, color: Color, modifier: Modifier) {
     val style = TextStyle(
         fontSize = when (b.level) { 1 -> 18.5.sp; 2 -> 17.sp; else -> 16.sp },
         lineHeight = 1.4.em,
-        fontWeight = when (Clauderc.style) {
-            UiStyle.Clear, UiStyle.Ink -> FontWeight.SemiBold
-            UiStyle.Tile -> FontWeight.Bold
-            UiStyle.Plate -> FontWeight.ExtraBold
-        },
-        fontFamily = if (Clauderc.style == UiStyle.Plate) MonoFamily else null,
+        fontWeight = FontWeight.SemiBold,
+        fontFamily = null,
     )
-    if (Clauderc.style != UiStyle.Plate) return RunsText(b.runs, shown, color, modifier, style, promoteMath = true)
-    Row(modifier.fillMaxWidth()) {
-        DisableSelection { Text("#".repeat(b.level) + " ", Modifier.alignByBaseline(), color = Clauderc.colors.fg3, style = style) }
-        RunsText(b.runs, shown, color, Modifier.weight(1f).alignByBaseline(), style, promoteMath = true)
-    }
+    return RunsText(b.runs, shown, color, modifier, style, promoteMath = true)
 }
 
 @Composable
 private fun Quote(b: MdBlock.Quote, shown: Int, modifier: Modifier) {
     val c = Clauderc.colors
-    val rule = when (Clauderc.style) {
-        UiStyle.Plate -> c.fg
-        UiStyle.Ink -> c.edge
-        UiStyle.Clear, UiStyle.Tile -> c.line
-    }
+    val rule = c.edge
     Column(modifier.drawBehind { drawRect(rule, size = Size(2.dp.toPx(), size.height)) }.padding(start = 12.dp)) {
         Blocks(b.blocks, shown, c.fg2)
     }
@@ -515,7 +480,6 @@ private fun Quote(b: MdBlock.Quote, shown: Int, modifier: Modifier) {
 
 @Composable
 private fun ItemList(b: MdBlock.ItemList, shown: Int, color: Color, modifier: Modifier) {
-    val plate = Clauderc.style == UiStyle.Plate
     val digits = if (b.ordered) (b.start + b.items.size - 1).toString().length else 1
     val column = (1.4f + 0.6f * (digits - 1)).em
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -523,14 +487,13 @@ private fun ItemList(b: MdBlock.ItemList, shown: Int, color: Color, modifier: Mo
         for ((i, item) in b.items.withIndex()) {
             if (left <= 0) break
             Row(Modifier.fillMaxWidth()) {
-                val dash = plate && !b.ordered
                 DisableSelection {
                     Text(
-                        if (b.ordered) "${b.start + i}." else if (dash) "-" else "•",
+                        if (b.ordered) "${b.start + i}." else "•",
                         Modifier.alignByBaseline().width(with(LocalDensity.current) { (BubbleText.fontSize.value * column.value).sp.toDp() })
-                            .padding(end = if (dash) 0.dp else 6.dp),
-                        color = if (plate) Clauderc.colors.fg2 else Clauderc.colors.fg3,
-                        style = BubbleText.copy(fontFamily = if (dash) MonoFamily else null, textAlign = if (dash) TextAlign.Start else TextAlign.End),
+                            .padding(end = 6.dp),
+                        color = Clauderc.colors.fg3,
+                        style = BubbleText.copy(fontFamily = null, textAlign = TextAlign.End),
                         softWrap = false,
                     )
                 }
@@ -584,21 +547,9 @@ private fun visibleTableCell(runs: List<MdRun>): List<MdRun> {
 @Composable
 private fun CodeBox(b: MdBlock.Code, shown: Int, modifier: Modifier) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
-    val box = when (ui) {
-        UiStyle.Clear -> Modifier.clip(RoundedCornerShape(14.dp)).background(c.surface)
-        UiStyle.Plate -> Modifier
-            .background(c.surface)
-            .border(1.dp, c.line, RectangleShape)
-            .drawWithContent {
-                drawContent()
-                drawRect(c.fg, size = Size(3.dp.toPx(), size.height))
-            }
-        UiStyle.Tile -> Modifier.clip(RoundedCornerShape(14.dp)).background(c.card)
-        UiStyle.Ink -> {
-            val shape = RoundedCornerShape(16.dp)
-            Modifier.clip(shape).background(c.bg).border(1.dp, c.edge, shape)
-        }
+    val box = run {
+        val shape = RoundedCornerShape(16.dp)
+        Modifier.clip(shape).background(c.bg).border(1.dp, c.edge, shape)
     }
     Column(modifier.fillMaxWidth().then(box).testTag("codeBlock")) {
         DisableSelection {
@@ -606,9 +557,9 @@ private fun CodeBox(b: MdBlock.Code, shown: Int, modifier: Modifier) {
                 Text(
                     b.lang,
                     Modifier.weight(1f),
-                    color = if (ui == UiStyle.Plate) c.fg2 else c.fg3,
-                    fontSize = if (ui == UiStyle.Ink) 13.sp else 11.5.sp,
-                    fontWeight = if (ui == UiStyle.Plate) FontWeight.Bold else null,
+                    color = c.fg3,
+                    fontSize = 13.sp,
+                    fontWeight = null,
                     fontFamily = MonoFamily,
                     softWrap = false,
                 )
@@ -620,7 +571,7 @@ private fun CodeBox(b: MdBlock.Code, shown: Int, modifier: Modifier) {
             remember(b.code, shown) { visibleCode(b.code, shown) },
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("code").padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
             color = c.fg,
-            style = TextStyle(fontFamily = MonoFamily, fontSize = if (ui == UiStyle.Ink) 13.sp else 12.5.sp, lineHeight = 1.6.em),
+            style = TextStyle(fontFamily = MonoFamily, fontSize = 13.sp, lineHeight = 1.6.em),
             softWrap = false,
         )
     }
@@ -632,7 +583,7 @@ private fun CopyCodeButton(code: String) {
     val m = Motion.base
     val clipboard = LocalClipboard.current
     val press = remember { MutableInteractionSource() }
-    val shape = if (Clauderc.style == UiStyle.Plate) RectangleShape else CircleShape
+    val shape = CircleShape
     val swap = remember { TickSwap() }
     var done by remember { mutableStateOf(false) }
     var taps by remember { mutableIntStateOf(0) }
@@ -649,19 +600,17 @@ private fun CopyCodeButton(code: String) {
             swap.back(m)
         }
     }
-    val plate = Clauderc.style == UiStyle.Plate
     val icon = if (done) c.fg else c.fg2
-    val tint = if (plate) lerp(icon, c.bg, pressProgress(press, PressKind.Icon).value) else icon
     Box(
         Modifier
             .pressShrink(press, PressKind.Icon)
             .size(30.dp)
             .clip(shape)
-            .clickable(press, controlPress(PressKind.Icon, fill = if (plate) c.fg else Color.Unspecified), role = Role.Button) { taps++ }
+            .clickable(press, controlPress(PressKind.Icon, fill = Color.Unspecified), role = Role.Button) { taps++ }
             .semantics { contentDescription = "复制代码" },
         contentAlignment = Alignment.Center,
     ) {
-        swap.Icons(Symbols.ContentCopy, tint, iconSize = 17.dp, tickSize = 18.dp)
+        swap.Icons(Symbols.ContentCopy, icon, iconSize = 17.dp, tickSize = 18.dp)
     }
 }
 
@@ -720,7 +669,6 @@ internal class TickSwap(iconShown: Boolean = true, ticked: Boolean = false) {
     /** [icon] and over it the tick (.cb-i2, .v-ok): one stroke on a 24-unit grid, drawn as far as it has got. */
     @Composable
     fun Icons(icon: ImageVector, tint: Color, iconSize: Dp, tickSize: Dp) {
-        val stroke = if (Clauderc.style == UiStyle.Plate) 2.2f else 1.9f
         Icon(
             icon,
             contentDescription = null,
@@ -744,7 +692,7 @@ internal class TickSwap(iconShown: Boolean = true, ticked: Boolean = false) {
                 getSegment(0f, length * drawn.value, part, true)
             }
             scale(size.width / 24f, pivot = Offset.Zero) {
-                drawPath(part, tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(part, tint, style = Stroke(width = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
     }
@@ -760,24 +708,21 @@ private val TickPath by lazy {
 
 /**
  * A table (.tb), scrolling sideways inside the reply, its cells unwrapped: the header a size down in
- * the second grey, a line over each row. 格栅 sets it in mono with a heavy rule under the header;
- * 贴纸 rings it in ink and tints the header with the accent.
+ * the second grey, a line over each row.
  */
 @Composable
 private fun TableBox(b: MdBlock.Table, modifier: Modifier) {
     val c = Clauderc.colors
-    val look = Clauderc.style
     val rows = remember(b) { (listOf(b.head) + b.rows).map { row -> row.map(::visibleTableCell) } }
     val columns = rows.maxOf { it.size }
     if (columns == 0) return
-    val bodyStyle = TextStyle(fontSize = if (look == UiStyle.Plate) 12.sp else 13.5.sp, lineHeight = 1.5.em, fontFamily = if (look == UiStyle.Plate) MonoFamily else null)
+    val bodyStyle = TextStyle(fontSize = 13.5.sp, lineHeight = 1.5.em, fontFamily = null)
     val headStyle = bodyStyle.copy(
         fontSize = Clauderc.fontSizes.caption,
-        fontWeight = if (look == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.Medium,
+        fontWeight = FontWeight.Medium,
     )
-    val headColor = if (look == UiStyle.Clear) c.fg2 else c.fg
+    val headColor = c.fg
     val rowLine = 1.dp
-    val frame = if (look == UiStyle.Plate) Modifier.border(1.5.dp, c.fg) else Modifier
     val tops = remember { RowTops() }
     Box(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("table")) {
         Layout(
@@ -795,14 +740,10 @@ private fun TableBox(b: MdBlock.Table, modifier: Modifier) {
                     }
                 }
             },
-            modifier = frame.testTag("tableContent").drawBehind {
+            modifier = Modifier.testTag("tableContent").drawBehind {
                 val t = tops.at
                 if (t.size < 2) return@drawBehind
-                when (look) {
-                    UiStyle.Plate -> drawRect(c.fg, Offset(0f, t[1] - 2.dp.toPx()), Size(size.width, 2.dp.toPx()))
-                    UiStyle.Tile, UiStyle.Ink -> drawRect(c.surface, size = Size(size.width, t[1].toFloat()))
-                    UiStyle.Clear -> {}
-                }
+                drawRect(c.surface, size = Size(size.width, t[1].toFloat()))
                 for (r in 1 until t.size - 1) drawRect(c.line, Offset(0f, t[r].toFloat()), Size(size.width, rowLine.toPx()))
             },
         ) { cells, _ ->
@@ -845,8 +786,8 @@ private object CopyWholeReplyKey
 
 /**
  * Lets a bubble's text be selected with a long press once [enabled], that is once it has typed out
- * (demo.html .bubble ::selection): 28% of the accent on a reply, 36% of the page colour on the user's
- * black or white bubble, 28% of the text colour on 贴纸's accent one. Copying the selection says
+ * (demo.html .bubble ::selection): 28% of the text colour on a reply, 36% of the page colour on the user's
+ * black or white bubble. Copying the selection says
  * 「已复制」 in the snackbar; the code and link buttons inside copy without it. When [copyAll] is
  * given, the system selection menu gains 「复制整条」 to copy the reply's full Markdown source.
  */
@@ -862,11 +803,7 @@ internal fun BubbleSelection(
     val body = remember { movableContentOf { inner: @Composable () -> Unit -> inner() } }
     if (!enabled) return body(content)
     val c = Clauderc.colors
-    val tint = when {
-        !mine -> c.action.copy(alpha = 0.28f)
-        Clauderc.style == UiStyle.Tile -> c.onAccent.copy(alpha = 0.28f)
-        else -> c.bg.copy(alpha = 0.36f)
-    }
+    val tint = if (!mine) c.fg.copy(alpha = 0.28f) else c.bg.copy(alpha = 0.36f)
     val plain = LocalClipboard.current
     val snack = LocalSnack.current
     val telling = remember(plain, snack) { TellingClipboard(plain) { snack?.show("已复制") } }
@@ -890,7 +827,7 @@ internal fun BubbleSelection(
             }
         }
     }
-    CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(c.action, tint), LocalClipboard provides telling) {
+    CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(c.fg, tint), LocalClipboard provides telling) {
         SelectionContainer(state = selection, modifier = menu) {
             CompositionLocalProvider(LocalClipboard provides plain) { body(content) }
         }

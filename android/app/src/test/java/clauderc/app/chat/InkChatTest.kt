@@ -39,7 +39,6 @@ import clauderc.app.ChatRoute
 import clauderc.app.ClaudercNavHost
 import clauderc.app.HomeRoute
 import clauderc.app.Selection
-import clauderc.app.data.UiStyle
 import clauderc.app.data.WaitRounds
 import clauderc.app.machines.PendingEntry
 import clauderc.app.openNext
@@ -100,7 +99,7 @@ class InkChatTest {
         next
         compose.setContent {
             view = LocalView.current
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) { ChatScreen(state, actions, waiting = waiting, rounds = rounds.now.value, next = next) }
+            ClaudercTheme(darkTheme = true) { ChatScreen(state, actions, waiting = waiting, rounds = rounds.now.value, next = next) }
         }
         compose.waitForIdle()
     }
@@ -280,7 +279,7 @@ class InkChatTest {
     private fun pages(texts: (String) -> List<ChatItem>) {
         wait()
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 nav = rememberNavController()
                 ClaudercNavHost(nav, startDestination = HomeRoute) {
                     composable<HomeRoute> { Text("列表") }

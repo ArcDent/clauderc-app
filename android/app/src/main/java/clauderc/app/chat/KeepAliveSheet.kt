@@ -37,9 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,7 +51,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.KeepAliveMode
 import clauderc.app.protocol.SessionCache
 import clauderc.app.ui.components.CacheClock
@@ -63,21 +60,16 @@ import clauderc.app.ui.components.DEFAULT_KEEP_ALIVE_LEAD_MINUTES
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
-import clauderc.app.ui.components.PlateSweep
 import clauderc.app.ui.components.SheetHead
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.keepAliveLeftPrefix
 import clauderc.app.ui.components.keepAliveLeftValue
 import clauderc.app.ui.components.keepAliveNote
-import clauderc.app.ui.components.plateStamp
-import clauderc.app.ui.components.plateSweepFill
 import clauderc.app.ui.theme.Clauderc
-import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.PressTone
 import clauderc.app.ui.theme.controlPress
-import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressShrink
 
 private val KeepAliveModes = listOf(
@@ -102,7 +94,6 @@ internal fun KeepAliveSheet(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
     val m = Clauderc.motion
     val animated = Motion.animationsEnabled()
     val mode = cache.keepAlive?.mode ?: KeepAliveMode.Off
@@ -113,7 +104,7 @@ internal fun KeepAliveSheet(
     var lastNote by remember { mutableStateOf(note) }
     if (note.isNotEmpty()) lastNote = note
 
-    val padH = if (ui == UiStyle.Plate) 16.dp else sp.page
+    val padH = sp.page
 
     ClaudercSheet(onDismiss = onDismiss, anchor = anchor, fromTop = true, snack = snack) {
         val close = LocalMorphClose.current
@@ -286,50 +277,17 @@ private fun KeepAliveModeChip(
     onClick: () -> Unit,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val m = Clauderc.motion
     val animated = Motion.animationsEnabled()
     val press = remember { MutableInteractionSource() }
 
-    if (ui == UiStyle.Plate) {
-        val sweep = if (selected) 0f else pressProgress(press, PressKind.Chip, sweep = true).value
-        val fg = when {
-            selected -> c.bg
-            !enabled -> c.fg3
-            else -> lerp(c.fg, c.bg, sweep)
-        }
-        Box(
-            modifier
-                .pressShrink(press, if (selected) PressKind.Stamp else PressKind.Chip)
-                .then(if (selected) Modifier.plateStamp(c.fg, c.bg, c.fg, press, enabled) else Modifier.background(c.bg, RectangleShape))
-                .plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight)
-                .border(1.5.dp, if (enabled || selected) c.fg else c.fg3, RectangleShape)
-                .clickable(press, indication = null, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-                .semantics { this.selected = selected }
-                .padding(vertical = 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                label,
-                fontFamily = MonoFamily,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
-                color = fg,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-        return
-    }
-
     val targetBg = when {
-        selected && ui == UiStyle.Ink -> c.inverse
+        selected -> c.inverse
         selected -> c.accent
-        ui == UiStyle.Ink -> c.surface2
-        else -> c.surface
+        else -> c.surface2
     }
     val targetFg = when {
-        selected && ui == UiStyle.Ink -> c.onInverse
+        selected -> c.onInverse
         selected -> c.onAccent
         !enabled -> c.fg3
         else -> c.fg2
@@ -343,7 +301,7 @@ private fun KeepAliveModeChip(
             .pressShrink(press, PressKind.Chip)
             .clip(CircleShape)
             .background(bg)
-            .then(if (!selected && ui == UiStyle.Ink) Modifier.border(1.dp, c.edge, CircleShape) else Modifier)
+            .then(if (!selected) Modifier.border(1.dp, c.edge, CircleShape) else Modifier)
             .clickable(press, controlPress(PressKind.Chip, tone, corner = 100.dp), enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .semantics { this.selected = selected }
             .padding(vertical = 7.dp),
@@ -377,7 +335,7 @@ private fun LeadStepButton(
         animationSpec = if (animated) tween(m.durS) else snap(),
         label = "kcStepAlpha",
     )
-    val shape = if (Clauderc.style == UiStyle.Plate) RectangleShape else CircleShape
+    val shape = CircleShape
     Box(
         modifier
             .pressShrink(press, PressKind.Icon)

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +43,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,7 +56,6 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.chat.ChatActions
@@ -70,16 +67,11 @@ import clauderc.app.chat.ViewerImages
 import clauderc.app.chat.Viewing
 import clauderc.app.data.AccentChoice
 import clauderc.app.data.Appearance
-import clauderc.app.data.PlateNavStyle
 import clauderc.app.data.ThemeMode
-import clauderc.app.data.UiStyle
-import clauderc.app.machines.ClearPendingStrip
 import clauderc.app.machines.InkHubSheet
 import clauderc.app.machines.PendingEntry
 import clauderc.app.git.CommitMorphPanel
-import clauderc.app.git.CommitScreen
 import clauderc.app.git.DiffMorphPanel
-import clauderc.app.git.DiffScreen
 import clauderc.app.git.GitActions
 import clauderc.app.git.GitScreen
 import clauderc.app.git.GitTab
@@ -87,7 +79,7 @@ import clauderc.app.git.GitUiState
 import clauderc.app.git.Loadable
 import clauderc.app.net.ConnectionState
 import clauderc.app.net.RelayLink
-import clauderc.app.pair.PairScreen
+import clauderc.app.pair.PairMorphPanel
 import clauderc.app.pair.PairUiState
 import java.time.Instant
 import clauderc.app.protocol.Account
@@ -128,7 +120,7 @@ import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.ToolCall
 import clauderc.app.protocol.ToolImage
 import clauderc.app.protocol.ToolResult
-import clauderc.app.sessions.CreateSessionScreen
+import clauderc.app.sessions.CreateSessionMorphPanel
 import clauderc.app.sessions.CUSTOM_PRESET
 import clauderc.app.sessions.CreateField
 import clauderc.app.sessions.CreateUiState
@@ -148,23 +140,17 @@ import clauderc.app.ui.components.NavTab
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.WarmupUiState
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercTheme
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.controlPress
-import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressShrink
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.lerp
-import clauderc.app.ui.components.PlateSweep
-import clauderc.app.ui.components.plateSweepFill
 import java.io.File
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.buildJsonObject
@@ -187,15 +173,10 @@ class ScreensTest {
 
     @Before fun onlyWhenAsked() = assumeTrue(out != null)
 
-    @Test fun pressedTile() = pressBoard(UiStyle.Tile)
-    @Test fun pressedInk() = pressBoard(UiStyle.Ink)
-    @Test fun pressedClear() = pressBoard(UiStyle.Clear)
-    @Test fun pressedPlate() = pressBoard(UiStyle.Plate)
-
-    private fun pressBoard(look: UiStyle) {
+    @Test fun pressed() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = look == UiStyle.Ink, style = look) {
+            ClaudercTheme(darkTheme = true) {
                 Column(Modifier.fillMaxSize().page().testTag("pressBoard").padding(top = 32.dp)) {
                     MenuItem("打开子代理", onClick = {}, icon = Symbols.Forum, modifier = Modifier.testTag("pressRow"))
                     Column(Modifier.padding(horizontal = 20.dp)) {
@@ -204,20 +185,16 @@ class ScreensTest {
                         Box(Modifier.padding(top = 16.dp, bottom = 16.dp)) {
                             val c = Clauderc.colors
                             val chipPress = remember { MutableInteractionSource() }
-                            val plate = look == UiStyle.Plate
-                            val sweep = if (plate) pressProgress(chipPress, PressKind.Chip, sweep = true).value else 0f
-                            val chipShape = if (plate) RectangleShape else CircleShape
                             Box(
                                 Modifier
                                     .pressShrink(chipPress, PressKind.Chip)
-                                    .clip(chipShape)
-                                    .background(if (plate) c.bg else if (look == UiStyle.Ink) c.surface2 else c.surface)
-                                    .then(if (plate) Modifier.plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight).border(1.5.dp, c.fg, RectangleShape) else Modifier)
-                                    .clickable(chipPress, if (plate) null else controlPress(PressKind.Chip, corner = 100.dp)) {}
+                                    .clip(CircleShape)
+                                    .background(c.surface2)
+                                    .clickable(chipPress, controlPress(PressKind.Chip, corner = 100.dp)) {}
                                     .padding(horizontal = 14.dp, vertical = 7.dp)
                                     .testTag("pressChip"),
                             ) {
-                                Text("时间线", color = if (plate) lerp(c.fg, c.bg, sweep) else c.fg)
+                                Text("时间线", color = c.fg)
                             }
                         }
                         ToolThumb(ToolImage("press", "image/png", name = "chat.png"), 96.dp, 1f, onOpen = {})
@@ -228,7 +205,7 @@ class ScreensTest {
                     }
                     GlassNavBar(
                         listOf(NavTab("会话", Symbols.Forum, Symbols.ForumFilled), NavTab("设置", Symbols.Settings, Symbols.SettingsFilled)),
-                        selected = 0, onSelect = {}, hazeState = null,
+                        selected = 0, onSelect = {},
                     )
                 }
             }
@@ -252,7 +229,7 @@ class ScreensTest {
             compose.mainClock.advanceTimeBy(150)
             board.captureToImage()
             val held = board.captureToImage().asAndroidBitmap()
-            // Take the full band so the moved shadow and the adjacent glass lens stay in the shot.
+            // Take the full band so the moved shadow and the neighbouring controls stay in the shot.
             val band = Rect(0, (bounds.top - margin).coerceAtLeast(0), result.width, (bounds.bottom + margin).coerceAtMost(result.height))
             canvas.drawBitmap(held, band, band, null)
             node.performTouchInput { cancel() }
@@ -260,13 +237,11 @@ class ScreensTest {
             compose.mainClock.advanceTimeBy(400)
         }
         out!!.mkdirs()
-        File(out, "28-press-${look.name.lowercase()}.png").outputStream().use { result.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(out, "28-press.png").outputStream().use { result.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private var content by mutableStateOf<(@Composable () -> Unit)?>(null)
     private var dark by mutableStateOf(false)
-    private var style by mutableStateOf(UiStyle.Ink)
-    private var plateNav by mutableStateOf(PlateNavStyle.Float)
     private var started = false
 
     /**
@@ -278,52 +253,34 @@ class ScreensTest {
         name: String,
         isDark: Boolean = false,
         nav: Int? = null,
-        look: UiStyle = UiStyle.Clear,
-        navPlate: PlateNavStyle = PlateNavStyle.Float,
-        pendingTitle: String = "clauderc 协议",
         after: Long = 1_000,
         fresh: Boolean = false,
         open: (() -> Unit)? = null,
         body: @Composable () -> Unit,
     ) {
         dark = isDark
-        style = look
-        plateNav = navPlate
-        val samplePending = listOf(
-            PendingEntry("m-1", "工作室 Mac mini", session("s-need", pendingTitle, SessionState.Pending, "default")),
-            PendingEntry("m-1", "工作室 Mac mini", session("s-need-2", "周报整理", SessionState.Pending, "default")),
-        )
         content = {
             Box(Modifier.fillMaxSize().page()) {
                 if (fresh) key(name) { body() } else body()
                 if (nav != null) {
-                    androidx.compose.foundation.layout.Column(
-                        Modifier.align(Alignment.BottomCenter),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (look == UiStyle.Clear) {
-                            ClearPendingStrip(samplePending, currentMachineId = "m-1", haze = null, onOpenNext = {})
-                        }
-                        GlassNavBar(
-                            listOf(
-                                NavTab("会话", Symbols.Forum, Symbols.ForumFilled, dot = true),
-                                NavTab("git", Symbols.AccountTree, Symbols.AccountTreeFilled),
-                                NavTab("设置", Symbols.Settings, Symbols.SettingsFilled),
-                            ),
-                            selected = nav,
-                            onSelect = {},
-                            hazeState = null,
-                            pendingCount = 2,
-                            onPendingOrbAt = if (look == UiStyle.Ink) ({ _ -> }) else null,
-                        )
-                    }
+                    GlassNavBar(
+                        listOf(
+                            NavTab("会话", Symbols.Forum, Symbols.ForumFilled),
+                            NavTab("git", Symbols.AccountTree, Symbols.AccountTreeFilled),
+                            NavTab("设置", Symbols.Settings, Symbols.SettingsFilled),
+                        ),
+                        selected = nav,
+                        onSelect = {},
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        pendingCount = 2,
+                        onPendingOrbAt = {},
+                    )
                 }
             }
         }
         if (!started) {
             started = true
-            compose.setContent { ClaudercTheme(darkTheme = dark, style = style, plateNav = plateNav) { Box(Modifier.fillMaxSize().testTag("screen")) { content?.invoke() } } }
+            compose.setContent { ClaudercTheme(darkTheme = dark) { Box(Modifier.fillMaxSize().testTag("screen")) { content?.invoke() } } }
         }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(after)
@@ -381,8 +338,8 @@ class ScreensTest {
 
     @Test fun pages() {
         compose.mainClock.autoAdvance = false
-        shot("01-pair") { PairScreen(PairUiState.Scanning, {}, {}, scanner = { _, _ -> }) }
-        shot("02-pair-expired") { PairScreen(PairUiState.Expired, {}, {}, scanner = { _, _ -> }) }
+        shot("01-pair", fresh = true, open = {}) { PairMorphPanel(PairUiState.Scanning, {}, {}, {}, scanner = { _, _ -> }) }
+        shot("02-pair-expired", fresh = true, open = {}) { PairMorphPanel(PairUiState.Expired, {}, {}, {}, scanner = { _, _ -> }) }
         val sessions = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(sampleSessions, mapOf("api.anthropic.com" to "官方")), usage = sampleUsage())
         shot("04-sessions", nav = 0) { SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}) }
         val expired = sessions.copy(usage = sampleUsage().copy(stale = UsageStale.Expired, fetchedAt = Instant.now().minusSeconds(5_400)))
@@ -425,8 +382,6 @@ class ScreensTest {
         val tools = chat.copy(items = toolItems())
         shot("05c-chat-tools") { ChatScreen(tools, ChatActions()) }
         shot("05c-chat-tools-dark", isDark = true) { ChatScreen(tools, ChatActions()) }
-        shot("05c-chat-tools-tile", look = UiStyle.Tile) { ChatScreen(tools, ChatActions()) }
-        shot("05c-chat-tools-tile-dark", isDark = true, look = UiStyle.Tile) { ChatScreen(tools, ChatActions()) }
         // Pictures as in the demo's 「README 截图」 session: a read with its thumbnail, a WebP without one, clauderc show.
         val pictures = chat.copy(items = imageItems())
         // Decoded up front: in the app a thumbnail decodes off the main thread a frame or two after it shows.
@@ -437,7 +392,6 @@ class ScreensTest {
         }
         shot("05d-chat-images") { ChatScreen(pictures, ChatActions()) }
         shot("05d-chat-images-dark", isDark = true) { ChatScreen(pictures, ChatActions()) }
-        shot("05d-chat-images-tile", look = UiStyle.Tile) { ChatScreen(pictures, ChatActions()) }
         val shotImage = pictures.items.first { it.tool?.toolUseId == "t1" }.tool!!.result!!.images!!.single()
         val shotWhole = java.util.Base64.getDecoder().decode(shotImage.thumb!!)
         shot("05e-viewer") { Box { ChatScreen(pictures, ChatActions()); ImageViewer(ViewerImages(listOf(Viewing(shotImage, null))), wholeOf = { shotWhole }, failedOf = { false }, onClosed = {}) } }
@@ -474,8 +428,8 @@ class ScreensTest {
         )
         val withAgents = sampleSessions.copy(sessions = sampleSessions.sessions.map { if (it.id == "s-work") it.copy(agents = running) else it })
         val sessions = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(withAgents, mapOf("api.anthropic.com" to "官方")))
-        for ((tail, isDark, s) in styleVariants) {
-            shot("11-sessions-agents$tail", isDark, nav = 0, look = s) { SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}) }
+        for ((tail, isDark) in brightness) {
+            shot("11-sessions-agents$tail", isDark, nav = 0) { SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}) }
         }
 
         fun agentCall(seq: Long, a: clauderc.app.protocol.Subagent) = ChatItem(
@@ -494,8 +448,8 @@ class ScreensTest {
                 agentCall(6, running[1]),
             ),
         )
-        for ((tail, isDark, s) in styleVariants) {
-            shot("12-chat-agents$tail", isDark, look = s) { ChatScreen(chat, ChatActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("12-chat-agents$tail", isDark) { ChatScreen(chat, ChatActions()) }
         }
         val blocked = chat.copy(state = SessionState.Idle, workingSinceMillis = null, unknownDialog = true, items = chat.items.take(2))
         shot("12-chat-unknown-dialog") { ChatScreen(blocked, ChatActions()) }
@@ -509,8 +463,8 @@ class ScreensTest {
         )
         val agentPage = ChatUiState(session = chat.session, loading = false, items = agentItems, state = SessionState.Working)
         val header = clauderc.app.chat.AgentHeader("排查断线重连的退避逻辑", "Explore", System.currentTimeMillis() - 48_000)
-        for ((tail, isDark, s) in styleVariants) {
-            shot("13-agent$tail", isDark, look = s) { clauderc.app.chat.AgentScreen(agentPage, header, ChatActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("13-agent$tail", isDark) { clauderc.app.chat.AgentScreen(agentPage, header, ChatActions()) }
         }
         shot("13-agent-ended") { clauderc.app.chat.AgentScreen(agentPage.copy(state = SessionState.Idle), header, ChatActions()) }
 
@@ -541,8 +495,8 @@ class ScreensTest {
         )
         val readme = session("s-readme", "README 截图", SessionState.Idle, "default")
         val term = clauderc.app.chat.TermUiState(session = readme, loading = false, screen = prompt)
-        for ((tail, isDark, s) in styleVariants) {
-            shot("14-term$tail", isDark, look = s) { clauderc.app.chat.TerminalScreen(term, onBack = {}, onKey = {}) }
+        for ((tail, isDark) in brightness) {
+            shot("14-term$tail", isDark) { clauderc.app.chat.TerminalScreen(term, onBack = {}, onKey = {}) }
         }
         val mcp = prompt.copy(
             lines = prompt.lines.take(19) + List(21) { r ->
@@ -586,16 +540,16 @@ class ScreensTest {
         val filtered = withDefault { it.copy(branchFilters = mapOf(app to "dev")) }
         val folded = withDefault { it.copy(foldedForks = setOf("s1")) }
         val asking = list.copy(switchAsk = clauderc.app.sessions.BranchSwitch(relaySvc, "relay-svc", "main", "修复重连"))
-        for ((tail, isDark, s) in styleVariants) {
+        for ((tail, isDark) in brightness) {
             val allTab = clauderc.app.sessions.InkListTab.All
-            shot("16-sessions-forks$tail", isDark, nav = 0, look = s, fresh = true) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
-            shot("16-sessions-filtered$tail", isDark, nav = 0, look = s, fresh = true) { SessionsScreen(filtered, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
-            shot("16-sessions-fork-folded$tail", isDark, nav = 0, look = s, fresh = true) { SessionsScreen(folded, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
+            shot("16-sessions-forks$tail", isDark, nav = 0, fresh = true) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
+            shot("16-sessions-filtered$tail", isDark, nav = 0, fresh = true) { SessionsScreen(filtered, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
+            shot("16-sessions-fork-folded$tail", isDark, nav = 0, fresh = true) { SessionsScreen(folded, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
             shot(
-                "16-branch-sheet$tail", isDark, nav = 0, look = s, fresh = true,
+                "16-branch-sheet$tail", isDark, nav = 0, fresh = true,
                 open = { compose.onNode(androidx.compose.ui.test.hasText("dev") and androidx.compose.ui.test.hasClickAction()).performClick() },
             ) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
-            shot("16-switch-busy$tail", isDark, nav = 0, look = s, fresh = true, open = {}) { SessionsScreen(asking, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
+            shot("16-switch-busy$tail", isDark, nav = 0, fresh = true, open = {}) { SessionsScreen(asking, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
         }
     }
 
@@ -630,31 +584,30 @@ class ScreensTest {
             org.robolectric.shadows.ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS)
             compose.mainClock.advanceTimeBy(50)
         }
-        fun git(s: UiStyle) {
-            if (s == UiStyle.Ink) compose.onNodeWithTag("inkChatCtlPill").performClick()
-            else compose.onNode(androidx.compose.ui.test.hasContentDescription("git")).performClick()
+        fun openControls() {
+            compose.onNodeWithTag("inkChatCtlPill").performClick()
             settle()
         }
         val allTab = clauderc.app.sessions.InkListTab.All
-        for ((tail, isDark, s) in styleVariants) {
-            shot("22-chat-limit$tail", isDark, look = s, fresh = true) { ChatScreen(chat, ChatActions()) }
-            shot("22-chat-limit-on$tail", isDark, look = s, fresh = true) { ChatScreen(on, ChatActions()) }
-            shot("22-git-menu$tail", isDark, look = s, fresh = true, open = { git(s) }) { ChatScreen(chat.copy(limit = null), ChatActions()) }
-            shot("22-fork-dialog$tail", isDark, look = s, fresh = true, open = {
-                git(s)
-                compose.onNode(androidx.compose.ui.test.hasText(if (s == UiStyle.Ink) "Fork 新会话" else "Fork")).performClick()
+        for ((tail, isDark) in brightness) {
+            shot("22-chat-limit$tail", isDark, fresh = true) { ChatScreen(chat, ChatActions()) }
+            shot("22-chat-limit-on$tail", isDark, fresh = true) { ChatScreen(on, ChatActions()) }
+            shot("22-git-menu$tail", isDark, fresh = true, open = { openControls() }) { ChatScreen(chat.copy(limit = null), ChatActions()) }
+            shot("22-fork-dialog$tail", isDark, fresh = true, open = {
+                openControls()
+                compose.onNode(androidx.compose.ui.test.hasText("Fork 新会话")).performClick()
                 settle()
             }) { ChatScreen(chat.copy(limit = null), ChatActions()) }
-            shot("22-worktree-dialog$tail", isDark, look = s, fresh = true, open = {
-                git(s)
-                compose.onNode(androidx.compose.ui.test.hasText(if (s == UiStyle.Ink) "新建 Worktree 会话" else "Worktree")).performClick()
+            shot("22-worktree-dialog$tail", isDark, fresh = true, open = {
+                openControls()
+                compose.onNode(androidx.compose.ui.test.hasText("新建 Worktree 会话")).performClick()
                 settle()
             }) { ChatScreen(chat.copy(limit = null), ChatActions()) }
             shot(
-                "22-branch-gone$tail", isDark, nav = 0, look = s, fresh = true,
+                "22-branch-gone$tail", isDark, nav = 0, fresh = true,
                 open = { compose.onNode(androidx.compose.ui.test.hasText("fix-reconnect") and androidx.compose.ui.test.hasClickAction()).performClick() },
             ) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
-            shot("22-swipe-open$tail", isDark, nav = 0, look = s, fresh = true, open = { compose.onNodeWithTag("sessionRow:s2").performTouchInput { swipeLeft() } }) {
+            shot("22-swipe-open$tail", isDark, nav = 0, fresh = true, open = { compose.onNodeWithTag("sessionRow:s2").performTouchInput { swipeLeft() } }) {
                 SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab)
             }
         }
@@ -677,22 +630,20 @@ class ScreensTest {
                 }
             })
         }
-        fun scrollToEmpty() = compose.onNodeWithTag("sessionList").performScrollToKey("h:anyrouter.top")
-        for ((tail, isDark, s) in styleVariants) {
-            shot("27-empty-profile$tail", isDark, nav = 0, look = s, fresh = true, open = { scrollToEmpty() }) {
+        fun scrollToEmpty() = compose.onNodeWithTag("sessionList").performScrollToKey("profile:m-1:anyrouter.top")
+        for ((tail, isDark) in brightness) {
+            shot("27-empty-profile$tail", isDark, nav = 0, fresh = true, open = { scrollToEmpty() }) {
                 SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab)
             }
-            shot("27-forget-profile$tail", isDark, nav = 0, look = s, fresh = true, open = {
+            shot("27-forget-profile$tail", isDark, nav = 0, fresh = true, open = {
                 scrollToEmpty()
                 compose.onNodeWithTag("forgetProfile:anyrouter.top").performClick()
             }) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
-            shot("27-session-stopping$tail", isDark, nav = 0, look = s, fresh = true, open = {
-                compose.onNodeWithTag("sessionList").performScrollToKey("g:default")
+            shot("27-session-stopping$tail", isDark, nav = 0, fresh = true, open = {
+                compose.onNodeWithTag("sessionList").performScrollToKey("dir:m-1:default:/Users/me/github/clauderc-app")
             }) { SessionsScreen(inFlight, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab) }
-            if (s == UiStyle.Ink) {
-                shot("27-active-fork-tree$tail", isDark, nav = 0, look = s, fresh = true) {
-                    SessionsScreen(list.copy(groups = groupSessions(active, emptyMap())), {}, {}, {}, { _, _ -> }, {}, {})
-                }
+            shot("27-active-fork-tree$tail", isDark, nav = 0, fresh = true) {
+                SessionsScreen(list.copy(groups = groupSessions(active, emptyMap())), {}, {}, {}, { _, _ -> }, {}, {})
             }
         }
     }
@@ -719,11 +670,11 @@ class ScreensTest {
             recent = listOf(dir, "/Users/me/github/SmallProjects/android/clauderc-app", "/Users/me/github/infra", "/Users/me/github/relay-svc", "/Users/me/notes", "/Users/me/github/site"),
             untrusted = dir,
         )
-        for ((tail, isDark, s) in styleVariants) {
-            shot("17-sessions-draft$tail", isDark, nav = 0, look = s, fresh = true) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}) }
-            shot("17-chat-draft$tail", isDark, look = s, fresh = true) { ChatScreen(chat, ChatActions()) }
-            shot("18-trust-sheet$tail", isDark, look = s, fresh = true, open = {}) { CreateSessionScreen(create, {}, {}, {}, {}, {}, {}) }
-            shot("18-trust-busy$tail", isDark, look = s, fresh = true, open = {}) { CreateSessionScreen(create.copy(trusting = true), {}, {}, {}, {}, {}, {}) }
+        for ((tail, isDark) in brightness) {
+            shot("17-sessions-draft$tail", isDark, nav = 0, fresh = true) { SessionsScreen(list, {}, {}, {}, { _, _ -> }, {}, {}) }
+            shot("17-chat-draft$tail", isDark, fresh = true) { ChatScreen(chat, ChatActions()) }
+            shot("18-trust-sheet$tail", isDark, fresh = true, open = {}) { CreateSessionMorphPanel(create, null, {}, {}, {}, {}, {}, {}) }
+            shot("18-trust-busy$tail", isDark, fresh = true, open = {}) { CreateSessionMorphPanel(create.copy(trusting = true), null, {}, {}, {}, {}, {}, {}) }
         }
     }
 
@@ -776,18 +727,18 @@ class ScreensTest {
                 ChatItem(3, ItemKind.ASSISTANT, text = "改好了。"),
             ),
         )
-        for ((tail, isDark, s) in styleVariants) {
-            shot("19-tools-edit$tail", isDark, look = s, fresh = true, open = { compose.onNodeWithText("config.json").performClick() }) { ChatScreen(edited, ChatActions()) }
-            shot("19-tools-folded$tail", isDark, look = s, fresh = true) { ChatScreen(chat, ChatActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("19-tools-edit$tail", isDark, fresh = true, open = { compose.onNodeWithText("config.json").performClick() }) { ChatScreen(edited, ChatActions()) }
+            shot("19-tools-folded$tail", isDark, fresh = true) { ChatScreen(chat, ChatActions()) }
             shot(
-                "19-tools-call$tail", isDark, look = s, fresh = true,
+                "19-tools-call$tail", isDark, fresh = true,
                 open = {
                     compose.onAllNodesWithTag("toolGroup")[0].performClick()
                     compose.mainClock.advanceTimeBy(600)
                     compose.onNodeWithText("AGENTS.md").performClick()
                 },
             ) { ChatScreen(chat.copy(items = items.take(8)), ChatActions()) }
-            shot("19-tools-fetching$tail", isDark, look = s, fresh = true, open = { compose.onNodeWithText("design.md").performClick() }) { ChatScreen(fetching, ChatActions()) }
+            shot("19-tools-fetching$tail", isDark, fresh = true, open = { compose.onNodeWithText("design.md").performClick() }) { ChatScreen(fetching, ChatActions()) }
         }
     }
 
@@ -833,8 +784,8 @@ class ScreensTest {
                 ChatItem(3, ItemKind.ASSISTANT, text = reply),
             ),
         )
-        for (s in UiStyle.entries) for (isDark in listOf(false, true)) {
-            shot("23-chat-markdown-${s.name.lowercase()}${if (isDark) "-dark" else ""}", isDark, look = s, fresh = true) { ChatScreen(chat, ChatActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("23-chat-markdown$tail", isDark, fresh = true) { ChatScreen(chat, ChatActions()) }
         }
     }
 
@@ -900,8 +851,8 @@ class ScreensTest {
                 ChatItem(2, ItemKind.ASSISTANT, text = reply),
             ),
         )
-        for (s in UiStyle.entries) for (isDark in listOf(false, true)) {
-            shot("24-chat-math-${s.name.lowercase()}${if (isDark) "-dark" else ""}", isDark, look = s, fresh = true) { ChatScreen(chat, ChatActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("24-chat-math$tail", isDark, fresh = true) { ChatScreen(chat, ChatActions()) }
         }
 
         val fractionReply = """
@@ -913,8 +864,8 @@ class ScreensTest {
                 ChatItem(2, ItemKind.ASSISTANT, text = fractionReply),
             ),
         )
-        for (s in UiStyle.entries) for (isDark in listOf(false, true)) {
-            shot("24b-chat-fraction-${s.name.lowercase()}${if (isDark) "-dark" else ""}", isDark, look = s, fresh = true) { ChatScreen(fractionChat, ChatActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("24b-chat-fraction$tail", isDark, fresh = true) { ChatScreen(fractionChat, ChatActions()) }
         }
     }
 
@@ -941,10 +892,9 @@ class ScreensTest {
             ),
         )
         val slide: () -> Unit = { compose.onNodeWithTag("userRow:3").performTouchInput { swipeLeft() } }
-        for (s in UiStyle.entries) for (isDark in listOf(false, true)) {
-            val tail = "${s.name.lowercase()}${if (isDark) "-dark" else ""}"
-            shot("25-chat-rewind-swipe-$tail", isDark, look = s, fresh = true, open = slide) { ChatScreen(chat, ChatActions()) }
-            shot("25-chat-rewind-sheet-$tail", isDark, look = s, fresh = true, open = {
+        for ((tail, isDark) in brightness) {
+            shot("25-chat-rewind-swipe$tail", isDark, fresh = true, open = slide) { ChatScreen(chat, ChatActions()) }
+            shot("25-chat-rewind-sheet$tail", isDark, fresh = true, open = {
                 slide()
                 repeat(10) { compose.mainClock.advanceTimeBy(50) }
                 compose.onNodeWithTag("rewindAction").performClick()
@@ -952,7 +902,7 @@ class ScreensTest {
         }
     }
 
-    /** Permission mode picker across all four styles, light and dark, with bypass unselected and selected. */
+    /** Permission mode picker in light and dark, with bypass unselected and selected. */
     @Test fun permissionModes() {
         compose.mainClock.autoAdvance = false
         val models = listOf(
@@ -968,24 +918,15 @@ class ScreensTest {
             hasMore = false,
             items = listOf(
                 ChatItem(1, ItemKind.USER, text = "给权限模式菜单加上跳过权限检查。"),
-                ChatItem(2, ItemKind.ASSISTANT, text = "好的，我先看一下四套样式里的权限模式入口。"),
+                ChatItem(2, ItemKind.ASSISTANT, text = "好的，我先看一下权限模式的入口。"),
             ),
         )
         val auto = base.copy(permissionMode = clauderc.app.protocol.PermissionMode.AUTO)
         val bypass = base.copy(permissionMode = clauderc.app.protocol.PermissionMode.BYPASS)
-        fun open(s: UiStyle): () -> Unit = {
-            val tag = when (s) {
-                UiStyle.Tile -> "chatModeButton"
-                UiStyle.Ink -> "inkChatCtlPill"
-                UiStyle.Clear -> "clearChatCtl"
-                UiStyle.Plate -> "plateChatCtl"
-            }
-            compose.onNodeWithTag(tag).performClick()
-        }
-        for (s in UiStyle.entries) for (isDark in listOf(false, true)) {
-            val tail = "${s.name.lowercase()}${if (isDark) "-dark" else ""}"
-            shot("28-chat-mode-$tail", isDark, look = s, fresh = true, open = open(s)) { ChatScreen(auto, ChatActions()) }
-            shot("28-chat-mode-bypass-$tail", isDark, look = s, fresh = true, open = open(s)) { ChatScreen(bypass, ChatActions()) }
+        val open: () -> Unit = { compose.onNodeWithTag("inkChatCtlPill").performClick() }
+        for ((tail, isDark) in brightness) {
+            shot("28-chat-mode$tail", isDark, fresh = true, open = open) { ChatScreen(auto, ChatActions()) }
+            shot("28-chat-mode-bypass$tail", isDark, fresh = true, open = open) { ChatScreen(bypass, ChatActions()) }
         }
     }
 
@@ -1007,10 +948,9 @@ class ScreensTest {
                 clauderc.app.protocol.ChatTask("4", "跑真实回归", status = "pending"),
             ),
         )
-        for (s in UiStyle.entries) for (isDark in listOf(false, true)) {
-            val tail = "${s.name.lowercase()}${if (isDark) "-dark" else ""}"
-            shot("26-chat-tasks-folded-$tail", isDark, look = s, fresh = true) { ChatScreen(chat, ChatActions()) }
-            shot("26-chat-tasks-open-$tail", isDark, look = s, fresh = true, open = { compose.onNodeWithTag("taskHead").performClick() }) { ChatScreen(chat, ChatActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("26-chat-tasks-folded$tail", isDark, fresh = true) { ChatScreen(chat, ChatActions()) }
+            shot("26-chat-tasks-open$tail", isDark, fresh = true, open = { compose.onNodeWithTag("taskHead").performClick() }) { ChatScreen(chat, ChatActions()) }
         }
     }
 
@@ -1022,15 +962,15 @@ class ScreensTest {
             "/Users/me/homework/machine-learning", "/Users/me/homework/思政报告", "/Users/me/homework/physics-experiment",
             "/Users/me/homework/cry-liquid", "/Users/me/notes",
         )
-        for ((tail, isDark, s) in styleVariants) {
-            shot("21-recent-dirs$tail", isDark, nav = 1, look = s, fresh = true, open = { compose.onAllNodesWithText("选择目录")[0].performClick() }) {
+        for ((tail, isDark) in brightness) {
+            shot("21-recent-dirs$tail", isDark, nav = 1, fresh = true, open = { compose.onAllNodesWithText("选择目录")[0].performClick() }) {
                 GitScreen(GitUiState(dirs = dirs), GitActions())
             }
         }
     }
 
     /**
-     * README's screenshots in 浮墨 (Ink), plus the four-style showcase strip, light and dark:
+     * README's screenshots, light and dark:
      * one made-up developer's day on 「书房的 Mac」 with shop-web, shop-api and infra.
      */
     @Test fun readmeShots() {
@@ -1149,22 +1089,12 @@ class ScreensTest {
         )
         val git = GitUiState(dir = web, status = GitStatusResponse("main", "origin/main", 2, 0), commits = commits)
 
-        for (isDark in listOf(false, true)) {
-            val tail = if (isDark) "-dark" else ""
-            val s = UiStyle.Ink
-            shot("readme-sessions$tail", isDark, nav = 0, look = s, fresh = true) { SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}) }
-            shot("readme-permission$tail", isDark, look = s, fresh = true) { ChatScreen(checkout, ChatActions()) }
-            shot("readme-agents$tail", isDark, look = s, fresh = true) { ChatScreen(timeout, ChatActions()) }
-            shot("readme-git$tail", isDark, nav = 1, look = s, fresh = true) { GitScreen(git, GitActions()) }
+        for ((tail, isDark) in brightness) {
+            shot("readme-sessions$tail", isDark, nav = 0, fresh = true) { SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}) }
+            shot("readme-permission$tail", isDark, fresh = true) { ChatScreen(checkout, ChatActions()) }
+            shot("readme-agents$tail", isDark, fresh = true) { ChatScreen(timeout, ChatActions()) }
+            shot("readme-git$tail", isDark, nav = 1, fresh = true) { GitScreen(git, GitActions()) }
             cover(tail, isDark)
-
-            // Four-style comparison strip: 浮墨 · 素卡 · 清玻 · 印版
-            for (st in UiStyle.entries) {
-                shot("readme-style-${st.name.lowercase()}$tail", isDark, nav = 0, look = st, pendingTitle = "结算页改版", fresh = true) {
-                    SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {})
-                }
-            }
-            stylesCover(tail, isDark)
         }
     }
 
@@ -1181,7 +1111,6 @@ class ScreensTest {
         }
         var view: android.view.View? = null
         dark = isDark
-        style = UiStyle.Ink
         content = {
             view = LocalView.current
             val backdrop = if (isDark) Color(0xFF0A0A0C) else Color(0xFFF2F0EA)
@@ -1259,26 +1188,10 @@ class ScreensTest {
         )
     }
 
-    private fun stylesCover(tail: String, isDark: Boolean) {
-        composeCoverCanvas(
-            filename = "readme-styles$tail.png",
-            isDark = isDark,
-            canvasHeight = 840,
-            entries = UiStyle.entries.map { "readme-style-${it.name.lowercase()}$tail.png" to 30 },
-        )
-    }
+    private val brightness = listOf("" to false, "-dark" to true)
 
-    /** Variants across the four styles. */
-    private val styleVariants = listOf(
-        Triple("", false, UiStyle.Clear),
-        Triple("-dark", true, UiStyle.Clear),
-        Triple("-plate", false, UiStyle.Plate),
-        Triple("-tile", false, UiStyle.Tile),
-        Triple("-ink", true, UiStyle.Ink),
-    )
-
-    /** Each style's pages in light and dark, the same ones the demo shows (design/ui-mockup/demo.html). */
-    @Test fun stylePages() {
+    /** The pages in light and dark, the same ones the demo shows (design/ui-mockup/demo.html). */
+    @Test fun demoPages() {
         compose.mainClock.autoAdvance = false
         val sessions = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(sampleSessions, mapOf("api.anthropic.com" to "官方")), usage = sampleUsage())
         val items = listOf(
@@ -1333,20 +1246,13 @@ class ScreensTest {
             PendingEntry("m-2", "MacBook Pro", session("s-m2", "补协议单测", SessionState.Pending, "default")),
         )
         val patch = "@@ -1,14 +1,32 @@\n package protocol\n \n import (\n-\t\"testing\"\n+\t\"errors\"\n+\t\"testing\"\n )\n \n-func TestEnvelope(t *testing.T) {\n+func TestEnvelopeRoundTrip(t *testing.T) {\n"
-        for (s in UiStyle.entries) for (isDark in listOf(false, true)) {
-            val look = Appearance(s, if (isDark) ThemeMode.Dark else ThemeMode.Light, AccentChoice.Default)
-            val tail = if (isDark) "-dark" else ""
-            val name = s.name.lowercase()
-            shot("$name-02-sessions$tail", isDark, nav = 0, look = s) {
-                SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending)
+        for ((tail, isDark) in brightness) {
+            val look = Appearance(if (isDark) ThemeMode.Dark else ThemeMode.Light, AccentChoice.Default)
+            shot("page-02-sessions$tail", isDark, nav = 0, fresh = true) {
+                SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {})
             }
-            if (s == UiStyle.Plate) {
-                shot("$name-02-sessions-dock$tail", isDark, nav = 0, look = s, navPlate = PlateNavStyle.Dock) {
-                    SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending)
-                }
-            }
-            if (s == UiStyle.Ink && isDark) {
-                shot("$name-02b-drawer-dark", isDark = true, nav = 0, look = s, fresh = true, open = {
+            if (isDark) {
+                shot("page-02b-drawer-dark", isDark = true, nav = 0, fresh = true, open = {
                     compose.onNodeWithTag("inkDrawerButton").performClick()
                 }) {
                     var open by remember { mutableStateOf(false) }
@@ -1354,12 +1260,12 @@ class ScreensTest {
                         open = open, machine = sessions.machine, dirs = sessions.groups.orEmpty().flatMap { it.dirs }.distinctBy { it.cwd },
                         totalSessions = sampleSessions.sessions.size, selection = remember { Selection() }, nav = androidx.navigation.compose.rememberNavController(),
                         onScanPairAt = {}, onClose = { open = false },
-                    ) { _, _ ->
-                        SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending, onOpenDrawer = { open = true })
+                    ) {
+                        SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, onOpenDrawer = { open = true })
                     }
                 }
-                shot("$name-02c-hub-morph-dark", isDark = true, nav = 0, look = s, fresh = true, open = {}) {
-                    SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending)
+                shot("page-02c-hub-morph-dark", isDark = true, nav = 0, fresh = true, open = {}) {
+                    SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {})
                     InkHubSheet(
                         pending = samplePending,
                         machines = machineList,
@@ -1370,8 +1276,8 @@ class ScreensTest {
                         onPair = {},
                     )
                 }
-                shot("$name-07b-commit-morph-dark", isDark = true, nav = 1, look = s, fresh = true, open = {}) {
-                    GitScreen(git, GitActions(), pendingCount = 2)
+                shot("page-07b-commit-morph-dark", isDark = true, nav = 1, fresh = true, open = {}) {
+                    GitScreen(git, GitActions())
                     CommitMorphPanel(
                         dir = "/Users/me/code/clauderc-app",
                         hash = "a1f3c92",
@@ -1384,8 +1290,8 @@ class ScreensTest {
                         onOpenFileAt = { _, _ -> },
                     )
                 }
-                shot("$name-08b-diff-morph-dark", isDark = true, nav = 1, look = s, fresh = true, open = {}) {
-                    GitScreen(git.copy(tab = GitTab.Status), GitActions(), pendingCount = 2)
+                shot("page-08b-diff-morph-dark", isDark = true, nav = 1, fresh = true, open = {}) {
+                    GitScreen(git.copy(tab = GitTab.Status), GitActions())
                     DiffMorphPanel(
                         path = "internal/protocol/envelope.go",
                         subtitle = "未暂存",
@@ -1397,64 +1303,28 @@ class ScreensTest {
                     )
                 }
             }
-            if (s == UiStyle.Plate && !isDark) {
-                shot("$name-02b-slip", isDark = false, nav = 0, look = s, fresh = true, open = {
-                    compose.onNodeWithTag("plateMachineTrigger").performClick()
-                }) {
-                    SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending)
-                }
-                shot("$name-03b-ctl-slip", isDark = false, look = s, fresh = true, open = {
-                    compose.onNodeWithTag("plateChatCtl").performClick()
-                }) {
-                    ChatScreen(chat.copy(models = listOf(clauderc.app.protocol.ModelOption("opus", "Opus 4.6", current = true), clauderc.app.protocol.ModelOption("sonnet", "Sonnet 4.6", current = false))), ChatActions())
-                }
+            shot("page-03-chat$tail", isDark) { ChatScreen(chat, ChatActions()) }
+            shot("page-03b-chat-other$tail", isDark, fresh = true, open = {
+                compose.onNodeWithText("其他").performClick()
+            }) { ChatScreen(chat.copy(pending = question), ChatActions()) }
+            shot("page-04d-create-form$tail", isDark, fresh = true, open = {}) { CreateSessionMorphPanel(createForm, null, {}, {}, {}, {}, {}, {}) }
+            shot("page-04-create$tail", isDark, fresh = true, open = {}) { CreateSessionMorphPanel(create, null, {}, {}, {}, {}, {}, {}) }
+            shot("page-04b-create-custom$tail", isDark, fresh = true, open = {}) { CreateSessionMorphPanel(createCustom, null, {}, {}, {}, {}, {}, {}) }
+            shot("page-04c-create-note$tail", isDark, fresh = true, open = {}) { CreateSessionMorphPanel(createNote, null, {}, {}, {}, {}, {}, {}) }
+            shot("page-05-git$tail", isDark, nav = 1) { GitScreen(git, GitActions()) }
+            shot("page-06-status$tail", isDark, nav = 1) { GitScreen(git.copy(tab = GitTab.Status, busySession = "clauderc 协议"), GitActions()) }
+            shot("page-06b-commit-sheet$tail", isDark, nav = 1, fresh = true, open = {
+                compose.onNodeWithTag("gitCommitBar").performClick()
+            }) {
+                GitScreen(git.copy(tab = GitTab.Status), GitActions())
             }
-            if (s == UiStyle.Clear && !isDark) {
-                shot("$name-02b-drop", isDark = false, nav = 0, look = s, fresh = true, open = {
-                    compose.onNodeWithTag("clearMachineTrigger").performClick()
-                }) {
-                    SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, pendingEntries = samplePending)
-                }
-            }
-            if (s == UiStyle.Tile && !isDark) {
-                shot("$name-05b-sheet", isDark = false, nav = 1, look = s, fresh = true, open = {
-                    compose.onNodeWithTag("tileGitWhere").performClick()
-                }) {
-                    GitScreen(git.copy(dirs = listOf("/Users/me/code/clauderc-app", "/Users/me/code/relay-svc", "/Users/me/notes")), GitActions(), pendingCount = 2)
-                }
-            }
-            shot("$name-03-chat$tail", isDark, look = s) { ChatScreen(chat, ChatActions()) }
-            if (!isDark || s == UiStyle.Ink) {
-                shot("$name-03b-chat-other$tail", isDark, look = s, fresh = true, open = {
-                    compose.onNodeWithText("其他").performClick()
-                }) { ChatScreen(chat.copy(pending = question), ChatActions()) }
-                shot("$name-04d-create-form$tail", isDark, look = s) { CreateSessionScreen(createForm, {}, {}, {}, {}, {}, {}) }
-            }
-            shot("$name-04-create$tail", isDark, look = s) { CreateSessionScreen(create, {}, {}, {}, {}, {}, {}) }
-            shot("$name-04b-create-custom$tail", isDark, look = s) { CreateSessionScreen(createCustom, {}, {}, {}, {}, {}, {}) }
-            shot("$name-04c-create-note$tail", isDark, look = s) { CreateSessionScreen(createNote, {}, {}, {}, {}, {}, {}) }
-            shot("$name-05-git$tail", isDark, nav = 1, look = s) { GitScreen(git, GitActions(), pendingCount = 2) }
-            shot("$name-06-status$tail", isDark, nav = 1, look = s) { GitScreen(git.copy(tab = GitTab.Status, busySession = "clauderc 协议"), GitActions(), pendingCount = 2) }
-            if (!isDark || s == UiStyle.Ink) {
-                shot("$name-06b-commit-sheet$tail", isDark, nav = 1, look = s, fresh = true, open = {
-                    compose.onNodeWithTag("gitCommitBar").performClick()
-                }) {
-                    GitScreen(git.copy(tab = GitTab.Status), GitActions(), pendingCount = 2)
-                }
-            }
-            shot("$name-07-commit$tail", isDark, look = s) { CommitScreen("a1f3c92", Loadable(show), onBack = {}, onOpenFile = {}) }
-            shot("$name-08-diff$tail", isDark, look = s) { DiffScreen("envelope.go", "a1f3c92", Loadable(GitDiffResponse("envelope.go", patch = patch)), onBack = {}) }
-            shot("$name-09-pair$tail", isDark, look = s) { PairScreen(PairUiState.Scanning, {}, {}, scanner = { _, _ -> }) }
-            shot("$name-10-settings$tail", isDark, nav = 2, look = s) {
+            shot("page-10-settings$tail", isDark, nav = 2) {
                 SettingsScreen(
                     look,
-                    null,
                     wallpaperAvailable = true,
-                    onStyle = { _, _ -> },
                     onMode = { _, _ -> },
                     onAccent = { _, _ -> },
                     relays = relays,
-                    pendingCount = 2,
                     versionName = "1.4.0",
                     machine = machineList.first(),
                     machines = machineList,
@@ -1541,7 +1411,7 @@ class ScreensTest {
         )
     }
 
-    /** Visual check for split-reply seams in Tile and Ink (light & dark) and Plate. */
+    /** Visual check for split-reply seams. */
     @Test fun splitReplySeams() {
         compose.mainClock.autoAdvance = false
         val longReply = buildString {
@@ -1551,7 +1421,7 @@ class ScreensTest {
             append((1..80).joinToString("\n") { i -> "func step$i(n int) int { return n + $i } // 第 $i 行示例说明" })
             append("\n```\n\n")
             append("## 第三块：接缝下方\n\n")
-            append("这是接缝下方的短段，素卡和浮墨的底色、圆角与描边在接缝处应完全连续，不能出现横线或列表间距。\n\n")
+            append("这是接缝下方的短段，底色、圆角与描边在接缝处应完全连续，不能出现横线或列表间距。\n\n")
             append("```sh\ngo test ./...\n```\n\n")
             append("最底部段落收尾，同时展示底部圆角与连续边框。")
         }
@@ -1563,26 +1433,14 @@ class ScreensTest {
                 ChatItem(2, ItemKind.ASSISTANT, text = longReply),
             ),
         )
-        val variants = listOf(
-            Triple("seam-tile-light", false, UiStyle.Tile),
-            Triple("seam-tile-dark", true, UiStyle.Tile),
-            Triple("seam-ink-light", false, UiStyle.Ink),
-            Triple("seam-ink-dark", true, UiStyle.Ink),
-            Triple("seam-plate-light", false, UiStyle.Plate),
-        )
-        for ((name, isDark, look) in variants) {
-            shot(name, isDark = isDark, look = look, fresh = true) { ChatScreen(chat, ChatActions()) }
-        }
+        for ((tail, isDark) in brightness) shot("seam$tail", isDark, fresh = true) { ChatScreen(chat, ChatActions()) }
         // Short chunk 0 followed by a >6000-char single block puts the top corners and chunk 0 -> chunk 1 seam in view.
-        val topReply = "第一块：顶部短段，用来核对素卡和浮墨第一块的上圆角以及与第二块之间的接缝。\n\n```go\n" +
+        val topReply = "第一块：顶部短段，用来核对第一块的上圆角以及与第二块之间的接缝。\n\n```go\n" +
             (1..140).joinToString("\n") { i -> "func step$i(n int) int { return n + $i } // 第 $i 行示例说明" } + "\n```"
         val topChat = chat.copy(items = listOf(ChatItem(1, ItemKind.ASSISTANT, text = topReply)))
-        for ((name, isDark, look) in listOf(
-            Triple("seam-ink-top-light", false, UiStyle.Ink),
-            Triple("seam-ink-top-dark", true, UiStyle.Ink),
-            Triple("seam-tile-top-light", false, UiStyle.Tile),
-        )) {
-            shot(name, isDark = isDark, look = look, fresh = true, open = {
+        for ((tail, isDark) in brightness) {
+
+            shot("seam-top$tail", isDark, fresh = true, open = {
                 compose.onNodeWithTag("chatList").performScrollToIndex(1)
             }) { ChatScreen(topChat, ChatActions()) }
         }
@@ -1684,29 +1542,22 @@ class ScreensTest {
             ),
         )
         val allTab = clauderc.app.sessions.InkListTab.All
-        val looks = listOf(
-            Triple("tile", false, UiStyle.Tile),
-            Triple("ink", true, UiStyle.Ink),
-            Triple("clear", false, UiStyle.Clear),
-            Triple("plate", false, UiStyle.Plate),
-        )
-        for ((slug, isDark, look) in looks) {
-            shot("r21-sessions-$slug", isDark = isDark, nav = 0, look = look, fresh = true) {
+        for ((tail, isDark) in brightness) {
+            shot("r21-sessions$tail", isDark = isDark, nav = 0, fresh = true) {
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
                     SessionsScreen(
                         sessionsState, {}, {}, {}, { _, _ -> }, {}, {},
-                        machines = machineList,
                         initialInkTab = allTab,
                     )
                 }
             }
-            shot("r21-chat-$slug", isDark = isDark, look = look, fresh = true) {
+            shot("r21-chat$tail", isDark = isDark, fresh = true) {
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
                     ChatScreen(chatState, ChatActions())
                 }
             }
             shot(
-                "r21-keepalive-$slug", isDark = isDark, look = look, fresh = true,
+                "r21-keepalive$tail", isDark = isDark, fresh = true,
                 open = { compose.onNodeWithTag("chatCacheButton").performClick() },
             ) {
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
@@ -1715,35 +1566,11 @@ class ScreensTest {
             }
         }
         shot(
-            "r21-usage-tile", isDark = false, nav = 0, look = UiStyle.Tile, fresh = true,
-            open = { compose.onNodeWithTag("tileUsageCard").performClick() },
-        ) {
-            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
-            }
-        }
-        shot(
-            "r21-usage-ink", isDark = true, nav = 0, look = UiStyle.Ink, fresh = true,
+            "r21-usage", isDark = true, nav = 0, fresh = true,
             open = { compose.onNodeWithTag("inkMachinePill").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, initialInkTab = allTab)
-            }
-        }
-        shot(
-            "r23-usage-clear", isDark = false, nav = 0, look = UiStyle.Clear, fresh = true,
-            open = { compose.onNodeWithTag("clearUsageGrid").performClick() },
-        ) {
-            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
-            }
-        }
-        shot(
-            "r23-usage-plate", isDark = false, nav = 0, look = UiStyle.Plate, fresh = true,
-            open = { compose.onNodeWithTag("plateUsageBlock").performClick() },
-        ) {
-            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab)
             }
         }
         val expiredWarnChat = chatState.copy(cache = SessionCache(now.minusSeconds(10 * minute), CacheTtl.OneHour))
@@ -1754,12 +1581,12 @@ class ScreensTest {
                 keepAlive = KeepAlive(KeepAliveMode.Always, 5, last = KeepAliveAttempt(now.minusSeconds(15 * minute))),
             ),
         )
-        shot("r21-chat-plate-expired-warn", isDark = false, look = UiStyle.Plate, fresh = true) {
+        shot("r21-chat-expired-warn", isDark = false, fresh = true) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
                 ChatScreen(expiredWarnChat, ChatActions())
             }
         }
-        shot("r21-chat-plate-expired-keep", isDark = false, look = UiStyle.Plate, fresh = true) {
+        shot("r21-chat-expired-keep", isDark = false, fresh = true) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
                 ChatScreen(expiredKeepChat, ChatActions())
             }
@@ -1829,20 +1656,14 @@ class ScreensTest {
         )
         val relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected))
         val allTab = clauderc.app.sessions.InkListTab.All
-        val looks = listOf(
-            Triple("tile", false, UiStyle.Tile),
-            Triple("ink", true, UiStyle.Ink),
-            Triple("clear", false, UiStyle.Clear),
-            Triple("plate", false, UiStyle.Plate),
-        )
-        for ((slug, isDark, look) in looks) {
-            shot("r22-chat-working-$slug", isDark = isDark, look = look, fresh = true) {
+        for ((tail, isDark) in brightness) {
+            shot("r22-chat-working$tail", isDark = isDark, fresh = true) {
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
                     ChatScreen(workingChat, ChatActions())
                 }
             }
             shot(
-                "r22-keepalive-working-$slug", isDark = isDark, look = look, fresh = true,
+                "r22-keepalive-working$tail", isDark = isDark, fresh = true,
                 open = { compose.onNodeWithTag("chatCacheButton").performClick() },
             ) {
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
@@ -1851,19 +1672,11 @@ class ScreensTest {
             }
         }
         shot(
-            "r22-usage-clash-tile", isDark = false, nav = 0, look = UiStyle.Tile, fresh = true,
-            open = { compose.onNodeWithTag("tileUsageCard").performClick() },
-        ) {
-            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList)
-            }
-        }
-        shot(
-            "r22-usage-clash-ink", isDark = true, nav = 0, look = UiStyle.Ink, fresh = true,
+            "r22-usage-clash", isDark = true, nav = 0, fresh = true,
             open = { compose.onNodeWithTag("inkMachinePill").performClick() },
         ) {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, machines = machineList, initialInkTab = allTab)
+                SessionsScreen(sessionsState, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = allTab)
             }
         }
     }

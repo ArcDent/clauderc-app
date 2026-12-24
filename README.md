@@ -10,7 +10,6 @@
 
 <p align="center">
   <a href="#功能一览">功能一览</a> ·
-  <a href="#四套外观">四套外观</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#配置">配置</a> ·
   <a href="../../releases/latest">下载最新版</a>
@@ -19,10 +18,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/cover-dark.png">
-    <img alt="clauderc 浮墨样式：会话列表、权限确认、子代理与任务清单、Git 时间线" src="design/screenshots/cover.png" width="100%">
+    <img alt="clauderc 界面：会话列表、权限确认、子代理与任务清单、Git 时间线" src="design/screenshots/cover.png" width="100%">
   </picture>
   <br>
-  <sub>浮墨默认样式 · 会话列表 · 权限确认 · 子代理与任务清单 · Git 时间线</sub>
+  <sub>会话列表 · 权限确认 · 子代理与任务清单 · Git 时间线</sub>
 </p>
 
 ---
@@ -44,6 +43,7 @@
       <h3>会话与多机管理</h3>
       <ul>
         <li>底栏为「会话 / git / 设置」，页内随时切换多台目标机，跨机待确认一步直达</li>
+        <li>可以打开「等你时通知」：锁屏时有会话等你就弹系统通知，点开直接进那个会话</li>
         <li>按启动档位（接口地址）与工作目录双层分组，支持活跃筛选、分支标记与折叠</li>
         <li>新建会话可沿用已有档位、使用账户登录或自填接口地址与 API key，各档模型均可修改</li>
         <li>支持停止、移出、Fork 当前会话，或照当前会话在新的 worktree 中开启独立分支会话</li>
@@ -69,17 +69,6 @@
     </td>
   </tr>
 </table>
-
-## 四套外观
-
-内置 **浮墨、素卡、清玻、印版** 四套独立UI，按顺序如下：
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/styles-dark.png">
-    <img alt="clauderc 四套外观：浮墨、素卡、清玻、印版" src="design/screenshots/styles.png" width="100%">
-  </picture>
-</p>
 
 ## 快速开始
 

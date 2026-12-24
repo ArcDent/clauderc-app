@@ -3,6 +3,8 @@ package clauderc.app.sessions
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -38,17 +40,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.material3.Text
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
-import clauderc.app.ClaudercNavHost
-import clauderc.app.CreateRoute
-import clauderc.app.CreateSessionPage
-import clauderc.app.HomeRoute
-import clauderc.app.data.UiStyle
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -98,27 +89,25 @@ class TrustSheetTest {
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
                 val state by vm.state.collectAsState()
-                CreateSessionScreen(
-                    state, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+                CreateSessionMorphPanel(
+                    state, null, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
                     onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
                 )
             }
         }
         compose.waitUntil(5_000) { has("new-repo") }
-        assertEquals(1, compose.onAllNodes(hasText("~/github/new-repo")).fetchSemanticsNodes().size)
-        compose.onNodeWithText("new-repo").performClick()
 
         // The agent answers notTrusted: the sheet names the directory.
         compose.onNode(hasText("启动") and hasClickAction()).performClick()
         compose.waitUntil(5_000) { has("这个目录还没被信任") }
         compose.onNodeWithText("Claude Code 信任目录后才能在里面启动会话，之后它能读写和运行这里的文件。").assertIsDisplayed()
-        assertEquals("the sheet names it beside the list's own row", 2, compose.onAllNodes(hasText("~/github/new-repo")).fetchSemanticsNodes().size)
+        assertEquals("the sheet names it", 1, compose.onAllNodes(hasText("~/github/new-repo")).fetchSemanticsNodes().size)
         compose.onNodeWithText("信任并新建").assertIsDisplayed()
         // The form starts on the account login with its profile's models.
         assertEquals(listOf(SessionCreateRequest(dir, models = officialModels)), creates().map { it.copy(clientReqId = null) })
 
         // 「取消」 closes it and sends nothing more.
-        compose.onNodeWithText("取消").performClick()
+        compose.onNode(hasText("取消") and !hasAnyAncestor(hasTestTag("inkCreateMorph"))).performClick()
         compose.waitUntil(5_000) { !has("这个目录还没被信任") }
         runBlocking { delay(300) }
         compose.waitForIdle()
@@ -159,8 +148,8 @@ class TrustSheetTest {
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
                 val state by vm.state.collectAsState()
-                CreateSessionScreen(
-                    state, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
+                CreateSessionMorphPanel(
+                    state, null, {}, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
                     onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
                 )
             }
@@ -185,39 +174,6 @@ class TrustSheetTest {
         compose.waitUntil(5_000) { has("这个目录还没被信任") }
     }
 
-    @Test fun systemBackFromCreateReportsNotTrustedOnceDuringTheExitSlide() {
-        val answer = CompletableDeferred<Unit>()
-        relay.on(Method.SESSION_CREATE) {
-            answer.await()
-            throw RemoteException(ErrorCode.NOT_TRUSTED, "Claude Code 还没信任这个目录")
-        }
-        val notices = CopyOnWriteArrayList<String>()
-        val vm = CreateSessionViewModel("m-1", Fleet(relay, scope), relay, profileNames(tmp.root, storeScope), appScope = scope, onNotice = { notices += it })
-        lateinit var nav: NavHostController
-        lateinit var back: OnBackPressedDispatcher
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
-                back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-                nav = rememberNavController()
-                ClaudercNavHost(nav, startDestination = HomeRoute) {
-                    composable<HomeRoute> { Text("会话") }
-                    composable<CreateRoute> { CreateSessionPage(vm, nav, it) }
-                }
-            }
-        }
-        compose.runOnIdle { nav.navigate(CreateRoute("m-1")) }
-        compose.waitUntil(5_000) { has("new-repo") }
-        compose.onNodeWithText("启动").performClick()
-        compose.waitUntil(5_000) { creates().size == 1 }
-        compose.mainClock.autoAdvance = false
-        compose.runOnUiThread { back.onBackPressed(); answer.complete(Unit) }
-        compose.mainClock.advanceTimeBy(60)
-        assertEquals(listOf("目录未受信任，会话没有建成"), notices.toList())
-        compose.onNodeWithText("信任并新建").assertDoesNotExist()
-        compose.mainClock.advanceTimeBy(600)
-        assertEquals(1, notices.size)
-    }
-
     @Test fun notTrustedWhileClosingCreateMorphPanelShowsNoticeWithoutTrustSheet() = notTrustedAfterClosingPanel(100)
 
     @Test fun notTrustedAfterCreateMorphPanelIsGoneShowsNoticeWithoutTrustSheet() = notTrustedAfterClosingPanel(600)
@@ -237,7 +193,7 @@ class TrustSheetTest {
         val vm = CreateSessionViewModel("m-1", Fleet(localRelay, scope), localRelay, profileNames(tmp.root, storeScope), appScope = scope, onNotice = { notices += it })
         var open by androidx.compose.runtime.mutableStateOf(true)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = clauderc.app.data.UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 if (open) {
                     val state by vm.state.collectAsState()
                     CreateSessionMorphPanel(

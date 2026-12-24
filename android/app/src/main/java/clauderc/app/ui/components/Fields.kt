@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -29,18 +28,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
 
 /**
- * Form text field styled per [UiStyle] (demo.html `.f-inp` and `.f-ta`):
- * - 浮墨: 16dp rounded dark/warm well with subtle edge and monochrome inverse focus border.
- * - 素卡: 14dp rounded surface well with accent focus border.
- * - 清玻: 12dp rounded surface well with accent focus border.
- * - 印版: 0dp square paper box with 1.5dp ink border and 3dp hard shadow on focus.
+ * Form text field (demo.html `.f-inp` and `.f-ta`): a 16dp rounded well with a hairline edge, darker when focused.
  * Single-line fields sit centered in at least 42dp; multi-line fields align top in at least 76dp.
  */
 @Composable
@@ -60,45 +53,21 @@ fun UnderlineField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = when (ui) {
-        UiStyle.Plate -> RectangleShape
-        UiStyle.Ink -> RoundedCornerShape(16.dp)
-        UiStyle.Tile -> RoundedCornerShape(14.dp)
-        UiStyle.Clear -> RoundedCornerShape(12.dp)
-    }
-    val fill = when {
-        ui == UiStyle.Plate -> c.bg
-        ui == UiStyle.Ink -> c.surface2
-        ui == UiStyle.Clear && c.isDark -> c.surface2.copy(alpha = 0.65f)
-        else -> c.surface
-    }
-    val focusColor = when (ui) {
-        UiStyle.Plate -> c.fg
-        UiStyle.Ink -> c.inverse
-        UiStyle.Tile, UiStyle.Clear -> c.accent
-    }
+    val shape = RoundedCornerShape(16.dp)
+    val fill = c.surface2
+    val focusColor = c.inverse
     val borderColor = when {
         error -> c.danger
-        !enabled && ui == UiStyle.Plate -> c.fg3
-        ui == UiStyle.Plate -> c.fg
         focused -> focusColor
-        ui == UiStyle.Ink -> c.edge
-        ui == UiStyle.Clear && c.isDark -> c.surface2
-        else -> c.line
+        else -> c.edge
     }
-    val cursorColor = when {
-        error -> c.danger
-        ui == UiStyle.Plate -> c.fg
-        ui == UiStyle.Ink -> c.fg
-        else -> c.accent
-    }
+    val cursorColor = if (error) c.danger else c.fg
     val selection = remember(cursorColor) {
         TextSelectionColors(handleColor = cursorColor, backgroundColor = cursorColor.copy(alpha = 0.24f))
     }
-    val textLineHeight = if (singleLine) TextUnit.Unspecified else if (ui == UiStyle.Ink) 26.sp else 1.5.em
+    val textLineHeight = if (singleLine) TextUnit.Unspecified else 26.sp
     CompositionLocalProvider(LocalTextSelectionColors provides selection) {
         BasicTextField(
             value = value,
@@ -115,7 +84,7 @@ fun UnderlineField(
             textStyle = TextStyle(
                 color = if (enabled) c.fg else c.fg3,
                 fontSize = fontSize,
-                fontWeight = if (ui == UiStyle.Plate) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = FontWeight.Normal,
                 fontFamily = if (mono) MonoFamily else null,
                 lineHeight = textLineHeight,
             ),
@@ -124,17 +93,10 @@ fun UnderlineField(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = if (singleLine) 42.dp else 76.dp)
-                        .then(
-                            if (ui == UiStyle.Plate && focused && enabled) {
-                                Modifier.plateHardShadow(if (error) c.danger else c.fg, 3.dp)
-                            } else {
-                                Modifier
-                            },
-                        )
                         .clip(shape)
                         .background(fill)
                         .border(1.5.dp, borderColor, shape)
-                        .padding(horizontal = 12.dp, vertical = if (singleLine) 9.dp else if (ui == UiStyle.Ink) 12.dp else 10.dp),
+                        .padding(horizontal = 12.dp, vertical = if (singleLine) 9.dp else 12.dp),
                     contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
                 ) {
                     if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -161,7 +123,7 @@ fun FieldLabel(text: String, modifier: Modifier = Modifier, mono: Boolean = fals
         text,
         modifier = modifier,
         fontSize = if (mono) Clauderc.fontSizes.monoSm else Clauderc.fontSizes.caption,
-        fontWeight = if (Clauderc.style == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.Medium,
+        fontWeight = FontWeight.Medium,
         fontFamily = if (mono) MonoFamily else null,
         color = Clauderc.colors.fg2,
     )

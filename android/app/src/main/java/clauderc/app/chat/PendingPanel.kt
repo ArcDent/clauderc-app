@@ -1,9 +1,5 @@
 package clauderc.app.chat
 
-import clauderc.app.ui.components.plateBox
-import clauderc.app.ui.components.glassPane
-import clauderc.app.ui.components.LocalGlassSource
-import clauderc.app.data.UiStyle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -34,12 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -54,10 +46,8 @@ import clauderc.app.protocol.Answer
 import clauderc.app.protocol.Pending
 import clauderc.app.protocol.PendingKind
 import clauderc.app.protocol.Question
-import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
-import clauderc.app.ui.components.StatusGlyph
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.UnderlineField
 import clauderc.app.ui.components.WaitDot
@@ -76,51 +66,16 @@ fun PendingPanel(
     onAllow: () -> Unit,
     onDeny: () -> Unit,
     onAnswer: (List<Answer>) -> Unit,
-    inIsland: Boolean = false,
 ) {
-    val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
-    val surface = when {
-        inIsland -> Modifier
-        ui == UiStyle.Clear -> {
-            val corner = Clauderc.radii.lg
-            val shape = RoundedCornerShape(topStart = corner, topEnd = corner)
-            Modifier.shadow(10.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).clip(shape).glassPane(LocalGlassSource.current, edgeBottom = false)
-        }
-        else -> Modifier
-            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-            .drawBehind {
-                // Four corner crop marks around the letterpress confirmation card (demo.html).
-                val t = 8.dp.toPx()
-                val o = 5.dp.toPx()
-                val w = 1.5.dp.toPx()
-                drawLine(c.fg, Offset(-o, -o), Offset(-o + t, -o), w)
-                drawLine(c.fg, Offset(-o, -o), Offset(-o, -o + t), w)
-                drawLine(c.fg, Offset(size.width + o - t, -o), Offset(size.width + o, -o), w)
-                drawLine(c.fg, Offset(size.width + o, -o), Offset(size.width + o, -o + t), w)
-                drawLine(c.fg, Offset(-o, size.height + o), Offset(-o + t, size.height + o), w)
-                drawLine(c.fg, Offset(-o, size.height + o - t), Offset(-o, size.height + o), w)
-                drawLine(c.fg, Offset(size.width + o - t, size.height + o), Offset(size.width + o, size.height + o), w)
-                drawLine(c.fg, Offset(size.width + o, size.height + o - t), Offset(size.width + o, size.height + o), w)
-            }
-            .plateBox(c.sheet, c.fg, 2.dp)
-    }
-    val safeVertical = 14.dp
     Column(
         Modifier
             .fillMaxWidth()
             .heightIn(max = 560.dp)
-            .then(surface)
             .testTag("pendingPanel")
-            .padding(vertical = safeVertical)
+            .padding(vertical = 14.dp)
             .verticalScroll(rememberScrollState())
-            .padding(
-                start = if (inIsland) 18.dp else sp.page,
-                end = if (inIsland) 18.dp else sp.page,
-                top = (if (inIsland) 16.dp else sp.sp6) - safeVertical,
-                bottom = (if (inIsland) 14.dp else sp.sp5) - safeVertical,
-            ),
+            .padding(start = 18.dp, end = 18.dp, top = 2.dp),
         verticalArrangement = Arrangement.spacedBy(sp.sp3),
     ) {
         when (pending.kind) {
@@ -135,20 +90,14 @@ fun PendingPanel(
 @Composable
 private fun NeedLabel(text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp2), verticalAlignment = Alignment.CenterVertically) {
-        if (Clauderc.style == UiStyle.Ink) {
-            WaitDot()
-            Text(text, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = Clauderc.colors.fg)
-            return@Row
-        }
-        StatusGlyph(Glyph.Need)
-        Text(text, fontSize = Clauderc.fontSizes.caption, fontWeight = FontWeight.Medium, color = Clauderc.colors.accent)
+        WaitDot()
+        Text(text, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = Clauderc.colors.fg)
     }
 }
 
 @Composable
 private fun AskTitle(text: AnnotatedString) {
-    if (Clauderc.style == UiStyle.Ink) Text(text, style = inkText(20.sp, 28.sp, Clauderc.colors.fg, FontWeight.Medium))
-    else Text(text, fontSize = Clauderc.fontSizes.title, lineHeight = 1.4.em)
+    Text(text, style = inkText(20.sp, 28.sp, Clauderc.colors.fg, FontWeight.Medium))
 }
 
 @Composable
@@ -157,24 +106,16 @@ private fun PermissionContent(pending: Pending, enabled: Boolean, onAllow: () ->
     val sp = Clauderc.spacing
     val tool = pending.toolName.orEmpty()
     val (title, code) = permissionPrompt(tool, pending.input)
-    val ink = Clauderc.style == UiStyle.Ink
-    NeedLabel(if (ink) "待确认" else "等你允许")
+    NeedLabel("待确认")
     AskTitle(AnnotatedString(title))
-    val ui = Clauderc.style
-    val codeShape = if (ui == UiStyle.Plate) RectangleShape else RoundedCornerShape(Clauderc.radii.sm)
+    val codeShape = RoundedCornerShape(Clauderc.radii.sm)
     Text(
         code,
         modifier = Modifier
             .fillMaxWidth()
             .clip(codeShape)
             .background(c.surface)
-            .then(
-                when (ui) {
-                    UiStyle.Plate -> Modifier.border(1.dp, c.fg, codeShape)
-                    UiStyle.Ink -> Modifier.border(1.dp, c.edge, codeShape)
-                    else -> Modifier
-                },
-            )
+            .border(1.dp, c.edge, codeShape)
             .padding(horizontal = sp.sp4, vertical = sp.sp3),
         fontFamily = MonoFamily,
         fontSize = Clauderc.fontSizes.mono,
@@ -185,11 +126,11 @@ private fun PermissionContent(pending: Pending, enabled: Boolean, onAllow: () ->
         PillButton(
             "拒绝",
             onClick = onDeny,
-            style = if (ui == UiStyle.Plate) PillStyle.Danger else PillStyle.Outline,
+            style = PillStyle.Outline,
             enabled = enabled,
             modifier = Modifier.weight(1f),
         )
-        PillButton("允许", onClick = onAllow, style = PillStyle.Accent, enabled = enabled, modifier = Modifier.weight(if (ink) 1.4f else 1f))
+        PillButton("允许", onClick = onAllow, style = PillStyle.Accent, enabled = enabled, modifier = Modifier.weight(1.4f))
     }
 }
 
@@ -243,7 +184,7 @@ private fun QuestionContent(key: String, questions: List<Question>, enabled: Boo
     fun answers() = questions.indices.map { i -> Answer(selected = selected[i].orEmpty().sorted().ifEmpty { null }, custom = written(i)) }
     val complete = questions.indices.all { written(it) != null || selected[it].orEmpty().isNotEmpty() }
 
-    val lead = label?.takeIf { Clauderc.style != UiStyle.Ink } ?: if (Clauderc.style == UiStyle.Ink) "待确认" else "等你回答"
+    val lead = label?.takeIf { false } ?: "待确认"
     NeedLabel(if (questions.size > 1) "$lead · ${questions.size} 题" else lead)
     val m = Clauderc.motion
     questions.forEachIndexed { qi, q ->
@@ -339,10 +280,10 @@ private fun ChoiceRow(label: String, description: String, multi: Boolean, on: Bo
                 else -> Symbols.RadioUnchecked
             },
             contentDescription = null,
-            tint = if (on) c.action else c.faint,
+            tint = if (on) c.fg else c.faint,
         )
         Column {
-            Text(label, fontSize = if (Clauderc.style == UiStyle.Ink) 16.sp else 15.sp, lineHeight = 1.5.em)
+            Text(label, fontSize = 16.sp, lineHeight = 1.5.em)
             if (description.isNotEmpty()) Text(description, fontSize = Clauderc.fontSizes.caption, color = c.fg2, lineHeight = 1.5.em)
         }
     }

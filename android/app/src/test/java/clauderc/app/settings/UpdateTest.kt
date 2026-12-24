@@ -51,7 +51,6 @@ import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.Appearance
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.ClaudercTheme
 import java.io.File
 import java.io.IOException
@@ -290,7 +289,7 @@ class UpdateTest {
         c.check()
         var state by mutableStateOf(c.awaitState { it.phase == UpdatePhase.Available })
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
+            ClaudercTheme(darkTheme = false) {
                 UpdateRow(state, c::check, c::download, c::cancel, c::retry)
             }
         }
@@ -1389,7 +1388,7 @@ class UpdateTest {
         assertFalse(AndroidUpdateHost(context) { error("Outside FileProvider") }.openApkInstaller(File(temp.root, "outside.apk")))
     }
 
-    @Test fun allFourStylesRenderUpdateRowAndControls() {
+    @Test fun updateRowShowsEveryStateAndItsControls() {
         val sampleRelease = ReleaseInfo(
             tag = "v1.5.0",
             version = "1.5.0",
@@ -1401,17 +1400,14 @@ class UpdateTest {
             checksumsUrl = null,
             releasePageUrl = DEFAULT_RELEASES_PAGE,
         )
-        var style by mutableStateOf(UiStyle.Tile)
         var state by mutableStateOf(UpdateState())
         var clicks = 0
 
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 SettingsScreen(
-                    look = Appearance(style = style),
-                    cardAccent = null,
+                    look = Appearance(),
                     wallpaperAvailable = false,
-                    onStyle = { _, _ -> },
                     onMode = { _, _ -> },
                     onAccent = { _, _ -> },
                     updateState = state,
@@ -1423,12 +1419,8 @@ class UpdateTest {
             }
         }
 
-        for (s in UiStyle.entries) {
-            style = s
-            compose.waitForIdle()
-            compose.onNodeWithTag("settingsUpdateRow").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("检查更新").assertIsDisplayed()
-        }
+        compose.onNodeWithTag("settingsUpdateRow").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("检查更新").assertIsDisplayed()
 
         compose.onNodeWithTag("settingsUpdateRow").performScrollTo().performClick()
         assertEquals(1, clicks)
@@ -1466,7 +1458,7 @@ class UpdateTest {
         val release = ReleaseInfo("v1.3.7", "1.3.7", 1030799L, "clauderc-1.3.7.apk", "", 0, null, null, DEFAULT_RELEASES_PAGE)
         var state by mutableStateOf(UpdateState(UpdatePhase.Downloading, release, progress = 0.4f))
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
+            ClaudercTheme(darkTheme = false) {
                 UpdateRow(state, {}, {}, {}, {})
             }
         }
@@ -1491,7 +1483,7 @@ class UpdateTest {
     @Test fun changedErrorTextIsAnnouncedByTheLiveRegion() {
         var banner by mutableStateOf(UpdateBanner("下载中断", UpdateBannerAction.Retry))
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+            ClaudercTheme(darkTheme = false) {
                 UpdateBannerOverlay(banner, {}, {}, 0.dp, 0.dp)
             }
         }
@@ -1503,87 +1495,75 @@ class UpdateTest {
     }
 
     @Test fun clicksOnTheErrorCardStayOnTheCard() {
-        var style by mutableStateOf(UiStyle.Tile)
         var behind = 0
         var actions = 0
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().clickable { behind++ })
                     UpdateBannerOverlay(UpdateBanner("安装包的签名不一致", UpdateBannerAction.OpenReleases), { actions++ }, {}, 52.dp, 92.dp)
                 }
             }
         }
-        for ((i, s) in UiStyle.entries.withIndex()) {
-            style = s
-            compose.onNodeWithText("安装包的签名不一致").performClick()
-            compose.onNodeWithTag("updateBanner").performTouchInput { click(Offset(2f, centerY)) }
-            compose.onNodeWithTag("updateBannerAction").performClick()
-            assertEquals("$s", 0, behind)
-            assertEquals("$s", i + 1, actions)
-        }
+        compose.onNodeWithText("安装包的签名不一致").performClick()
+        compose.onNodeWithTag("updateBanner").performTouchInput { click(Offset(2f, centerY)) }
+        compose.onNodeWithTag("updateBannerAction").performClick()
+        assertEquals(0, behind)
+        assertEquals(1, actions)
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w360dp-h800dp-xhdpi")
     @Test fun twiceTheFontSizeLeavesNothingCutOffInTheUpdateRow() {
         val release = ReleaseInfo("v1.3.10-beta.1", "1.3.10-beta.1", 1031001L, "clauderc.apk", "", 0, null, null, DEFAULT_RELEASES_PAGE)
-        var style by mutableStateOf(UiStyle.Tile)
         var state by mutableStateOf(UpdateState())
         compose.setContent {
             BigFont {
-                ClaudercTheme(darkTheme = false, style = style) {
+                ClaudercTheme(darkTheme = false) {
                     Box(Modifier.padding(horizontal = 16.dp)) { UpdateRow(state, {}, {}, {}, {}) }
                 }
             }
         }
-        for (s in UiStyle.entries) {
-            style = s
-            state = UpdateState(UpdatePhase.Available, release)
-            assertShownWhole("1.3.10-beta.1")
-            assertShownWhole("下载安装")
-            assertTappable(compose.onNodeWithTag("updateDownload"))
-            state = UpdateState(UpdatePhase.Downloading, release, progress = 1f)
-            assertShownWhole("100%")
-            assertTappable(compose.onNodeWithTag("updateCancel"))
-            compose.onNodeWithTag("updateProgress").assertIsDisplayed().assertWidthIsAtLeast(200.dp)
-            state = UpdateState(UpdatePhase.Interrupted, release, progress = 0.54f)
-            assertShownWhole("54%")
-            assertShownWhole("重试")
-            assertTappable(compose.onNodeWithTag("updateRetry"))
-            compose.onNodeWithTag("updateProgress").assertIsDisplayed().assertWidthIsAtLeast(200.dp)
-            state = UpdateState(UpdatePhase.Verifying, release, progress = 1f)
-            assertShownWhole("正在校验")
-        }
+        state = UpdateState(UpdatePhase.Available, release)
+        assertShownWhole("1.3.10-beta.1")
+        assertShownWhole("下载安装")
+        assertTappable(compose.onNodeWithTag("updateDownload"))
+        state = UpdateState(UpdatePhase.Downloading, release, progress = 1f)
+        assertShownWhole("100%")
+        assertTappable(compose.onNodeWithTag("updateCancel"))
+        compose.onNodeWithTag("updateProgress").assertIsDisplayed().assertWidthIsAtLeast(200.dp)
+        state = UpdateState(UpdatePhase.Interrupted, release, progress = 0.54f)
+        assertShownWhole("54%")
+        assertShownWhole("重试")
+        assertTappable(compose.onNodeWithTag("updateRetry"))
+        compose.onNodeWithTag("updateProgress").assertIsDisplayed().assertWidthIsAtLeast(200.dp)
+        state = UpdateState(UpdatePhase.Verifying, release, progress = 1f)
+        assertShownWhole("正在校验")
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w720dp-h360dp-land-xhdpi")
     @Test fun theErrorCardKeepsItsButtonsOnALandscapeScreen() {
-        var style by mutableStateOf(UiStyle.Tile)
         var banner by mutableStateOf(UpdateBanner("下载中断", UpdateBannerAction.Retry))
         compose.setContent {
             BigFont {
-                ClaudercTheme(darkTheme = false, style = style) {
+                ClaudercTheme(darkTheme = false) {
                     SettingsScreen(
-                        look = Appearance(style = style), cardAccent = null, wallpaperAvailable = false,
-                        onStyle = { _, _ -> }, onMode = { _, _ -> }, onAccent = { _, _ -> },
+                        look = Appearance(), wallpaperAvailable = false,
+                        onMode = { _, _ -> }, onAccent = { _, _ -> },
                         updateState = UpdateState(banner = banner),
                     )
                 }
             }
         }
-        for (s in UiStyle.entries) {
-            style = s
-            for (message in listOf("下载中断", "安装包的签名不一致", "打不开安装界面，请稍后重试。".repeat(12))) {
-                banner = UpdateBanner(message, UpdateBannerAction.OpenReleases)
-                val card = compose.onNodeWithTag("updateBanner").assertIsDisplayed().getBoundsInRoot()
-                assertTrue("$s $card", card.bottom <= 360.dp - 64.dp && card.left >= 0.dp && card.right <= 720.dp)
-                for (button in listOf(compose.onNodeWithTag("updateBannerAction"), compose.onNodeWithContentDescription("关闭"))) {
-                    assertTappable(button)
-                    val b = button.getBoundsInRoot()
-                    assertTrue("$s $b in $card", b.top >= card.top && b.bottom <= card.bottom && b.right <= card.right)
-                }
+        for (message in listOf("下载中断", "安装包的签名不一致", "打不开安装界面，请稍后重试。".repeat(12))) {
+            banner = UpdateBanner(message, UpdateBannerAction.OpenReleases)
+            val card = compose.onNodeWithTag("updateBanner").assertIsDisplayed().getBoundsInRoot()
+            assertTrue("$card", card.bottom <= 360.dp - 64.dp && card.left >= 0.dp && card.right <= 720.dp)
+            for (button in listOf(compose.onNodeWithTag("updateBannerAction"), compose.onNodeWithContentDescription("关闭"))) {
+                assertTappable(button)
+                val b = button.getBoundsInRoot()
+                assertTrue("$b in $card", b.top >= card.top && b.bottom <= card.bottom && b.right <= card.right)
             }
         }
     }
@@ -1591,7 +1571,7 @@ class UpdateTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aShortErrorCardIsOnlyAsWideAsItsText() {
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 UpdateBannerOverlay(UpdateBanner("下载中断", UpdateBannerAction.Retry), {}, {}, 66.dp, 92.dp)
             }
         }

@@ -6,7 +6,6 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.semantics.SemanticsProperties
-import clauderc.app.data.UiStyle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,7 +18,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.protocol.ChatItem
-import clauderc.app.protocol.Hunk
 import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.ToolCall
@@ -28,7 +26,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import kotlinx.serialization.json.JsonNull
 import clauderc.app.testing.session
-import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,21 +49,14 @@ class ChatScrollTest {
             items = (51L..100L).map { ChatItem(it, ItemKind.ASSISTANT, text = "第 $it 条") },
         ),
     )
-    private var bottomPadding = 0.dp
 
     /** The tool calls whose whole text the page asked for. */
     private val fetched = mutableListOf<String>()
 
-    /**
-     * These check the list's own scrolling, so they run in 格栅, which stacks the bar and the input
-     * above and below the list: its edges are where the messages start and end. 清玻 floats both over
-     * a full-screen list, which [clearFloatsTheBarsOverTheMessages] checks.
-     */
-    private fun show(style: UiStyle = UiStyle.Plate) {
+    private fun show() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                bottomPadding = Clauderc.spacing.sp5
+            ClaudercTheme(darkTheme = false) {
                 ChatScreen(state, ChatActions(onToolOutput = { fetched += it }))
             }
         }
@@ -76,6 +66,12 @@ class ChatScrollTest {
     private fun bounds(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
 
     private fun px(dp: Dp) = with(compose.density) { dp.toPx() }
+
+    /** The list is at its end: the newest message's [bottom] is just above the input. */
+    private fun assertRestsOverTheInput(bottom: Float) {
+        val input = compose.onNodeWithTag("inkChatIsland").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("the newest message ends at $bottom, the input starts at $input", bottom < input && input - bottom <= px(48.dp))
+    }
 
     @Test fun wideCodeAndTablesScrollInsideTheReplyNotTheList() {
         val code = "func backoff(n int) time.Duration { return min(time.Second<<n, 30*time.Second) } // 移位溢出成负数时也取上限"
@@ -108,14 +104,12 @@ class ChatScrollTest {
         }
         tops.zipWithNext().forEachIndexed { i, (a, b) -> assertTrue("frame ${i + 1}: the previous message went down from $a to $b", b <= a + 0.5f) }
         assertTrue("the previous message moved up: $before -> ${tops.last()}", tops.last() < before - 1f)
-        // In 印版 (Plate), replies have no bottom padding, so the text ends at the list's bottom padding.
-        val listBottom = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot.bottom
-        assertEquals(listBottom - px(bottomPadding), bounds("新回复第一行\n第二行\n第三行").bottom, 1f)
+        assertRestsOverTheInput(bounds("新回复第一行\n第二行\n第三行").bottom)
     }
 
-    /** 清玻: the list runs under the bar and the input, and the newest message still ends above the input. */
-    @Test fun clearFloatsTheBarsOverTheMessages() {
-        show(UiStyle.Clear)
+    /** The list runs under the bar and the input, and the newest message still ends above the input. */
+    @Test fun theBarsFloatOverTheMessages() {
+        show()
         val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val list = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot
         assertEquals("the list reaches the bottom of the screen", screen.bottom, list.bottom, 1f)
@@ -279,9 +273,8 @@ class ChatScrollTest {
         }
         state = state.copy(items = state.items + ChatItem(101, ItemKind.ASSISTANT, text = longReply))
         compose.mainClock.advanceTimeBy(4_000)
-        val listBottom = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot.bottom
         val lowest = compose.onAllNodesWithTag("reply", useUnmergedTree = true).fetchSemanticsNodes().maxBy { it.boundsInRoot.bottom }.boundsInRoot
-        assertEquals("bottom chunk sits flush on list bottom padding", listBottom - px(bottomPadding), lowest.bottom, 1f)
+        assertRestsOverTheInput(lowest.bottom)
         compose.onNodeWithText("【末10】", substring = true, useUnmergedTree = true)
     }
 

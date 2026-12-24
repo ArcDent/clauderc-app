@@ -59,16 +59,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PixelMap
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onRoot
-import clauderc.app.data.UiStyle
-import clauderc.app.ui.theme.Clauderc
-import clauderc.app.ui.theme.ClaudercColors
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -78,7 +69,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertFalse
-import kotlin.math.abs
 
 /**
  * Round 6 on the sessions page: a row slides left to 「停止」 or 「移出」 in place of the ⋮ menu, a
@@ -117,6 +107,12 @@ class SwipeRowTest {
         }
     }
 
+    private fun renameFromPill(title: String) {
+        compose.onNodeWithTag("inkMachinePill").performClick()
+        compose.onNodeWithText("管理启动档位名").performClick()
+        compose.onNode(hasText(title) and hasAnyAncestor(hasTestTag("morphPanel"))).performClick()
+    }
+
     private fun row(id: String) = compose.onNodeWithTag("sessionRow:$id")
     private fun actionOf(id: String) = compose.onAllNodes(hasTestTag("swipeAction") and hasAnyAncestor(hasTestTag("sessionRow:$id"))).fetchSemanticsNodes().size
     private fun slide(id: String) {
@@ -149,6 +145,26 @@ class SwipeRowTest {
         assertEquals(0, actionOf("s-work"))
         compose.onNodeWithText("周报整理").performClick()
         assertEquals(listOf("s-idle"), opened)
+    }
+
+    @Test fun aRowFoldedAwayWhileOpenNoLongerHoldsTheList() {
+        val old = listOf(session("a", "会话 A", SessionState.Working, "default", cwd = "/repo/alpha"))
+        var sessions by mutableStateOf(old)
+        var folded by mutableStateOf(false)
+        show {
+            sessionsState().copy(groups = groupSessions(sampleSessions.copy(sessions = sessions), emptyMap()).map { it.copy(collapsed = folded) })
+        }
+        slide("a")
+        assertEquals(1, actionOf("a"))
+        folded = true
+        compose.waitForIdle()
+        row("a").assertDoesNotExist()
+        folded = false
+        compose.waitForIdle()
+        sessions = old + session("new", "会话 B", SessionState.Working, "default", cwd = "/repo/alpha")
+        compose.mainClock.advanceTimeBy(LIST_SETTLE_MS + 400)
+        compose.waitForIdle()
+        row("new").assertIsDisplayed()
     }
 
     @Test fun stoppingAsksFirst() {
@@ -189,11 +205,11 @@ class SwipeRowTest {
         val selection = clauderc.app.Selection().apply { openSessionDir("/repo/alpha") }
         var open by mutableStateOf(false)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 clauderc.app.InkDrawerPages(
                     open = open, machine = state.machine, dirs = dirGroups(sessions), totalSessions = sessions.size,
                     selection = selection, nav = androidx.navigation.compose.rememberNavController(), onScanPairAt = {}, onClose = { open = false },
-                ) { _, _ ->
+                ) {
                     SessionsScreen(
                         state = state, onRefresh = {}, onOpenChat = { opened += it.id }, onCreate = {},
                         onRename = { _, _ -> }, onStop = {}, onRemove = {}, dirFilter = selection.sessionDir.collectAsState().value,
@@ -211,15 +227,14 @@ class SwipeRowTest {
         assertEquals(listOf("b"), opened)
     }
 
-    @Test fun removingAndForgettingStillFinishWhenRowsScrollAwayInEveryStyle() {
+    @Test fun removingAndForgettingStillFinishWhenRowsScrollAway() {
         val extras = (1..20).map { i -> session("extra-$i", "会话 $i", SessionState.Working, "default", cwd = "/repo/$i") }
         val list = sampleSessions.copy(sessions = listOf(sampleSessions.sessions.first { it.id == "s-stop" }) + extras)
         val state = sessionsState().copy(groups = groupSessions(list, emptyMap()))
-        var style by mutableStateOf(UiStyle.Ink)
         var show by mutableStateOf(true)
         val forgotten = mutableListOf<String>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 if (show) SessionsScreen(
                     state = state, onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> },
                     onStop = {}, onRemove = { removed += it.id }, onForget = { forgotten += it.profile.id },
@@ -228,141 +243,33 @@ class SwipeRowTest {
             }
         }
         val scroll = compose.onNodeWithTag("sessionList")
-        for (look in UiStyle.entries) {
-            for (forget in listOf(false, true)) {
-                compose.mainClock.autoAdvance = true
-                compose.runOnUiThread { style = look; show = true }
-                val rowTag = if (forget) "forgetProfile:anyrouter.top" else "sessionRow:s-stop"
-                scroll.performScrollToNode(hasTestTag(rowTag))
-                if (forget) compose.onNodeWithTag(rowTag).performClick() else {
-                    slide("s-stop")
-                    compose.onNodeWithContentDescription("移出").performClick()
-                }
-                compose.waitForIdle()
-                compose.mainClock.autoAdvance = false
-                val button = if (forget) "删除" else "移出"
-                val sent = if (forget) forgotten else removed
-                val before = sent.size
-                compose.onNode(hasText(button) and !hasTestTag("swipeAction")).performClick()
-                if (look == UiStyle.Ink) compose.mainClock.advanceTimeBy(384)
-                else compose.mainClock.advanceTimeBy(32)
-                assertEquals("not sent while $look folds the row", before, sent.size)
-                scroll.performScrollToIndex(0)
-                compose.mainClock.advanceTimeByFrame()
-                assertEquals(before + 1, sent.size)
-                compose.runOnUiThread { show = false }
-                compose.mainClock.advanceTimeBy(600)
-                assertEquals(before + 1, sent.size)
+        for (forget in listOf(false, true)) {
+            compose.mainClock.autoAdvance = true
+            compose.runOnUiThread { show = true }
+            val rowTag = if (forget) "forgetProfile:anyrouter.top" else "sessionRow:s-stop"
+            scroll.performScrollToNode(hasTestTag(rowTag))
+            if (forget) compose.onNodeWithTag(rowTag).performClick() else {
+                slide("s-stop")
+                compose.onNodeWithContentDescription("移出").performClick()
             }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            val button = if (forget) "删除" else "移出"
+            val sent = if (forget) forgotten else removed
+            val before = sent.size
+            compose.onNode(hasText(button) and !hasTestTag("swipeAction")).performClick()
+            compose.mainClock.advanceTimeBy(384)
+            assertEquals("not sent while the row folds", before, sent.size)
+            scroll.performScrollToIndex(0)
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(before + 1, sent.size)
+            compose.runOnUiThread { show = false }
+            compose.mainClock.advanceTimeBy(600)
+            assertEquals(before + 1, sent.size)
         }
     }
 
     private fun heightOf(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().size.height
-
-    // ---------- round 12: the stop button drawn as each style draws its rewind button ----------
-
-    private class StopShots(val c: ClaudercColors, val density: Float, val cx: Float, val cy: Float, val rest: PixelMap, val held: PixelMap, val after: PixelMap) {
-        fun dp(v: Float) = v * density
-    }
-
-    /** 修复重连 slid open in [style]: its stop button at rest, just pressed, and once a cancelled press has let go. */
-    private fun stopShots(style: UiStyle): StopShots {
-        var colors: ClaudercColors? = null
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                colors = Clauderc.colors
-                SessionsScreen(SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(sampleSessions, emptyMap())), {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = InkListTab.All)
-            }
-        }
-        slide("s-work")
-        val button = compose.onNode(hasTestTag("swipeAction") and hasAnyAncestor(hasTestTag("sessionRow:s-work")))
-        // No word under it any more; it is read out as 「停止」.
-        val node = button.fetchSemanticsNode()
-        assertEquals(listOf("停止"), node.config.getOrNull(SemanticsProperties.ContentDescription))
-        assertTrue("no word: ${node.config.getOrNull(SemanticsProperties.Text)}", node.config.getOrNull(SemanticsProperties.Text).isNullOrEmpty())
-        val d = compose.density.density
-        val b = node.boundsInRoot
-        compose.mainClock.autoAdvance = false
-        val rest = compose.onRoot().captureToImage().toPixelMap()
-        button.performTouchInput { down(center) }
-        // Allow for clickable's delay in a scrollable list and the style's press-in tween.
-        compose.mainClock.advanceTimeBy(250)
-        val held = compose.onRoot().captureToImage().toPixelMap()
-        button.performTouchInput { cancel() }
-        compose.mainClock.advanceTimeBy(400)
-        val after = compose.onRoot().captureToImage().toPixelMap()
-        compose.mainClock.autoAdvance = true
-        return StopShots(colors!!, d, b.center.x, b.center.y, rest, held, after)
-    }
-
-    private fun PixelMap.at(x: Float, y: Float) = this[x.toInt(), y.toInt()]
-
-    private fun distance(a: Color, b: Color) = (abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)) / 3
-
-    private fun assertNear(what: String, want: Color, got: Color, tolerance: Float = 0.06f) =
-        assertTrue("$what: $got, want $want", distance(want, got) < tolerance)
-
-    /** The pixel in the square [r]dp round the button's middle that stands out most from [back]. */
-    private fun StopShots.strongest(px: PixelMap, r: Float, back: Color): Color {
-        var best = back
-        for (x in (cx - dp(r)).toInt() until (cx + dp(r)).toInt()) for (y in (cy - dp(r)).toInt() until (cy + dp(r)).toInt()) {
-            if (distance(px[x, y], back) > distance(best, back)) best = px[x, y]
-        }
-        return best
-    }
-
-    /** Pixels in the square [r]dp round the button's middle within reach of [color]. */
-    private fun StopShots.count(px: PixelMap, r: Float, color: Color): Int {
-        var n = 0
-        for (x in (cx - dp(r)).toInt() until (cx + dp(r)).toInt()) for (y in (cy - dp(r)).toInt() until (cy + dp(r)).toInt()) {
-            if (distance(px[x, y], color) < 0.2f) n++
-        }
-        return n
-    }
-
-    private fun StopShots.assertBackAtRest() {
-        for (x in (cx - dp(24f)).toInt() until (cx + dp(24f)).toInt()) for (y in (cy - dp(24f)).toInt() until (cy + dp(24f)).toInt()) {
-            assertEquals("back at rest at ($x, $y)", rest[x, y], after[x, y])
-        }
-    }
-
-    /** The glass stop button has a bare icon at rest and a tinted, flattened face when held. */
-    @Test fun clearsStopButtonIsTheBareRedSymbol() {
-        val s = stopShots(UiStyle.Clear)
-        val c = s.c
-        assertNear("the symbol is red", c.danger, s.strongest(s.rest, 12f, c.bg))
-        for ((dx, dy) in listOf(16f to 0f, -16f to 0f, 0f to 16f, 0f to -16f)) assertNear("no circle at ($dx, $dy)", c.bg, s.rest.at(s.cx + s.dp(dx), s.cy + s.dp(dy)), 0.02f)
-        val red = s.count(s.rest, 14f, c.danger)
-        val pressed = s.count(s.held, 14f, c.danger)
-        assertTrue("the red symbol still shows while held", red > 0 && pressed > 0)
-        assertTrue("a tint appears behind it when held", distance(s.held.at(s.cx + s.dp(10f), s.cy), c.bg) > 0.02f)
-        s.assertBackAtRest()
-    }
-
-    /** 印版: a 40dp square in a 1.5dp red line round a red symbol; pressed it fills red under a white symbol. */
-    @Test fun platesStopButtonIsASquareInARedLine() {
-        val s = stopShots(UiStyle.Plate)
-        val c = s.c
-        assertNear("the red line", c.danger, s.rest.at(s.cx - s.dp(19.25f), s.cy))
-        assertNear("nothing fills it", c.bg, s.rest.at(s.cx - s.dp(15f), s.cy), 0.02f)
-        assertNear("square corners", c.danger, s.rest.at(s.cx - s.dp(19.25f), s.cy - s.dp(19.25f)))
-        assertNear("the symbol is red", c.danger, s.strongest(s.rest, 10f, c.bg))
-        assertNear("pressed, it fills red", c.danger, s.held.at(s.cx - s.dp(15f), s.cy))
-        val icon = s.strongest(s.held, 13f, c.danger)
-        assertTrue("pressed, the antialiased symbol turns white: $icon", distance(Color.White, icon) < distance(c.danger, icon))
-        s.assertBackAtRest()
-    }
-
-    /** The soft-card stop button darkens the face and keeps its red symbol. */
-    @Test fun tilesStopButtonIsACardCircle() {
-        val s = stopShots(UiStyle.Tile)
-        val c = s.c
-        assertNear("the card inside", c.card, s.rest.at(s.cx - s.dp(15f), s.cy))
-        assertNear("the symbol is red", c.danger, s.strongest(s.rest, 10f, c.card))
-        assertNear("pressed, the face darkens", c.line, s.held.at(s.cx - s.dp(12f), s.cy))
-        assertNear("pressed, the symbol is red", c.danger, s.strongest(s.held, 9f, c.line), 0.1f)
-        s.assertBackAtRest()
-    }
 
     @Test fun unfoldingDrawsTheLineBeforeTheForksGrowAndFoldingIsTheReverse() {
         var folded by mutableStateOf(emptySet<String>())
@@ -544,7 +451,7 @@ class SwipeRowTest {
         val work = sampleSessions.sessions.single { it.id == "s-work" }
         val groups = groupSessions(sampleSessions.copy(sessions = listOf(work, fork, root)), emptyMap())
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(SessionsUiState(machine("m-1", "工作室 Mac mini"), groups), {}, {}, {}, { _, _ -> }, {}, {})
             }
         }
@@ -652,7 +559,7 @@ class SwipeRowTest {
         val renamedByMachine = mutableListOf<Pair<String, String>>()
         val switchedByMachine = mutableListOf<String>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(
                     state = SessionsUiState(currentMachine, groups, switchAsk = switchAsk),
                     onRefresh = {},
@@ -706,7 +613,7 @@ class SwipeRowTest {
         // 4. RenameDialog open when machine switches -> closes without saving.
         compose.runOnUiThread { currentMachine = m1 }
         compose.waitForIdle()
-        compose.onNode(hasText("anyrouter.top") and hasClickAction() and hasAnyAncestor(hasTestTag("sessionList"))).performClick()
+        renameFromPill("anyrouter.top")
         compose.waitForIdle()
         compose.onNodeWithText("档位名").assertIsDisplayed()
         compose.runOnUiThread { currentMachine = m2 }
@@ -736,7 +643,7 @@ class SwipeRowTest {
         val vm = SessionsViewModel("m-1", Fleet(relay, scope), relay, names, appScope = scope)
         fun mount() = compose.mount {
             val state by vm.state.collectAsState()
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(state, vm::refresh, {}, {}, vm::rename, vm::stop, vm::remove, initialInkTab = InkListTab.All, onForget = vm::forget)
             }
         }
@@ -750,7 +657,7 @@ class SwipeRowTest {
         try {
             mount()
             waitForOnlineList(vm)
-            fun rename() = compose.onNode(hasText("anyrouter.top") and hasClickAction()).performClick()
+            fun rename() = renameFromPill("anyrouter.top")
             rename()
             val renameInput = compose.onNode(hasAnyAncestor(hasTestTag("morphPanel")) and hasSetTextAction())
             renameInput.performTextReplacement("自建")
@@ -760,7 +667,7 @@ class SwipeRowTest {
             renameInput.performTextReplacement("自建")
             confirmAndRotate("保存")
             compose.waitUntil(5_000) { compose.waitForIdle(); vm.state.value.groups.orEmpty().any { it.title == "自建" } }
-            compose.onNode(hasText("自建") and hasClickAction()).performClick()
+            renameFromPill("自建")
             confirmAndRotate("恢复默认")
             compose.waitUntil(5_000) { compose.waitForIdle(); vm.state.value.groups.orEmpty().any { it.title == "anyrouter.top" } }
 
@@ -799,7 +706,7 @@ class SwipeRowTest {
         try {
             compose.setContent {
                 val state by vm.state.collectAsState()
-                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = false) {
                     val snack = remember { SnackState() }
                     LaunchedEffect(vm) { vm.messages.collect { snack.show(it) } }
                     SessionsScreen(

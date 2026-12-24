@@ -40,14 +40,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -60,7 +58,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.CacheTtl
 import clauderc.app.protocol.KeepAliveEnd
 import clauderc.app.protocol.KeepAliveMode
@@ -292,9 +289,9 @@ fun CacheSwapText(
 }
 
 /**
- * Prompt-cache ring (or square in 印版) from demo.html `glyphHTML`:
+ * Prompt-cache ring from demo.html `glyphHTML`:
  * clockwise from 12 o'clock with only the trailing remaining segment drawn so the head always
- * ends at 12 o'clock, plus a triangular arrowhead while keep-alive is on. While Claude works the 浮墨
+ * ends at 12 o'clock, plus a triangular arrowhead while keep-alive is on. While Claude works the
  * arc spins, carrying its own arrowhead at its clockwise end while the 12 o'clock one fades out.
  */
 @Composable
@@ -302,16 +299,13 @@ fun CacheGlyph(
     face: CacheFace,
     big: Boolean,
     tint: Color,
-    plateSolid: Boolean,
     successAt: Instant?,
     modifier: Modifier = Modifier,
 ) {
-    val ui = Clauderc.style
     val m = Motion.base
     val animated = Motion.animationsEnabled()
-    val plate = ui == UiStyle.Plate
 
-    val inkRun = ui == UiStyle.Ink && big && face.working && animated
+    val inkRun = big && face.working && animated
 
     val share by animateFloatAsState(
         targetValue = face.share,
@@ -333,12 +327,12 @@ fun CacheGlyph(
         animationSpec = if (animated) tween(m.durM) else snap(),
         label = "kcRunAlpha",
     )
-    val runActive = ui == UiStyle.Ink && big && animated && (inkRun || runAlpha > 0.005f)
+    val runActive = big && animated && (inkRun || runAlpha > 0.005f)
     val loopClock = LocalLoopClock.current
     if (runActive) loopClock.Use()
     val headAlpha by animateFloatAsState(
         targetValue = if (face.keepAliveOn && !face.expired) 1f else 0f,
-        animationSpec = if (animated) tween(if (ui == UiStyle.Ink && big) m.durM else m.durS) else snap(),
+        animationSpec = if (animated) tween(if (big) m.durM else m.durS) else snap(),
         label = "kcHeadAlpha",
     )
     val headScale by animateFloatAsState(
@@ -346,19 +340,14 @@ fun CacheGlyph(
         animationSpec = if (animated) tween(m.durM, easing = m.easeEmph) else snap(),
         label = "kcHeadScale",
     )
-    val solidAlpha by animateFloatAsState(
-        targetValue = if (plateSolid) 1f else 0f,
-        animationSpec = if (animated) tween(m.durM) else snap(),
-        label = "kcPlateSolid",
-    )
     val solidTrackAlpha by animateFloatAsState(
         targetValue = if (face.expired) 0f else 0.2f,
         animationSpec = if (animated) tween(m.durM) else snap(),
         label = "kcTrackSolid",
     )
     val dashedTrackAlpha by animateFloatAsState(
-        targetValue = if (face.expired && !plateSolid) 0.55f else 0f,
-        animationSpec = if (animated) tween(m.durM, delayMillis = if (face.expired && !plateSolid) m.durM else 0) else snap(),
+        targetValue = if (face.expired) 0.55f else 0f,
+        animationSpec = if (animated) tween(m.durM, delayMillis = if (face.expired) m.durM else 0) else snap(),
         label = "kcTrackDash",
     )
 
@@ -387,13 +376,9 @@ fun CacheGlyph(
     }
 
     val boxDp = if (big) 26.dp else 13.dp
-    val strokeDp = when {
-        ui == UiStyle.Clear -> if (big) 1.5.dp else 1.3.dp
-        plate -> if (big) 1.5.dp else 1.6.dp
-        else -> if (big) 2.dp else 1.6.dp
-    }
-    val cap = if (plate) StrokeCap.Square else StrokeCap.Round
-    val join = if (plate) StrokeJoin.Miter else StrokeJoin.Round
+    val strokeDp = if (big) 2.dp else 1.6.dp
+    val cap = StrokeCap.Round
+    val join = StrokeJoin.Round
 
     Canvas(modifier.size(boxDp)) {
         val turn = if (runActive) loopClock.millis.mod(INK_CACHE_RUN_MILLIS) / INK_CACHE_RUN_MILLIS.toFloat() else 0f
@@ -402,7 +387,6 @@ fun CacheGlyph(
         val c = box / 2f * u
         val r = (if (big) 10.5f else 5f) * u
         val top = c - r
-        val side = c + r
         val a = (if (big) 2.1f else 1.6f) * u
         val sw = strokeDp.toPx()
         val stroke = Stroke(width = sw, cap = cap, join = join)
@@ -413,71 +397,41 @@ fun CacheGlyph(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f * u, 2.6f * u), 0f),
         )
 
-        if (plate) {
-            val sq = Path().apply {
-                moveTo(c, top)
-                lineTo(side, top)
-                lineTo(side, side)
-                lineTo(top, side)
-                lineTo(top, top)
-                close()
-            }
-            if (solidAlpha > 0.005f) {
-                drawPath(sq, tint.copy(alpha = tint.alpha * solidAlpha))
-                drawPath(sq, tint.copy(alpha = tint.alpha * solidAlpha), style = stroke)
-            }
-            if (solidTrackAlpha > 0.005f && solidAlpha < 0.995f) {
-                drawPath(sq, tint.copy(alpha = tint.alpha * solidTrackAlpha * (1f - solidAlpha)), style = stroke)
-            }
-            if (dashedTrackAlpha > 0.005f && solidAlpha < 0.995f) {
-                drawPath(sq, tint.copy(alpha = tint.alpha * dashedTrackAlpha * (1f - solidAlpha)), style = dashStroke)
-            }
-            if (arcAlpha > 0.005f && share > 0.001f) {
-                val pm = PathMeasure()
-                pm.setPath(sq, false)
-                val len = pm.length
-                val seg = Path()
-                if (pm.getSegment(len * (1f - share), len, seg, true)) {
-                    drawPath(seg, tint.copy(alpha = tint.alpha * arcAlpha), style = stroke)
-                }
-            }
-        } else {
-            val topLeft = Offset(top, top)
-            val arcSize = Size(r * 2f, r * 2f)
-            if (solidTrackAlpha > 0.005f) {
-                drawCircle(tint.copy(alpha = tint.alpha * solidTrackAlpha), radius = r, center = Offset(c, c), style = stroke)
-            }
-            if (dashedTrackAlpha > 0.005f) {
-                drawCircle(tint.copy(alpha = tint.alpha * dashedTrackAlpha), radius = r, center = Offset(c, c), style = dashStroke)
-            }
-            if (arcAlpha > 0.005f && share > 0.001f) {
-                val arcColor = tint.copy(alpha = tint.alpha * arcAlpha)
-                if (share >= 0.999f) {
-                    drawCircle(arcColor, radius = r, center = Offset(c, c), style = stroke)
-                } else {
-                    val sweep = 360f * share
-                    drawArc(
-                        color = arcColor,
-                        startAngle = -90f + (360f - sweep),
-                        sweepAngle = sweep,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = stroke,
-                    )
-                }
-            }
-            if (runActive && runAlpha > 0.005f) {
+        val topLeft = Offset(top, top)
+        val arcSize = Size(r * 2f, r * 2f)
+        if (solidTrackAlpha > 0.005f) {
+            drawCircle(tint.copy(alpha = tint.alpha * solidTrackAlpha), radius = r, center = Offset(c, c), style = stroke)
+        }
+        if (dashedTrackAlpha > 0.005f) {
+            drawCircle(tint.copy(alpha = tint.alpha * dashedTrackAlpha), radius = r, center = Offset(c, c), style = dashStroke)
+        }
+        if (arcAlpha > 0.005f && share > 0.001f) {
+            val arcColor = tint.copy(alpha = tint.alpha * arcAlpha)
+            if (share >= 0.999f) {
+                drawCircle(arcColor, radius = r, center = Offset(c, c), style = stroke)
+            } else {
+                val sweep = 360f * share
                 drawArc(
-                    color = tint.copy(alpha = tint.alpha * runAlpha),
-                    startAngle = -90f + 360f * turn,
-                    sweepAngle = 360f * INK_CACHE_RUN_SHARE,
+                    color = arcColor,
+                    startAngle = -90f + (360f - sweep),
+                    sweepAngle = sweep,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
                     style = stroke,
                 )
             }
+        }
+        if (runActive && runAlpha > 0.005f) {
+            drawArc(
+                color = tint.copy(alpha = tint.alpha * runAlpha),
+                startAngle = -90f + 360f * turn,
+                sweepAngle = 360f * INK_CACHE_RUN_SHARE,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = stroke,
+            )
         }
 
         if (headAlpha > 0.005f) {
@@ -512,8 +466,8 @@ private fun cacheTint(face: CacheFace): Color {
     val m = Motion.base
     val animated = Motion.animationsEnabled()
     val target = when {
-        face.working && Clauderc.style == UiStyle.Ink -> c.fg
-        face.warn && Clauderc.style != UiStyle.Plate -> c.action
+        face.working -> c.fg
+        face.warn -> c.fg
         face.warn -> c.fg
         face.keepAliveOn -> c.fg
         else -> c.fg2
@@ -535,15 +489,11 @@ fun CacheRowBadge(
     cache: SessionCache,
     clock: CacheClock,
     modifier: Modifier = Modifier,
-    /** At the size of the row's other small text, bold once it is running out (浮墨). */
-    inline: Boolean = false,
 ) {
-    val ui = Clauderc.style
     val m = Motion.base
     val animated = Motion.animationsEnabled()
     val face = cacheFace(cache, clock, forBar = false)
     val tint = cacheTint(face)
-    val plateSolid = ui == UiStyle.Plate && face.warn && !face.expired
 
     val collapse by animateFloatAsState(
         targetValue = if (face.expired) 0f else 1f,
@@ -557,7 +507,6 @@ fun CacheRowBadge(
     )
     if (face.expired && collapse <= 0.001f) return
 
-    val plate = ui == UiStyle.Plate
     Row(
         modifier
             .clipToBounds()
@@ -575,7 +524,6 @@ fun CacheRowBadge(
             face = face,
             big = false,
             tint = tint,
-            plateSolid = plateSolid,
             successAt = cache.keepAlive?.last?.takeIf { it.skipped == null }?.at,
         )
         CacheSwapText(
@@ -583,10 +531,10 @@ fun CacheRowBadge(
             rise = true,
             maxLines = 1,
             style = TextStyle(
-                fontSize = if (inline) 13.sp else 11.sp,
-                lineHeight = if (inline) 20.sp else 16.5.sp,
-                fontFamily = if (plate) MonoFamily else null,
-                fontWeight = if (inline && face.warn) FontWeight.Bold else if (plate) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                fontFamily = null,
+                fontWeight = if (face.warn) FontWeight.Bold else FontWeight.Normal,
                 fontFeatureSettings = "tnum",
                 color = tint,
             ),
@@ -595,11 +543,8 @@ fun CacheRowBadge(
 }
 
 /**
- * Chat top-bar cache countdown button styled per look:
- * - 素卡: 40dp leftmost segment inside the right white pill group.
- * - 清玻: 48dp borderless icon button matching terminal/git.
- * - 印版: 48dp square frame button with mono digit and solid-ink warn state.
- * - 浮墨: 48dp floating orb matching back/terminal orbs, capturing its anchor for MorphOverlay.
+ * Chat top-bar cache countdown button: a 48dp floating orb matching the back orb, capturing its anchor for
+ * [MorphOverlay].
  */
 @Composable
 fun CacheBarButton(
@@ -607,28 +552,20 @@ fun CacheBarButton(
     clock: CacheClock,
     onClick: (androidx.compose.ui.geometry.Rect?) -> Unit,
     modifier: Modifier = Modifier,
-    small: Boolean = Clauderc.style == UiStyle.Tile,
     working: Boolean = false,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val m = Motion.base
     val animated = Motion.animationsEnabled()
     val face = cacheFace(cache, clock, forBar = true, working = working)
     val tint = cacheTint(face)
-    val plateSolid = ui == UiStyle.Plate && face.warn
     val successAt = cache.keepAlive?.last?.takeIf { it.skipped == null }?.at
     val anchor = rememberAnchorBox()
 
     @Composable
-    fun FaceMark(pressProgress: Float) {
-        val flippedTint = if (ui == UiStyle.Plate) lerp(tint, c.bg, pressProgress) else tint
-        val targetNumber = when {
-            ui == UiStyle.Plate && plateSolid -> lerp(c.bg, c.fg, pressProgress)
-            else -> flippedTint
-        }
+    fun FaceMark() {
         val numberColor by animateColorAsState(
-            targetValue = targetNumber,
+            targetValue = tint,
             animationSpec = if (animated) tween(m.durM) else snap(),
             label = "kcBarNumColor",
         )
@@ -636,8 +573,7 @@ fun CacheBarButton(
             CacheGlyph(
                 face = face,
                 big = true,
-                tint = flippedTint,
-                plateSolid = plateSolid,
+                tint = tint,
                 successAt = successAt,
             )
             CacheSwapText(
@@ -657,32 +593,19 @@ fun CacheBarButton(
         }
     }
 
-    if (ui == UiStyle.Ink) {
-        val press = remember { MutableInteractionSource() }
-        Box(
-            modifier
-                .captureAnchor(anchor)
-                .pressShrink(press, PressKind.Icon)
-                .size(48.dp)
-                .shadow(if (c.isDark) 0.dp else 8.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
-                .inkSurface(c.float, c.edge, 24.dp)
-                .clickable(press, controlPress(PressKind.Icon), role = Role.Button) { onClick(anchor.rect) }
-                .semantics { contentDescription = face.label }
-                .testTag("chatCacheButton"),
-            contentAlignment = Alignment.Center,
-        ) {
-            FaceMark(0f)
-        }
-    } else {
-        SymbolButtonFrame(
-            onClick = { onClick(anchor.rect) },
-            small = small,
-            modifier = modifier
-                .captureAnchor(anchor)
-                .semantics { contentDescription = face.label }
-                .testTag("chatCacheButton"),
-        ) { press ->
-            FaceMark(press.value)
-        }
+    val press = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .captureAnchor(anchor)
+            .pressShrink(press, PressKind.Icon)
+            .size(48.dp)
+            .shadow(if (c.isDark) 0.dp else 8.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
+            .inkSurface(c.float, c.edge, 24.dp)
+            .clickable(press, controlPress(PressKind.Icon), role = Role.Button) { onClick(anchor.rect) }
+            .semantics { contentDescription = face.label }
+            .testTag("chatCacheButton"),
+        contentAlignment = Alignment.Center,
+    ) {
+        FaceMark()
     }
 }

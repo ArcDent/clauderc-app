@@ -15,34 +15,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
-import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.PressTone
 import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressShrink
-
-private fun Modifier.plateSweepButton(bg: Color, sweep: Float, ink: Color, direction: PlateSweep, border: Color) =
-    background(bg, RectangleShape).plateSweepFill(sweep, ink, direction).border(1.5.dp, border, RectangleShape)
 
 /** .btn.accent / .ink / .tonal / .outline / .danger */
 enum class PillStyle { Accent, Ink, Tonal, Outline, Danger }
@@ -58,94 +48,45 @@ fun PillButton(
     height: Dp = 48.dp,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val (bg, fg) = when {
         !enabled -> c.surface to c.fg3
-        style == PillStyle.Danger -> when (ui) {
-            UiStyle.Plate -> c.bg to c.danger
-            else -> c.danger to Color.White
-        }
-        style == PillStyle.Accent -> when (ui) {
-            // 浮墨: primary confirm buttons are monochrome inverse (demo.html --u-pri: --c-inv).
-            UiStyle.Ink -> c.inverse to c.onInverse
-            UiStyle.Plate -> c.fg to c.bg
-            else -> c.accent to c.onAccent
-        }
-        style == PillStyle.Ink -> when (ui) {
-            UiStyle.Ink -> c.inverse to c.onInverse
-            else -> c.fg to c.bg
-        }
-        style == PillStyle.Tonal -> when (ui) {
-            UiStyle.Ink -> c.float to c.fg
-            UiStyle.Plate -> c.bg to c.fg
-            else -> c.surface to c.fg
-        }
+        style == PillStyle.Danger -> c.danger to Color.White
+        style == PillStyle.Accent -> c.inverse to c.onInverse
+        style == PillStyle.Ink -> c.inverse to c.onInverse
+        style == PillStyle.Tonal -> c.float to c.fg
         else -> Color.Transparent to c.fg
     }
     val press = remember { MutableInteractionSource() }
     val primary = style == PillStyle.Accent || style == PillStyle.Ink
     val kind = if (primary) PressKind.Primary else PressKind.Button
-    val sweep = if (ui == UiStyle.Plate && !primary) pressProgress(press, sweep = true).value else 0f
     val tone = when { primary -> PressTone.Primary; style == PillStyle.Danger -> PressTone.Danger; else -> PressTone.Normal }
-    val contentFg = if (ui == UiStyle.Plate && !primary && enabled) {
-        val target = if (style == PillStyle.Danger) Color.White else c.bg
-        lerp(fg, target, sweep)
-    } else {
-        fg
-    }
-    val surface = when (ui) {
-        UiStyle.Plate -> when {
-            primary -> Modifier.plateStamp(bg, c.bg, c.fg, source = press, enabled = enabled)
-            style == PillStyle.Danger -> Modifier.plateSweepButton(bg, sweep, c.danger, PlateSweep.RightToLeft, if (enabled) c.danger else c.fg3)
-            else -> Modifier.plateSweepButton(bg, sweep, c.fg, PlateSweep.LeftToRight, if (enabled) c.fg else c.fg3)
-        }
-        UiStyle.Ink -> Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .outline((style == PillStyle.Outline || style == PillStyle.Tonal) && enabled, c.edge, CircleShape)
-        UiStyle.Tile -> Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .outline(style == PillStyle.Outline && enabled, c.line, CircleShape)
-        UiStyle.Clear -> Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .outline(style == PillStyle.Outline && enabled, c.surface2, CircleShape)
-            .then(if (style == PillStyle.Ink && enabled) Modifier.topHighlight(Color.White.copy(alpha = 0.22f)) else Modifier)
-    }
+    val surface = Modifier
+        .clip(CircleShape)
+        .background(bg)
+        .outline((style == PillStyle.Outline || style == PillStyle.Tonal) && enabled, c.edge, CircleShape)
     Row(
         modifier
             .pressShrink(press, kind)
             .height(height)
             .then(surface)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(kind, tone, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(press, controlPress(kind, tone, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = if (height < 48.dp) Clauderc.spacing.sp4 else Clauderc.spacing.sp6),
         horizontalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = contentFg, modifier = Modifier.size(20.dp))
-        if (ui == UiStyle.Plate) {
-            Text(text, color = contentFg, fontSize = 13.5.sp, fontFamily = MonoFamily, fontWeight = FontWeight.ExtraBold)
-        } else {
-            Text(
-                text,
-                color = contentFg,
-                fontSize = Clauderc.fontSizes.label,
-                fontWeight = if (ui == UiStyle.Tile || ui == UiStyle.Ink) FontWeight.SemiBold else FontWeight.Medium,
-                letterSpacing = 0.01.em,
-            )
-        }
+        if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+        Text(
+            text,
+            color = fg,
+            fontSize = Clauderc.fontSizes.label,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.01.em,
+        )
     }
 }
 
 /** A 1dp ring inside the edge when [show], as the outline buttons' inset box-shadow. */
 private fun Modifier.outline(show: Boolean, color: Color, shape: Shape): Modifier = if (show) border(1.dp, color, shape) else this
-
-/** A 1dp line of [color] along the top inside edge (box-shadow: inset 0 1px 0); the clip before it rounds its ends. */
-internal fun Modifier.topHighlight(color: Color): Modifier = drawWithContent {
-    drawContent()
-    drawRect(color, size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
-}
 
 /** .tbtn and its quiet and danger variants. */
 enum class TextTone { Accent, Quiet, Danger, Ink }
@@ -161,61 +102,27 @@ fun TextAction(
     pressKind: PressKind = PressKind.Button,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val color = when {
         !enabled || busy -> c.fg3
-        tone == TextTone.Accent -> if (ui == UiStyle.Plate) c.fg else c.action
+        tone == TextTone.Accent -> c.fg
         tone == TextTone.Quiet -> c.fg2
         tone == TextTone.Danger -> c.danger
         else -> c.fg
     }
     val press = remember { MutableInteractionSource() }
-    if (LocalOverlayActions.current && ui == UiStyle.Plate && tone != TextTone.Quiet) {
-        val (bg, fg, borderCol) = when {
-            !enabled -> Triple(c.surface, c.fg3, c.fg3)
-            tone == TextTone.Danger -> Triple(c.bg, c.danger, c.danger)
-            tone == TextTone.Accent -> Triple(c.fg, c.bg, c.fg)
-            else -> Triple(c.bg, c.fg, c.fg)
-        }
-        val sweep = if (tone != TextTone.Accent) pressProgress(press, sweep = true).value else 0f
-        val labelColor = when {
-            !enabled || busy || tone == TextTone.Accent -> fg
-            tone == TextTone.Danger -> lerp(fg, Color.White, sweep)
-            else -> lerp(fg, c.bg, sweep)
-        }
-        Box(
-            modifier
-                .pressShrink(press, if (tone == TextTone.Accent) PressKind.Primary else PressKind.Button)
-                .height(38.dp)
-                .then(
-                    when (tone) {
-                        TextTone.Accent -> Modifier.plateStamp(bg, c.bg, c.fg, source = press, enabled = enabled)
-                        TextTone.Danger -> Modifier.plateSweepButton(bg, sweep, c.danger, PlateSweep.RightToLeft, borderCol)
-                        else -> Modifier.plateSweepButton(bg, sweep, c.fg, PlateSweep.LeftToRight, borderCol)
-                    },
-                )
-                .clickable(press, null, enabled = enabled && !busy, role = Role.Button, onClick = onClick)
-                .padding(horizontal = Clauderc.spacing.sp4),
-            contentAlignment = Alignment.Center,
-        ) {
-            BusyLabel(text, labelColor, FontWeight.ExtraBold, busy)
-        }
-        return
-    }
-    val shape = if (ui == UiStyle.Plate) RectangleShape else CircleShape
+    val shape = CircleShape
     val danger = tone == TextTone.Danger
-    val hit = if (ui == UiStyle.Plate) (if (danger) c.danger else c.fg) else Color.Unspecified
-    val labelColor = if (ui == UiStyle.Plate) lerp(color, if (danger) Color.White else c.bg, pressProgress(press).value) else color
+    val hit = Color.Unspecified
     Box(
         modifier
             .pressShrink(press, pressKind)
             .height(40.dp)
             .clip(shape)
-            .clickable(press, controlPress(pressKind, if (danger) PressTone.Danger else PressTone.Normal, fill = hit, corner = if (ui == UiStyle.Plate) 0.dp else 100.dp), enabled = enabled && !busy, role = Role.Button, onClick = onClick)
+            .clickable(press, controlPress(pressKind, if (danger) PressTone.Danger else PressTone.Normal, fill = hit, corner = 100.dp), enabled = enabled && !busy, role = Role.Button, onClick = onClick)
             .padding(horizontal = Clauderc.spacing.sp3),
         contentAlignment = Alignment.Center,
     ) {
-        BusyLabel(text, labelColor, when (ui) { UiStyle.Plate -> FontWeight.Bold; UiStyle.Ink -> FontWeight.SemiBold; else -> FontWeight.Medium }, busy)
+        BusyLabel(text, color, FontWeight.SemiBold, busy)
     }
 }
 
@@ -245,13 +152,13 @@ fun SymbolButton(
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = if (!enabled) c.faint else if (Clauderc.style == UiStyle.Plate) lerp(tint, if (darkPressAlpha != null) Color.Black else c.bg, press.value) else tint,
+            tint = if (!enabled) c.faint else tint,
             modifier = Modifier.size(if (small) 20.dp else 24.dp),
         )
     }
 }
 
-/** [SymbolButton]'s press target, styled per look (square ink-framed box on 印版, floating orb on 浮墨, clean circle on 素卡/清玻). */
+/** [SymbolButton]'s press target, a clean circle. */
 @Composable
 fun SymbolButtonFrame(
     onClick: () -> Unit,
@@ -262,36 +169,26 @@ fun SymbolButtonFrame(
     content: @Composable BoxScope.(androidx.compose.runtime.State<Float>) -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
-    val ui = Clauderc.style
-    val c = Clauderc.colors
     val kind = if (darkPressAlpha != null) PressKind.DarkIcon else PressKind.Icon
     val progress = pressProgress(press, kind)
-    val hit = when {
-        darkPressAlpha != null -> Color.White.copy(alpha = if (ui == UiStyle.Plate) 1f else darkPressAlpha)
-        ui == UiStyle.Plate -> c.fg
-        else -> Color.Unspecified
-    }
-    val shape = if (ui == UiStyle.Plate) RectangleShape else CircleShape
+    val hit = if (darkPressAlpha != null) Color.White.copy(alpha = darkPressAlpha) else Color.Unspecified
+    val shape = CircleShape
     Box(
         modifier
             .pressShrink(press, kind)
             .size(if (small) 40.dp else 48.dp)
             .clip(shape)
-            .clickable(press, controlPress(kind, fill = hit, corner = if (ui == UiStyle.Plate) 0.dp else 100.dp), enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(press, controlPress(kind, fill = hit, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content(progress) }
 }
 
 @Composable
-internal fun smallButtonTint(source: MutableInteractionSource, color: Color): Color =
-    if (Clauderc.style == UiStyle.Plate) lerp(color, Clauderc.colors.bg, pressProgress(source, PressKind.SmallButton).value) else color
+internal fun smallButtonTint(color: Color): Color =
+    color
 
 @Composable
 internal fun Modifier.smallPressButton(source: MutableInteractionSource, shrink: Boolean = true, onClick: () -> Unit): Modifier {
-    val c = Clauderc.colors
-    val plate = Clauderc.style == UiStyle.Plate
-    val sweep = if (plate) pressProgress(source, PressKind.SmallButton, sweep = true).value else 0f
     return (if (shrink) pressShrink(source, PressKind.SmallButton) else this)
-        .then(if (plate) Modifier.plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight) else Modifier)
-        .clickable(source, if (plate) null else controlPress(PressKind.SmallButton), role = Role.Button, onClick = onClick)
+        .clickable(source, controlPress(PressKind.SmallButton), role = Role.Button, onClick = onClick)
 }
