@@ -11,8 +11,11 @@ import clauderc.app.data.DraftStore
 import clauderc.app.data.Fleet
 import clauderc.app.data.KeystoreCipher
 import clauderc.app.data.ProfileNameStore
+import clauderc.app.data.SecretCipher
 import clauderc.app.data.ThemeStore
+import clauderc.app.data.WaitAlertStore
 import clauderc.app.data.WaitRounds
+import clauderc.app.data.waitKey
 import clauderc.app.net.RelayAddress
 import clauderc.app.net.RelayConnection
 import clauderc.app.net.RelayHub
@@ -24,6 +27,10 @@ import clauderc.app.settings.AndroidApkVerifier
 import clauderc.app.settings.AndroidUpdateHost
 import clauderc.app.settings.PrefsPendingUpdateStore
 import clauderc.app.settings.UpdateController
+import clauderc.app.watch.ChatTarget
+import clauderc.app.watch.WaitNotifications
+import clauderc.app.watch.WaitWatch
+import clauderc.app.watch.WatchService
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +40,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -101,7 +114,7 @@ class Selection {
 }
 
 /** Hand-wired dependencies for the whole app. */
-class AppContainer(context: Context) {
+class AppContainer(private val context: Context, cipher: SecretCipher = KeystoreCipher()) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val http = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
@@ -111,21 +124,29 @@ class AppContainer(context: Context) {
         .pingInterval(0, TimeUnit.MILLISECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
-    val credentials = CredentialStore(context.credentialData, KeystoreCipher())
+    val credentials = CredentialStore(context.credentialData, cipher)
 
     /** One connection per paired relay; view models talk to it as a single relay. */
-    val connection = RelayHub(scope) { c ->
-        runCatching { RelayAddress.parse(c.relay) }.getOrNull()?.let { address ->
-            RelayConnection(http, scope).apply { setCredential(address, c.token) }
-        }
-    }
+    val connection = relays(http)
     val profileNames = ProfileNameStore(context.settingsData)
     val drafts = DraftStore(context.draftData)
     val theme = ThemeStore(context.settingsData)
     val pairing: PairingApi = OkHttpPairingApi(http)
     val fleet = Fleet(connection, scope)
     val selection = Selection()
-    val waits = WaitRounds().also { it.follow(scope, fleet) }
+    val waits = WaitRounds()
+    val waitAlerts = WaitAlertStore(context.settingsData)
+
+    /** Read ahead, so that 设置 opens with the switch where it stands. */
+    val waitAlertsOn: StateFlow<Boolean> = waitAlerts.on.stateIn(scope, SharingStarted.Eagerly, false)
+    val notifications = WaitNotifications(context)
+
+    /** The relays ping these too; the phone's own pings are only there to notice a relay that is gone. */
+    private val watched = relays(http.newBuilder().pingInterval(4, TimeUnit.MINUTES).build())
+    val watch = WaitWatch(scope, watched, waits, notifications).also { waits.follow(scope, fleet, it.visible) }
+
+    /** The chat of a tapped notification, until the navigation root has opened it. */
+    val opening = MutableStateFlow<ChatTarget?>(null)
     val chatCache = ChatCache()
 
     /** Where the picture viewer saves pictures: the phone's gallery. */
@@ -152,14 +173,43 @@ class AppContainer(context: Context) {
 
     init {
         scope.launch { update.cleanUpOnStart() }
-        scope.launch { credentials.credentials.collect(connection::setCredentials) }
+        scope.launch {
+            credentials.credentials.collect {
+                connection.setCredentials(it)
+                watched.setCredentials(it)
+            }
+        }
         // A relay that refuses the token forgets this phone; drop only that credential (machine-access spec).
         scope.launch {
-            connection.revoked.collect { relay ->
+            merge(connection.revoked, watched.revoked).collect { relay ->
+                val gone = (connection.machinesOf(relay) + watched.machinesOf(relay)).map { waitKey(it.id, "") }
                 credentials.remove(relay)
+                notifications.shown().filter { key -> gone.any(key::startsWith) }.forEach(notifications::drop)
                 notice("${runCatching { RelayAddress.parse(relay).host }.getOrDefault(relay)} 吊销了这台手机的访问")
             }
         }
+        // Started while the app is on screen, where the system always allows it.
+        scope.launch {
+            combine(watch.visible, waitAlertsOn, credentials.credentials) { visible, _, _ -> visible }.collect { visible ->
+                if (credentials.credentials.first().isEmpty()) notifications.shown().forEach(notifications::drop)
+                if (!wantsWatch()) WatchService.stop(context) else if (visible) WatchService.start(context)
+            }
+        }
+    }
+
+    private fun relays(client: OkHttpClient) = RelayHub(scope) { c ->
+        runCatching { RelayAddress.parse(c.relay) }.getOrNull()?.let { address ->
+            RelayConnection(client, scope).apply { setCredential(address, c.token) }
+        }
+    }
+
+    /** Whether sessions that wait are to be told of while the app is off screen, and there is something to watch. */
+    suspend fun wantsWatch(): Boolean = waitAlerts.on.first() && notifications.allowed() && credentials.credentials.first().isNotEmpty()
+
+    /** Both sets of connections follow the network; each knows whether it is in use. */
+    fun onNetworkChanged() {
+        connection.onNetworkChanged()
+        watch.onNetworkChanged()
     }
 }
 

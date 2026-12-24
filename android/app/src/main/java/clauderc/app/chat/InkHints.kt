@@ -113,7 +113,7 @@ class NextUp(private val rounds: WaitRounds, val machineId: String, sessionId: S
         if (busy || taken) return
         val shown = offer
         if (shown != null) {
-            val still = !held && rounds.round(shown.key) == shown.round && entries.any { waitKey(it.machineId, it.session.id) == shown.key }
+            val still = !held && rounds.round(shown.key) == shown.round && !rounds.isPassed(shown.key) && entries.any { waitKey(it.machineId, it.session.id) == shown.key }
             if (!still) offer = null
             return
         }

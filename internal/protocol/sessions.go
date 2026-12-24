@@ -173,6 +173,15 @@ const (
 	KeepAliveEndLimit   KeepAliveEnd = "limit"   // the session is stuck on a usage limit
 )
 
+// SessionsSubscribeRequest asks for the session list and its changes.
+type SessionsSubscribeRequest struct {
+	// Background marks a phone that is not on screen and only watches for
+	// sessions that start or stop waiting for the user: it gets
+	// sessions.changed for those alone, and while every subscriber is one
+	// the agent reads the list less often.
+	Background bool `json:"background,omitempty"`
+}
+
 // SessionList answers sessions.subscribe and is the body of sessions.changed.
 type SessionList struct {
 	Sessions []Session `json:"sessions"`

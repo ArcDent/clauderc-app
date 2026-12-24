@@ -846,3 +846,120 @@ func TestClientGoneDuringSubscribeLeavesNoSubscription(t *testing.T) {
 	f.setAgents(t, "busy")
 	f.assertQuiet(t)
 }
+
+func background(id, client string) protocol.Envelope {
+	r := request(id, client, protocol.MethodSessionsSubscribe)
+	r.Body = json.RawMessage(`{"background":true}`)
+	return r
+}
+
+// newPacedFixture is newFixture with the given poll intervals.
+func newPacedFixture(t *testing.T, interval, inBackground time.Duration) *fixture {
+	t.Helper()
+	f := &fixture{sample: t.TempDir(), events: make(chan protocol.Envelope, 64)}
+	f.logDir = fakeclaude.Setup(t, f.sample)
+	f.setState(t, "busy", "working")
+	f.h = sessions.New(sessions.Options{
+		Source:             discovery.Source{ClaudePath: fakeclaude.Path(), ClaudeDir: f.sample},
+		Push:               agent.PusherFunc(func(e protocol.Envelope) { f.events <- e }),
+		Interval:           interval,
+		BackgroundInterval: inBackground,
+	})
+	t.Cleanup(f.h.Close)
+	return f
+}
+
+// setState is setAgents with Claude Code's own state too; idle and blocked
+// is a session whose turn ended on a question.
+func (f *fixture) setState(t *testing.T, status, state string) {
+	t.Helper()
+	body := fmt.Sprintf(`[{"pid": 7, "id": "abc12345", "cwd": "/w/x", "kind": "background", "startedAt": 1794529871000, "name": "task", "status": %q, "state": %q}]`, status, state)
+	tmp := filepath.Join(f.sample, "agents.json.tmp")
+	if err := os.WriteFile(tmp, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(f.sample, "agents.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fixture) subscribe(t *testing.T, req protocol.Envelope) {
+	t.Helper()
+	if res := f.h.Handle(context.Background(), req); res.Error != nil {
+		t.Fatalf("subscribe: %+v", res.Error)
+	}
+}
+
+// A phone in the background hears when a session starts and stops waiting for
+// the user, and of nothing else; one on screen next to it hears everything.
+func TestBackgroundHearsOnlyWhoWaits(t *testing.T) {
+	f := newPacedFixture(t, 50*time.Millisecond, 50*time.Millisecond)
+	f.subscribe(t, background("r1", "away"))
+	f.subscribe(t, request("r2", "here", protocol.MethodSessionsSubscribe))
+
+	// nextEvents fails on an event for a client that is not named.
+	f.setState(t, "idle", "done")
+	f.nextEvents(t, "here")
+	f.setState(t, "idle", "blocked")
+	for c, l := range f.nextEvents(t, "here", "away") {
+		if len(l.Sessions) != 1 || l.Sessions[0].State != protocol.StateIdle || l.Sessions[0].JobState != "blocked" {
+			t.Fatalf("event for %s = %+v, want the session blocked", c, l)
+		}
+	}
+	f.setState(t, "busy", "working")
+	f.nextEvents(t, "here", "away")
+
+	// Back on screen over the same connection it hears everything again.
+	f.subscribe(t, request("r3", "away", protocol.MethodSessionsSubscribe))
+	f.setState(t, "idle", "done")
+	f.nextEvents(t, "here", "away")
+}
+
+// The first wait after a stretch of changes that were not worth a push is
+// still pushed, also when the background phone is the only one.
+func TestBackgroundAlone(t *testing.T) {
+	f := newPacedFixture(t, time.Hour, 50*time.Millisecond)
+	f.subscribe(t, background("r1", "away"))
+	f.setState(t, "idle", "done")
+	before := f.calls(t)
+	deadline := time.Now().Add(5 * time.Second)
+	for f.calls(t) < before+3 {
+		if time.Now().After(deadline) {
+			t.Fatal("the list was not read again")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case e := <-f.events:
+		t.Fatalf("pushed %s for a change nobody waits on", e.Body)
+	default:
+	}
+	f.setState(t, "idle", "blocked")
+	f.nextEvents(t, "away")
+}
+
+// While every phone is in the background the list is read at the longer
+// interval, and one that comes on screen brings the short one back at once.
+func TestBackgroundPollsLessOften(t *testing.T) {
+	f := newPacedFixture(t, 100*time.Millisecond, time.Hour)
+	f.subscribe(t, background("r1", "away"))
+	f.setState(t, "idle", "blocked")
+	before := f.calls(t)
+	time.Sleep(500 * time.Millisecond)
+	if n := f.calls(t); n != before {
+		t.Fatalf("the list was read %d times at the short interval", n-before)
+	}
+
+	f.subscribe(t, request("r2", "here", protocol.MethodSessionsSubscribe))
+	f.setState(t, "busy", "working")
+	f.nextEvents(t, "here")
+
+	// Once it leaves, the poll already due still runs and then it is quiet.
+	f.h.ClientGone("here")
+	time.Sleep(300 * time.Millisecond)
+	before = f.calls(t)
+	time.Sleep(500 * time.Millisecond)
+	if n := f.calls(t); n != before {
+		t.Fatalf("still read %d times at the short interval", n-before)
+	}
+}

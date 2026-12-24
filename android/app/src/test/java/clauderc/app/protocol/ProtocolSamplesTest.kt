@@ -28,7 +28,7 @@ class ProtocolSamplesTest {
         "machines.list.res" to MachinesListResponse.serializer(),
         "machine.status.evt" to Machine.serializer(),
         "client.gone.evt" to Empty.serializer(),
-        "sessions.subscribe.req" to Empty.serializer(),
+        "sessions.subscribe.req" to SessionsSubscribeRequest.serializer(),
         "sessions.subscribe.res" to SessionList.serializer(),
         "sessions.unsubscribe.req" to Empty.serializer(),
         "sessions.unsubscribe.res" to Empty.serializer(),

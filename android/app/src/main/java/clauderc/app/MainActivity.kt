@@ -1,5 +1,6 @@
 package clauderc.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercRoot
+import clauderc.app.watch.chatTarget
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
@@ -20,6 +22,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) openTapped(intent)
         // A few bytes on disk; reading them first keeps the first frame from showing the wrong theme.
         val initial = runBlocking { container.theme.appearance.first() }
         setContent {
@@ -30,6 +33,15 @@ class MainActivity : ComponentActivity() {
                 ClaudercNav(container)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openTapped(intent)
+    }
+
+    private fun openTapped(intent: Intent) {
+        intent.chatTarget()?.let { container.opening.value = it }
     }
 
     override fun onResume() {
