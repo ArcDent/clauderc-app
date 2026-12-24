@@ -35,6 +35,9 @@ type Options struct {
 
 	HeartbeatInterval time.Duration
 	HeartbeatTimeout  time.Duration
+	// The same two for phones that only wait for notifications.
+	BackgroundHeartbeatInterval time.Duration
+	BackgroundHeartbeatTimeout  time.Duration
 
 	// TrustedProxies are the networks besides loopback whose
 	// X-Forwarded-For names the rate limiting source.
@@ -89,6 +92,12 @@ func NewServer(o Options) *Server {
 	}
 	if o.HeartbeatTimeout == 0 {
 		o.HeartbeatTimeout = protocol.HeartbeatTimeout
+	}
+	if o.BackgroundHeartbeatInterval == 0 {
+		o.BackgroundHeartbeatInterval = protocol.BackgroundHeartbeatInterval
+	}
+	if o.BackgroundHeartbeatTimeout == 0 {
+		o.BackgroundHeartbeatTimeout = protocol.BackgroundHeartbeatTimeout
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -294,8 +303,9 @@ func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 // accept upgrades the request and starts the peer's writer and heartbeat;
-// it returns nil if the upgrade fails. The caller must run serve.
-func (s *Server) accept(w http.ResponseWriter, r *http.Request) *peer {
+// it returns nil if the upgrade fails. The peer is pinged every interval
+// and dropped after timeout without an answer. The caller must run serve.
+func (s *Server) accept(w http.ResponseWriter, r *http.Request, interval, timeout time.Duration) *peer {
 	hw := &hijackRecorder{ResponseWriter: w}
 	c, err := websocket.Accept(hw, r, nil)
 	if err != nil {
@@ -311,7 +321,7 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) *peer {
 	}
 	p.loops.Add(2)
 	go p.writeLoop()
-	go p.heartbeat()
+	go p.heartbeat(interval, timeout)
 	return p
 }
 
@@ -375,9 +385,9 @@ func (p *peer) writeLoop() {
 // heartbeat pings every interval and drops the peer once nothing has been
 // heard for the timeout (design D2). Bytes actively arriving as part of a
 // large message keep alive fresh so a slow upload is not killed as silent.
-func (p *peer) heartbeat() {
+func (p *peer) heartbeat(interval, timeout time.Duration) {
 	defer p.loops.Done()
-	t := time.NewTicker(p.s.opts.HeartbeatInterval)
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		select {
@@ -385,12 +395,12 @@ func (p *peer) heartbeat() {
 			return
 		case <-t.C:
 		}
-		deadline := time.Unix(0, p.alive.Load()).Add(p.s.opts.HeartbeatTimeout)
+		deadline := time.Unix(0, p.alive.Load()).Add(timeout)
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		err := p.conn.Ping(ctx)
 		cancel()
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && time.Since(time.Unix(0, p.alive.Load())) < p.s.opts.HeartbeatTimeout {
+			if errors.Is(err, context.DeadlineExceeded) && time.Since(time.Unix(0, p.alive.Load())) < timeout {
 				continue
 			}
 			p.close(websocket.StatusGoingAway, "heartbeat timeout")

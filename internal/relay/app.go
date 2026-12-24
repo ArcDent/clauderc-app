@@ -31,7 +31,11 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.conns.Done()
-	p := s.accept(w, r)
+	interval, timeout := s.opts.HeartbeatInterval, s.opts.HeartbeatTimeout
+	if r.URL.Query().Get(protocol.AppParamBackground) == "1" {
+		interval, timeout = s.opts.BackgroundHeartbeatInterval, s.opts.BackgroundHeartbeatTimeout
+	}
+	p := s.accept(w, r, interval, timeout)
 	if p == nil {
 		return
 	}

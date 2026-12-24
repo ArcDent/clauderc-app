@@ -79,6 +79,10 @@ const (
 	AgentParamClaudeVersion = "claudeVersion"
 )
 
+// AppParamBackground is "1" on the /ws/app upgrade request of a phone that
+// only waits for notifications, so that the relay pings it rarely.
+const AppParamBackground = "background"
+
 // Empty is the body of requests and responses that carry no data, and of
 // the client.gone event.
 type Empty struct{}

@@ -149,9 +149,11 @@ location / {
 	proxy_set_header Upgrade $http_upgrade;
 	proxy_set_header Connection "upgrade";
 	proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-	proxy_read_timeout 120s;
+	proxy_read_timeout 600s;
 }
 ```
+
+手机开了「等你时通知」又退到后台时，中转服务器每 4 分钟才发一次心跳，好让手机少醒几次，所以反向代理至少要允许连接空闲 5 分钟，上面的 `proxy_read_timeout` 不要改短。Caddy 默认不限。
 
 中转服务器按 `X-Forwarded-For` 分别统计每台手机的配对失败次数，Caddy 默认就会加这个头。上面 `docker run` 里的 `172.17.0.1` 是 Docker 默认网桥的网关，可用 `docker network inspect bridge` 核对。
 

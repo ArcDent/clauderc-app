@@ -113,7 +113,7 @@ func (s *Server) admitAgent(w http.ResponseWriter, r *http.Request, m store.Mach
 		writeError(w, http.StatusConflict, protocol.CodeMachineInUse, "这台目标机已有连接在线")
 		return nil
 	}
-	p := s.accept(w, r)
+	p := s.accept(w, r, s.opts.HeartbeatInterval, s.opts.HeartbeatTimeout)
 	if p == nil {
 		return nil
 	}

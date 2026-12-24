@@ -10,6 +10,7 @@ import clauderc.app.protocol.Envelope
 import clauderc.app.protocol.Kind
 import clauderc.app.protocol.Method
 import clauderc.app.protocol.ProtocolJson
+import clauderc.app.protocol.RelayPath
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -116,6 +117,8 @@ class RelayConnection(
     private val requestTimeoutMillis: Long = 30_000,
     private val now: () -> Long = System::currentTimeMillis,
     private val backgroundGraceMillis: Long = BACKGROUND_GRACE_MILLIS,
+    /** Tells the relay that this connection only waits for notifications. */
+    private val background: Boolean = false,
 ) : RelayLine {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -203,7 +206,7 @@ class RelayConnection(
         val gen = ++generation
         _state.value = ConnectionState.Connecting
         val request = Request.Builder()
-            .url(cred.address.appSocketUrl)
+            .url(cred.address.appSocketUrl + if (background) RelayPath.BACKGROUND_QUERY else "")
             .header("Authorization", "Bearer ${cred.token}")
             .build()
         socket = client.newWebSocket(request, Listener(gen))
