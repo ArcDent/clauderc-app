@@ -142,7 +142,7 @@ class AppContainer(private val context: Context, cipher: SecretCipher = Keystore
     val notifications = WaitNotifications(context)
 
     /** The relays ping these too; the phone's own pings are only there to notice a relay that is gone. */
-    private val watched = relays(http.newBuilder().pingInterval(4, TimeUnit.MINUTES).build())
+    private val watched = relays(http.newBuilder().pingInterval(4, TimeUnit.MINUTES).build(), background = true)
     val watch = WaitWatch(scope, watched, waits, notifications).also { waits.follow(scope, fleet, it.visible) }
 
     /** The chat of a tapped notification, until the navigation root has opened it. */
@@ -197,9 +197,9 @@ class AppContainer(private val context: Context, cipher: SecretCipher = Keystore
         }
     }
 
-    private fun relays(client: OkHttpClient) = RelayHub(scope) { c ->
+    private fun relays(client: OkHttpClient, background: Boolean = false) = RelayHub(scope) { c ->
         runCatching { RelayAddress.parse(c.relay) }.getOrNull()?.let { address ->
-            RelayConnection(client, scope).apply { setCredential(address, c.token) }
+            RelayConnection(client, scope, background = background).apply { setCredential(address, c.token) }
         }
     }
 

@@ -6,6 +6,9 @@ import kotlinx.serialization.Serializable
 /** Mirrors internal/protocol/relay.go. */
 object RelayPath {
     const val APP_WS = "/ws/app"
+
+    /** Added to [APP_WS] by the connection that only waits for notifications; the relay then pings it rarely. */
+    const val BACKGROUND_QUERY = "?background=1"
     const val PAIR = "/api/pair"
 }
 

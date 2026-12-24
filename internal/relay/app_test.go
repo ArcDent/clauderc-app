@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,6 +122,52 @@ func (r *testRelay) phone(t *testing.T, token string) *wsClient {
 		t.Fatalf("phone: status %d", status)
 	}
 	return newClient(t, c)
+}
+
+// A phone that only waits for notifications is pinged at its own slower pace
+// and still dropped once it stops answering.
+func TestBackgroundPhoneIsPingedRarely(t *testing.T) {
+	const interval, timeout = 400 * time.Millisecond, 700 * time.Millisecond
+	r := startRelay(t, func(o *relay.Options) {
+		o.BackgroundHeartbeatInterval, o.BackgroundHeartbeatTimeout = interval, timeout
+	})
+	r.pairDevice(t, "d-1", "tok")
+	// The returned pointer counts pings; answer is what the phone does with them.
+	dial := func(path string, answer bool) (*wsClient, *atomic.Int32) {
+		var pings atomic.Int32
+		c, _, err := websocket.Dial(context.Background(), r.wsURL(path), &websocket.DialOptions{
+			HTTPHeader:     http.Header{"Authorization": {"Bearer tok"}},
+			OnPingReceived: func(context.Context, []byte) bool { pings.Add(1); return answer },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		return newClient(t, c), &pings
+	}
+	start := time.Now()
+	_, foreground := dial("/ws/app", true)
+	background, rare := dial("/ws/app?background=1", true)
+	silent, _ := dial("/ws/app?background=1", false)
+
+	eventually(t, 2*time.Second, "foreground pings", func() bool { return foreground.Load() >= 5 })
+	if n := rare.Load(); n != 0 && time.Since(start) < interval {
+		t.Fatalf("background phone pinged %d times before its interval", n)
+	}
+	silent.waitClosed(3 * time.Second)
+	if d := time.Since(start); d < timeout {
+		t.Fatalf("silent background phone dropped after %v, want at least %v", d, timeout)
+	}
+	eventually(t, 3*time.Second, "background pings", func() bool { return rare.Load() >= 3 })
+	if d := time.Since(start); d < 2*interval {
+		t.Fatalf("3 background pings within %v", d)
+	}
+	background.expectNone(0)
+	select {
+	case err := <-background.closed:
+		t.Fatalf("answering background phone was dropped: %v", err)
+	default:
+	}
 }
 
 func TestAppInvalidTokenRejected(t *testing.T) {

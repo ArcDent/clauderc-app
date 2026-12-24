@@ -230,6 +230,14 @@ class RelayConnectionTest {
         assertEquals(2, server.requestCount)
     }
 
+    @Test fun onlyTheConnectionThatWaitsForNotificationsSaysItIsInTheBackground() {
+        repeat(2) { server.enqueue(upgrade(Peer())) }
+        connected(connection())
+        assertEquals("/ws/app", server.takeRequest().target)
+        connected(RelayConnection(client, scope, background = true))
+        assertEquals("/ws/app?background=1", server.takeRequest().target)
+    }
+
     @Test fun rejectsPlaintextAddresses() {
         assertThrows(InsecureAddressException::class.java) { RelayAddress.parse("ws://relay.example.com") }
         assertThrows(InsecureAddressException::class.java) { RelayAddress.parse("http://relay.example.com") }

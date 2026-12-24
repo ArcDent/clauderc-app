@@ -16,6 +16,11 @@ const (
 	// HeartbeatTimeout is how long a side waits without any frame before
 	// treating the peer as disconnected.
 	HeartbeatTimeout = 45 * time.Second
+	// BackgroundHeartbeatInterval and BackgroundHeartbeatTimeout replace
+	// them for a phone connected with ?background=1, as each ping wakes a
+	// locked phone. A proxy must let a connection be silent for that long.
+	BackgroundHeartbeatInterval = 4 * time.Minute
+	BackgroundHeartbeatTimeout  = 5 * time.Minute
 	// MaxMessageBytes caps a single text message, images included.
 	MaxMessageBytes = 16 << 20
 )
