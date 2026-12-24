@@ -69,6 +69,9 @@ interface Relay {
 
     /** Ticks when machine lists should be reloaded: a relay (re)connected or the set of relays changed. */
     val changes: Flow<Unit> get() = state.filter { it == ConnectionState.Connected }.map { }
+
+    /** Whether the last machines.list lacks the answer of a relay that is connected, so that it has to be asked again. */
+    val missed: Boolean get() = false
 }
 
 /** Something that is connected only while the app is in the foreground. */

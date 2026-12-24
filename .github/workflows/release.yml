@@ -150,11 +150,16 @@ jobs:
 
   image:
     name: 中转服务器镜像
-    needs: [check, build-go, build-apk]
+    needs: [version, check, build-go, build-apk]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    # Versions take turns, or an older one could decide on tags before a newer one has them.
+    concurrency:
+      group: relay-image
+      queue: max
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
 
@@ -181,14 +186,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Tags 1.2.3, 1.2 and latest for a release; only 1.2.3-beta.1 for a prerelease.
+      # An old tag may be run again after a newer release.
+      - name: 查已有的镜像版本
+        id: floating
+        env:
+          IMAGE: ${{ steps.ctx.outputs.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/image-tags.sh "$IMAGE" "$VERSION" | tee -a "$GITHUB_OUTPUT"
+
+      # Tags 1.2.3, 1.2 and latest for a release, the last two unless a higher one
+      # has them; only 1.2.3-beta.1 for a prerelease.
       - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ steps.ctx.outputs.image }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.floating.outputs.minor }}
+          flavor: latest=${{ steps.floating.outputs.latest }}
           labels: |
             org.opencontainers.image.title=clauderc-relay
             org.opencontainers.image.description=clauderc 中转服务器
@@ -208,6 +225,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # Versions take turns, or an older one could decide on tags before a newer one has them.
+    concurrency:
+      group: github-latest
+      queue: max
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
 

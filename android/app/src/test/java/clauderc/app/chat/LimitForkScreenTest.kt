@@ -11,7 +11,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,30 +45,31 @@ class LimitForkScreenTest {
     )
 
     private fun show(state: ChatUiState, actions: ChatActions = ChatActions()) {
-        compose.setContent { ClaudercTheme(darkTheme = false, style = clauderc.app.data.UiStyle.Clear) { ChatScreen(state, actions) } }
+        compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, actions) } }
     }
 
     private fun openMenu() {
-        compose.onNodeWithContentDescription("git").performClick()
+        compose.onNodeWithTag("inkChatCtlPill").performClick()
         compose.waitForIdle()
     }
 
-    @Test fun theGitIconOpensForkWorktreeAndGit() {
+    @Test fun thePillOpensForkWorktreeAndGit() {
         val opened = mutableListOf<String>()
         show(base, ChatActions(onOpenGit = { opened += it }))
         openMenu()
-        compose.onNodeWithText("Fork").assertIsDisplayed()
-        compose.onNodeWithText("Worktree").assertIsDisplayed()
-        compose.onNodeWithText("看 git").performClick()
+        compose.onNodeWithText("Fork 新会话").assertIsDisplayed()
+        compose.onNodeWithText("新建 Worktree 会话").assertIsDisplayed()
+        compose.onNodeWithText("查看 git 仓库").performClick()
+        compose.waitForIdle()
         assertEquals(listOf("/Users/me/github/clauderc-app"), opened)
-        compose.onNodeWithTag("popMenu").assertDoesNotExist()
+        compose.onNodeWithTag("inkChatCtlPanel").assertDoesNotExist()
     }
 
     @Test fun forkSendsTheInstructionAndStaysHere() {
         val forks = mutableListOf<String>()
         show(base, ChatActions(onFork = { forks += it; true }))
         openMenu()
-        compose.onNodeWithText("Fork").performClick()
+        compose.onNodeWithText("Fork 新会话").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Fork 这个会话").assertIsDisplayed()
         compose.onNodeWithTag("forkInstruction").performTextInput("试试另一种写法")
@@ -87,7 +87,7 @@ class LimitForkScreenTest {
         val created = mutableListOf<Pair<String, String>>()
         show(base, ChatActions(onCreateWorktree = { n, p -> created += n to p }))
         openMenu()
-        compose.onNodeWithText("Worktree").performClick()
+        compose.onNodeWithText("新建 Worktree 会话").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("在新 worktree 里开会话").assertIsDisplayed()
         val name = compose.onNodeWithTag("worktreeName").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
@@ -107,16 +107,16 @@ class LimitForkScreenTest {
         var created by mutableStateOf<String?>(null)
         val opened = mutableListOf<String>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = clauderc.app.data.UiStyle.Clear) {
+            ClaudercTheme(darkTheme = false) {
                 ChatScreen(state, ChatActions(), createdWorktree = created, onWorktreeClosed = { opened += it })
             }
         }
         openMenu()
-        compose.onNodeWithText("Worktree").performClick()
+        compose.onNodeWithText("新建 Worktree 会话").performClick()
         compose.waitForIdle()
         state = state.copy(creatingWorktree = true)
         compose.onNodeWithText("正在新建").assertIsDisplayed()
-        compose.onNodeWithTag("clearScrim").assertIsNotEnabled()
+        compose.onNodeWithTag("morphScrim").assertIsNotEnabled()
         state = state.copy(creatingWorktree = false, worktreeError = "fatal: a branch named 'worktree-x' already exists")
         compose.onNodeWithText("fatal: a branch named 'worktree-x' already exists").assertIsDisplayed()
         state = state.copy(creatingWorktree = true, worktreeError = null)
@@ -133,11 +133,6 @@ class LimitForkScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("在新 worktree 里开会话").assertDoesNotExist()
         assertEquals(listOf("new-worktree-session"), opened)
-    }
-
-    @Test fun offlineTheMenuCannotOpen() {
-        show(base.copy(online = false, offlineText = "已离线"))
-        compose.onNodeWithContentDescription("git").assertIsNotEnabled()
     }
 
     @Test fun theLimitRowSaysWhenAndItsSwitchSendsTheText() {

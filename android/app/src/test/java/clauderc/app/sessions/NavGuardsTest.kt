@@ -30,8 +30,6 @@ import clauderc.app.HomeNavBarContent
 import clauderc.app.MainTab
 import clauderc.app.Selection
 import clauderc.app.data.Fleet
-import clauderc.app.data.PlateNavStyle
-import clauderc.app.data.UiStyle
 import clauderc.app.machines.PendingEntry
 import clauderc.app.protocol.MachinesListResponse
 import clauderc.app.protocol.Method
@@ -54,8 +52,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.AppNoticeHost
 import clauderc.app.clearPairings
 import clauderc.app.ChatRoute
-import clauderc.app.CommitRoute
-import clauderc.app.DiffRoute
+import clauderc.app.TermRoute
 import clauderc.app.git.CommitMorphPanel
 import clauderc.app.git.DiffMorphPanel
 import clauderc.app.git.Loadable
@@ -250,7 +247,7 @@ class NavGuardsTest {
         assertEquals("s-wt", nav.currentBackStackEntry!!.toRoute<ChatRoute>().sessionId)
     }
 
-    @Test fun lateGitResultAppearsOnceOnChatCommitAndDiffPages() {
+    @Test fun lateGitResultAppearsOnceOnOtherPagesAndOverPanels() {
         val notices = Channel<String>(Channel.BUFFERED)
         val relay = FakeRelay().apply { respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(false)) }
         val scope = CoroutineScope(Dispatchers.Unconfined + Job())
@@ -265,9 +262,8 @@ class NavGuardsTest {
                     ClaudercNavHost(nav, startDestination = HomeRoute) {
                         composable<HomeRoute> { Text("Git") }
                         composable<ChatRoute> { Text("聊天") }
-                        composable<CommitRoute> { Text("提交详情") }
-                        composable<DiffRoute> {
-                            Text("文件差异")
+                        composable<TermRoute> {
+                            Text("终端")
                             if (floating) {
                                 CommitMorphPanel("/p/repo", "abc", false, Loadable(error = "没读到提交"), null, {}, {}, {}, { _, _ -> })
                                 DiffMorphPanel("a.txt", "abc", Loadable(error = "没读到差异"), null, onClose = {})
@@ -282,8 +278,8 @@ class NavGuardsTest {
                 vm = GitViewModel("m-1", "/p/repo", relay, Fleet(relay, scope), appScope = scope, onNotice = { notices.trySend(it) })
                 vm.setPageVisibility { nav.currentBackStackEntry?.destination?.hasRoute<HomeRoute>() == true }
             }
-            val diff = DiffRoute("m-1", "/p/repo", "a.txt")
-            val routes = listOf(ChatRoute("m-1", "s-1"), CommitRoute("m-1", "/p/repo", "abc"), diff, diff)
+            val term = TermRoute("m-1", "s-1")
+            val routes = listOf(ChatRoute("m-1", "s-1"), term, term)
             for ((index, route) in routes.withIndex()) {
                 val answer = CompletableDeferred<Unit>()
                 relay.on(Method.GIT_PULL) { answer.await(); JsonObject(emptyMap()) }
@@ -326,7 +322,7 @@ class NavGuardsTest {
         }
     }
 
-    @Test fun clearPendingStripAndInkOrbExposeCrossMachinePendingWithThreeTabs() {
+    @Test fun pendingOrbExposesCrossMachinePendingWithThreeTabs() {
         val relay = FakeRelay().apply {
             respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini"))))
             respond(Method.SESSIONS_SUBSCRIBE, SessionList.serializer(), sampleSessions)
@@ -336,24 +332,14 @@ class NavGuardsTest {
             val fleet = Fleet(relay, scope)
             val selection = Selection()
             val opened = mutableListOf<PendingEntry>()
-            var style by androidx.compose.runtime.mutableStateOf(UiStyle.Clear)
-            var plateNav by androidx.compose.runtime.mutableStateOf(PlateNavStyle.Float)
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = style, plateNav = plateNav) {
+                ClaudercTheme(darkTheme = false) {
                     HomeNavBarContent(selection, fleet, visible = true, onOpenPending = { opened += it })
                 }
             }
             compose.waitForIdle()
             compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertCountEquals(3)
-            // Clear shows the global floating pending strip above the glass bar and jumps directly on tap.
-            compose.onNodeWithTag("clearPendingStrip").assertIsDisplayed().performClick()
-            assertEquals(1, opened.size)
-            assertEquals("m-1", opened.single().machineId)
-
-            // Ink swaps the strip for the right pending orb, which opens the hub sheet with pending + machines.
-            style = UiStyle.Ink
-            compose.waitForIdle()
-            compose.onNodeWithTag("clearPendingStrip").assertDoesNotExist()
+            // The right pending orb opens the hub sheet with pending + machines.
             // The orb alone says that somebody waits, not the 会话 tab.
             compose.onNodeWithTag("navDot", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("inkPendingOrb").assertIsDisplayed().performClick()
@@ -362,12 +348,6 @@ class NavGuardsTest {
             assertTrue(compose.onAllNodesWithText("工作室 Mac mini · 待确认", substring = true).fetchSemanticsNodes().isNotEmpty())
             compose.onNodeWithTag("machineRow:m-1").assertExists().performClick()
             compose.waitForIdle()
-
-            // Plate renders both Float and Dock cleanly with 3 tabs.
-            style = UiStyle.Plate
-            plateNav = PlateNavStyle.Dock
-            compose.waitForIdle()
-            compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertCountEquals(3)
             assertEquals(listOf(MainTab.Sessions, MainTab.Git, MainTab.Settings), MainTab.entries)
         } finally {
             scope.cancel()

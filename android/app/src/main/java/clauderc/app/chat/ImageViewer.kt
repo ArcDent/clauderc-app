@@ -57,12 +57,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -90,7 +88,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.Image
 import clauderc.app.protocol.ItemKind
@@ -700,7 +697,7 @@ fun ImageViewer(
     val animSlot = remember(images) { AnimSlot() }
     val focus = remember { FocusRequester() }
     val thumbSpots = LocalThumbSpots.current
-    val defaultRadiusPx = with(density) { (if (Clauderc.style == UiStyle.Plate) 0.dp else 12.dp).toPx() }
+    val defaultRadiusPx = with(density) { (12.dp).toPx() }
     val thumbMarginPx = with(density) { ViewerConfig.THUMB_VISIBLE_MARGIN_DP.dp.toPx() }
     val offscreenShiftPx = with(density) { ViewerConfig.OFFSCREEN_SHIFT_DP.dp.toPx() }
     val latestOnClosed by rememberUpdatedState(onClosed)
@@ -1062,8 +1059,7 @@ private fun SaveButton(ready: Boolean, saving: Boolean, saved: Boolean, onSave: 
         enabled = ready && !saving && !saved,
         darkPressAlpha = 0.24f,
     ) { hit ->
-        val iconTint = if (Clauderc.style == UiStyle.Plate) lerp(tint, Color.Black, hit.value) else tint
-        swap.Icons(Symbols.Download, iconTint, iconSize = 24.dp, tickSize = 24.dp)
+        swap.Icons(Symbols.Download, tint, iconSize = 24.dp, tickSize = 24.dp)
         AnimatedVisibility(saving, enter = fadeIn(tween(m.durS, late, m.easeEmph)), exit = fadeOut(tween(m.durS, easing = m.easeEmphIn))) {
             Spinner(size = 18.dp, color = tint, kind = SpinKind.Burst)
         }

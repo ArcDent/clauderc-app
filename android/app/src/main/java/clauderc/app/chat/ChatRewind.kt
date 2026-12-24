@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -56,9 +53,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.ChatItem
-import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.RewindRestore
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.LocalMorphClose
@@ -67,17 +62,13 @@ import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.SheetHead
-import clauderc.app.ui.components.TextAction
-import clauderc.app.ui.components.TextTone
-import clauderc.app.ui.components.panelConfirm
+import clauderc.app.ui.components.LocalMorphConfirm
 import androidx.compose.ui.draw.clip
 import clauderc.app.ui.theme.Clauderc
-import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressShrink
-import clauderc.app.ui.components.plateHardShadow
 import clauderc.app.ui.theme.Symbols
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -181,62 +172,32 @@ internal fun Modifier.rewindBand(): Modifier = layout { measurable, constraints 
     layout(p.width, p.height, mapOf(BandTop to 0, BandBottom to p.height)) { p.place(0, 0) }
 }
 
-/**
- * The rewind button, no word under it, as the style picked it (round 11), at [progress] of the slide
- * from 0 shut to 1 open: 贴纸 a 36dp card-white circle in an ink line, no hard shadow, growing from 0.6
- * as it fades in; 格栅 an empty square as tall as a one-line bubble in a thin grey line, only sliding
- * in with the row; 清玻 the bare icon, turning back 120° like a clock's hand as it fades in.
- */
+/** The rewind button, no word under it: a 36dp circle growing from 0.6 as it fades in, at [progress] of the slide from 0 shut to 1 open. */
 @Composable
 private fun RewindButton(onClick: () -> Unit, progress: () -> Float, modifier: Modifier) {
     val c = Clauderc.colors
     val press = remember { MutableInteractionSource() }
-    val ui = Clauderc.style
     val on by pressProgress(press, PressKind.Stage)
     Box(
         modifier.pressShrink(press, PressKind.Stage).clickable(press, null, onClick = onClick).semantics { contentDescription = "回溯" }.testTag("rewindAction"),
         contentAlignment = Alignment.Center,
     ) {
-        when (ui) {
-            UiStyle.Tile, UiStyle.Ink -> {
-                val fill = if (ui == UiStyle.Ink) lerp(c.float, c.surface2, on) else lerp(c.card, c.line, on)
-                Box(
-                    Modifier
-                        .graphicsLayer {
-                            val p = progress()
-                            alpha = p
-                            scaleX = 0.6f + 0.4f * p
-                            scaleY = scaleX
-                        }
-                        .size(36.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(fill)
-                        .then(if (Clauderc.style == UiStyle.Ink) Modifier.border(1.dp, c.edge, androidx.compose.foundation.shape.CircleShape) else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Symbols.HistoryRegular, contentDescription = null, tint = c.fg, modifier = Modifier.size(20.dp))
+        val fill = lerp(c.float, c.surface2, on)
+        Box(
+            Modifier
+                .graphicsLayer {
+                    val p = progress()
+                    alpha = p
+                    scaleX = 0.6f + 0.4f * p
+                    scaleY = scaleX
                 }
-            }
-            UiStyle.Plate -> {
-                val side = with(LocalDensity.current) { (15 * 1.55f).sp.toDp() } + 20.dp
-                val square = Modifier.heightIn(max = side).fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true)
-                Box(square.plateHardShadow(c.fg, 1.5.dp, on).background(lerp(c.bg, c.fg, on)).border(1.5.dp, lerp(c.surface2, c.fg, on)), contentAlignment = Alignment.Center) {
-                    Icon(Symbols.History, contentDescription = null, tint = lerp(c.fg2, c.bg, on), modifier = Modifier.size(20.dp))
-                }
-            }
-            UiStyle.Clear -> Icon(
-                Symbols.HistoryRegular,
-                contentDescription = null,
-                tint = lerp(c.fg2, c.fg, on),
-                modifier = Modifier
-                    .graphicsLayer {
-                        val p = progress()
-                        alpha = p
-                        rotationZ = 120f * (1f - p)
-                    }
-                    .drawBehind { drawCircle(lerp(c.lens, c.fg, 0.08f).let { it.copy(alpha = it.alpha * on) }, radius = size.minDimension / 2 + 8.dp.toPx()) }
-                    .size(22.dp),
-            )
+                .size(36.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(fill)
+                .border(1.dp, c.edge, androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Symbols.HistoryRegular, contentDescription = null, tint = c.fg, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -278,17 +239,11 @@ internal fun RewindSheet(
         rememberSaveable { mutableStateOf(if (files.isEmpty()) RewindRestore.CONVERSATION else RewindRestore.BOTH) }
     }
     val effectiveMode = if (files.isEmpty()) RewindRestore.CONVERSATION else mode
-    val plate = Clauderc.style == UiStyle.Plate
-    val (rule, ruleWidth) = when (Clauderc.style) {
-        UiStyle.Clear -> c.surface2 to 2.dp
-        UiStyle.Plate -> c.fg to 2.dp
-        UiStyle.Tile -> c.accent to 3.dp
-        UiStyle.Ink -> c.fg to 3.dp
-    }
+    val (rule, ruleWidth) = c.fg to 3.dp
     ClaudercSheet(onDismiss = onDismiss) {
         val close = LocalMorphClose.current
         val closing = LocalMorphClosing.current
-        val confirm = panelConfirm()
+        val confirm = LocalMorphConfirm.current
         SheetHead(
             "回溯到这条消息之前",
             (if (files.isEmpty()) "这条消息之后没改过文件，只回对话。" else "选一种回去的方式。") + "对话回去后，这条消息填回输入框。",
@@ -301,8 +256,8 @@ internal fun RewindSheet(
                 .padding(start = 12.dp)
                 .testTag("rewindQuote"),
             color = c.fg2,
-            fontSize = if (plate) 13.sp else 14.sp,
-            fontFamily = if (plate) MonoFamily else null,
+            fontSize = 14.sp,
+            fontFamily = null,
             lineHeight = 1.55.em,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
@@ -327,16 +282,9 @@ internal fun RewindSheet(
                 if (confirm != null) confirm(rewind) else { onDismiss(); rewind() }
             }
         }
-        if (Clauderc.style == UiStyle.Ink) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = sp.sp4), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton("取消", onClick = cancel, style = PillStyle.Tonal, modifier = Modifier.weight(1f))
-                PillButton("回溯", onClick = go, modifier = Modifier.weight(1.4f))
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(start = sp.sp3, end = sp.sp3, top = sp.sp3), horizontalArrangement = Arrangement.End) {
-                TextAction("取消", onClick = cancel, tone = TextTone.Quiet)
-                TextAction("回溯", onClick = go)
-            }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = sp.sp4), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PillButton("取消", onClick = cancel, style = PillStyle.Tonal, modifier = Modifier.weight(1f))
+            PillButton("回溯", onClick = go, modifier = Modifier.weight(1.4f))
         }
     }
 }

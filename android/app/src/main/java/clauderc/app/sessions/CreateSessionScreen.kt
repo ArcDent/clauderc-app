@@ -2,17 +2,13 @@ package clauderc.app.sessions
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -20,11 +16,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,8 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.compositeOver
@@ -53,7 +45,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -62,26 +53,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.machines.InkPanelTitle
 import clauderc.app.protocol.ModelTier
 import clauderc.app.ui.baseName
-import clauderc.app.ui.components.AppBar
-import clauderc.app.ui.components.BarTitle
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.FieldLabel
 import clauderc.app.ui.components.LocalMorphLeave
 import clauderc.app.ui.components.SheetHead
-import clauderc.app.ui.components.CardCorner
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.MorphOverlay
-import clauderc.app.ui.components.inkMorphClose
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
 import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.plateBox
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.UnderlineField
@@ -194,108 +178,6 @@ fun CreateSessionMorphPanel(
     TrustSheetHost(if (panelClosing) null else state.untrusted, state.trusting, onTrust, onDismissTrust) { trustShown = it }
 }
 
-@Composable
-fun CreateSessionScreen(
-    state: CreateUiState,
-    onClose: () -> Unit,
-    onSubmit: () -> Unit,
-    onDir: (String) -> Unit,
-    onShowAllDirs: () -> Unit,
-    onName: (String) -> Unit,
-    onPrompt: (String) -> Unit,
-    onTrust: () -> Unit = {},
-    onDismissTrust: () -> Unit = {},
-    onPreset: (String) -> Unit = {},
-    onUrl: (String) -> Unit = {},
-    onKey: (String) -> Unit = {},
-    onToggleKey: () -> Unit = {},
-    onToggleModels: () -> Unit = {},
-    onModel: (ModelTier, String) -> Unit = { _, _ -> },
-    onDismissNote: () -> Unit = {},
-) {
-    Column(Modifier.fillMaxSize().page().imePadding()) {
-        AppBar(
-            navigation = { SymbolButton(Symbols.Close, "关闭", onClick = onClose) },
-            title = { BarTitle("新建会话") },
-            actions = { TextAction(if (state.submitting) "正在启动" else "启动", onClick = onSubmit, enabled = state.canSubmit) },
-        )
-        Box(Modifier.fillMaxSize()) {
-            CreateSessionFields(
-                state = state,
-                onDir = onDir,
-                onShowAllDirs = onShowAllDirs,
-                onName = onName,
-                onPrompt = onPrompt,
-                onPreset = onPreset,
-                onUrl = onUrl,
-                onKey = onKey,
-                onToggleKey = onToggleKey,
-                onToggleModels = onToggleModels,
-                onModel = onModel,
-            )
-            NoteCard(state.note, onDismissNote, Modifier.align(Alignment.TopCenter))
-        }
-    }
-    TrustSheetHost(state.untrusted, state.trusting, onTrust, onDismissTrust)
-}
-
-@Composable
-private fun CreateSessionFields(
-    state: CreateUiState,
-    onDir: (String) -> Unit,
-    onShowAllDirs: () -> Unit,
-    onName: (String) -> Unit,
-    onPrompt: (String) -> Unit,
-    onPreset: (String) -> Unit,
-    onUrl: (String) -> Unit,
-    onKey: (String) -> Unit,
-    onToggleKey: () -> Unit,
-    onToggleModels: () -> Unit,
-    onModel: (ModelTier, String) -> Unit,
-) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val card = Clauderc.look.cards
-    val ui = Clauderc.style
-    val field = when {
-        ui == UiStyle.Tile -> Modifier.tileSurface(c.card, CardCorner).padding(start = sp.sp4, end = sp.sp4, top = sp.sp3, bottom = sp.sp2)
-        ui == UiStyle.Ink -> Modifier.inkSurface(c.card, c.edge, CardCorner).padding(start = sp.sp4, end = sp.sp4, top = sp.sp3, bottom = sp.sp2)
-        ui == UiStyle.Plate -> Modifier.plateBox(c.bg, c.fg, 1.5.dp).padding(start = sp.sp4, end = sp.sp4, top = sp.sp3, bottom = sp.sp2)
-        else -> Modifier
-    }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .fillMaxHeight()
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = if (card) sp.sp4 else sp.page,
-                end = if (card) sp.sp4 else sp.page,
-                bottom = sp.sp8,
-            ),
-        verticalArrangement = Arrangement.spacedBy(if (card) sp.sp3 else sp.sp6),
-    ) {
-                Column(field.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
-                    FieldLabel("工作目录")
-                    UnderlineField(state.dir, onDir, mono = true, error = CreateField.Dir in state.badFields, placeholder = "/path/to/project")
-                    CreateDirs(state, onShowAllDirs, onDir)
-                }
-                Column(field.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
-                    FieldLabel("档位")
-                    CreatePresets(state, onUrl, onKey, onToggleKey, onPreset)
-                }
-                ModelsField(state, field, onToggleModels, onModel)
-                Column(field.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
-                    FieldLabel("会话名，可不填")
-                    UnderlineField(state.name, onName)
-                }
-                Column(field.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
-                    FieldLabel("第一句话，可不填")
-                    UnderlineField(state.prompt, onPrompt, singleLine = false, minLines = 2, placeholder = "不填就只启动会话")
-                }
-            }
-}
-
 /** .recent: the directories used lately, the rest behind 「全部 N 个」. */
 @Composable
 internal fun CreateDirs(state: CreateUiState, onShowAllDirs: () -> Unit, onPick: (String) -> Unit) {
@@ -362,11 +244,10 @@ internal fun CreatePresets(state: CreateUiState, onUrl: (String) -> Unit, onKey:
 internal fun CreateModels(state: CreateUiState, onModel: (ModelTier, String) -> Unit) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val plate = Clauderc.style == UiStyle.Plate
     Column(Modifier.padding(top = sp.sp2, bottom = sp.sp1), verticalArrangement = Arrangement.spacedBy(sp.sp2)) {
         TIERS.forEach { (tier, label, env) ->
             Row(horizontalArrangement = Arrangement.spacedBy(sp.sp4), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.width(52.dp), fontSize = Clauderc.fontSizes.label, color = c.fg2, fontFamily = if (plate) MonoFamily else null)
+                Text(label, Modifier.width(52.dp), fontSize = Clauderc.fontSizes.label, color = c.fg2, fontFamily = null)
                 UnderlineField(
                     state.models[tier].orEmpty(), { onModel(tier, it) }, Modifier.weight(1f).testTag("model:${tier.name}"),
                     mono = true, fontSize = 13.sp, error = tier in state.badModels, placeholder = env,
@@ -385,33 +266,6 @@ private fun SubField(label: String, content: @Composable () -> Unit) {
     }
 }
 
-/** .mfield: one row that says how the models stand; tapping it grows the seven tiers in under it. */
-@Composable
-private fun ModelsField(state: CreateUiState, field: Modifier, onToggle: () -> Unit, onModel: (ModelTier, String) -> Unit) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    Column(field.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(Clauderc.radii.sm))
-                .listRowPress(PressRow.Panel, onClickLabel = if (state.modelsOpen) "收起模型" else "展开模型", onClick = onToggle)
-                .padding(vertical = 2.dp)
-                .testTag("modelsFold"),
-            horizontalArrangement = Arrangement.spacedBy(sp.sp2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("模型", Modifier.weight(1f), fontSize = Clauderc.fontSizes.caption, color = c.fg2)
-            Text(state.modelsSummary, fontSize = Clauderc.fontSizes.caption, color = c.fg3)
-            val turn by animateFloatAsState(if (state.modelsOpen) 180f else 0f, Motion.enter(), label = "models")
-            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.rotate(turn))
-        }
-        AnimatedVisibility(state.modelsOpen, enter = Motion.growIn, exit = Motion.growOut) {
-            CreateModels(state, onModel)
-        }
-    }
-}
-
 /**
  * The form's mistakes: a card that slides down from under the bar, clipped by its lower edge, with a red
  * icon on a faintly red ground. It goes after four seconds, on a tap, or once the red fields are fixed;
@@ -421,7 +275,6 @@ private fun ModelsField(state: CreateUiState, field: Modifier, onToggle: () -> U
 private fun NoteCard(note: FormNote?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val style = Clauderc.style
     LaunchedEffect(note?.serial) {
         if (note != null) {
             delay(4000)
@@ -447,21 +300,8 @@ private fun NoteCard(note: FormNote?, onDismiss: () -> Unit, modifier: Modifier 
         enter = Motion.noteIn { it },
         exit = Motion.noteOut { it },
     ) {
-        val shape = if (style == UiStyle.Plate) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
         val tint = c.danger.copy(alpha = 0.12f).compositeOver(c.sheet)
-        val ground = when (style) {
-            UiStyle.Plate -> Modifier
-                .drawBehind { drawRect(c.danger.copy(alpha = 0.35f), topLeft = Offset(4.dp.toPx(), 4.dp.toPx()), size = size) }
-                .background(tint)
-                .border(1.5.dp, c.danger)
-            UiStyle.Ink -> Modifier.inkSurface(tint, c.danger.copy(alpha = 0.4f), 16.dp)
-            UiStyle.Tile -> Modifier.tileSurface(tint, 16.dp).border(1.dp, c.danger.copy(alpha = 0.3f), shape)
-            UiStyle.Clear -> Modifier
-                .shadow(6.dp, shape)
-                .clip(shape)
-                .background(tint)
-                .border(1.dp, c.danger.copy(alpha = 0.3f), shape)
-        }
+        val ground = Modifier.inkSurface(tint, c.danger.copy(alpha = 0.4f), 16.dp)
         val notePress = remember { MutableInteractionSource() }
         Row(
             Modifier
@@ -471,7 +311,7 @@ private fun NoteCard(note: FormNote?, onDismiss: () -> Unit, modifier: Modifier 
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
                 .then(ground)
-                .clickable(notePress, controlPress(PressKind.Card, corner = if (style == UiStyle.Plate) 0.dp else 16.dp), onClickLabel = "关闭提示", onClick = onDismiss)
+                .clickable(notePress, controlPress(PressKind.Card, corner = 16.dp), onClickLabel = "关闭提示", onClick = onDismiss)
                 .padding(horizontal = sp.sp4, vertical = sp.sp3)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("formNote"),
@@ -484,8 +324,8 @@ private fun NoteCard(note: FormNote?, onDismiss: () -> Unit, modifier: Modifier 
                 color = c.fg,
                 fontSize = Clauderc.fontSizes.label,
                 lineHeight = 1.45.em,
-                fontWeight = if (style == UiStyle.Plate) FontWeight.Bold else null,
-                fontFamily = if (style == UiStyle.Plate) MonoFamily else null,
+                fontWeight = null,
+                fontFamily = null,
             )
         }
     }
@@ -497,10 +337,6 @@ private fun NoteCard(note: FormNote?, onDismiss: () -> Unit, modifier: Modifier 
  */
 @Composable
 private fun TrustSheetHost(dir: String?, trusting: Boolean, onTrust: () -> Unit, onDismiss: () -> Unit, onShown: (Boolean) -> Unit = {}) {
-    if (Clauderc.style != UiStyle.Ink) {
-        dir?.let { TrustSheet(it, trusting, onTrust, onDismiss) }
-        return
-    }
     var shownDir by remember { mutableStateOf<String?>(null) }
     var closingByState by remember { mutableStateOf(false) }
     var serial by remember { mutableIntStateOf(0) }
@@ -549,7 +385,7 @@ private fun TrustSheet(
     val c = Clauderc.colors
     val sp = Clauderc.spacing
     ClaudercSheet(onDismiss = onDismiss) {
-        val close = inkMorphClose()
+        val close = LocalMorphClose.current
         val morphClosing = LocalMorphClosing.current
         LaunchedEffect(closing) {
             if (closing) {
@@ -574,7 +410,7 @@ private fun TrustSheet(
         // .sheet .btns
         Row(
             Modifier.fillMaxWidth().padding(start = sp.sp3, end = sp.sp3, top = sp.sp3),
-            horizontalArrangement = Arrangement.spacedBy(if (Clauderc.style == UiStyle.Plate) sp.sp2 else sp.sp1, Alignment.End),
+            horizontalArrangement = Arrangement.spacedBy(sp.sp1, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 「取消」 looks the same while it works, as in the mockup; swiping the sheet down closes it without sticking.
@@ -592,7 +428,6 @@ private fun DirRow(dir: String, checked: Boolean, onDir: (String) -> Unit) =
 @Composable
 private fun ChoiceRow(title: String, sub: String, checked: Boolean, titleMono: Boolean, subMono: Boolean, onClick: () -> Unit) {
     val c = Clauderc.colors
-    val plate = Clauderc.style == UiStyle.Plate
     Row(
         Modifier
             .fillMaxWidth()
@@ -604,14 +439,14 @@ private fun ChoiceRow(title: String, sub: String, checked: Boolean, titleMono: B
         Icon(
             if (checked) Symbols.RadioChecked else Symbols.RadioUnchecked,
             contentDescription = null,
-            tint = if (checked) c.action else c.faint,
+            tint = if (checked) c.fg else c.faint,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = if (titleMono) 14.sp else 15.sp, fontFamily = if (titleMono) MonoFamily else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 sub,
-                fontFamily = if (subMono || plate) MonoFamily else null,
-                fontSize = if (subMono || plate) 11.sp else Clauderc.fontSizes.caption,
+                fontFamily = if (subMono) MonoFamily else null,
+                fontSize = if (subMono) 11.sp else Clauderc.fontSizes.caption,
                 color = c.fg3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

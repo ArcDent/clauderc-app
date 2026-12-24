@@ -144,10 +144,7 @@ fun ClaudercRoot(look: Appearance, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalAppearance provides look) {
         ClaudercTheme(
             darkTheme = dark,
-            style = look.style,
             accent = accentColor(look.accent, dark),
-            plateInk = look.plateInk,
-            plateNav = look.plateNav,
         ) {
             ThemeRevealHost(key = look, content = content)
         }

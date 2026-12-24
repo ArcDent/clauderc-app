@@ -39,9 +39,14 @@ class FakeRelay(initial: ConnectionState = ConnectionState.Connected) : RelayLin
 
     var foreground: Boolean? = null
     var closed = false
+    var redials = 0
 
     override fun setForeground(value: Boolean) {
         foreground = value
+    }
+
+    override fun onNetworkChanged() {
+        redials++
     }
 
     override fun close() {

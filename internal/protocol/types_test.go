@@ -32,7 +32,8 @@ var bodyCases = []bodyCase{
 	{protocol.EventClientGone, "client.gone", protocol.KindEvent, func() any { return &protocol.Empty{} }, `{}`},
 
 	// Session list.
-	{protocol.MethodSessionsSubscribe, "sessions.subscribe", protocol.KindRequest, func() any { return &protocol.Empty{} }, `{}`},
+	{protocol.MethodSessionsSubscribe, "sessions.subscribe", protocol.KindRequest, func() any { return &protocol.SessionsSubscribeRequest{} }, `{}`},
+	{protocol.MethodSessionsSubscribe, "sessions.subscribe", protocol.KindRequest, func() any { return &protocol.SessionsSubscribeRequest{} }, `{"background":true}`},
 	{protocol.MethodSessionsSubscribe, "sessions.subscribe", protocol.KindResponse, func() any { return &protocol.SessionList{} },
 		`{"sessions":[{"id":"a1","name":"fix","cwd":"/p/x","state":"pending","profileId":"api.anthropic.com","lastActiveAt":` + ts + `,"cache":{"expiresAt":` + ts + `,"ttl":"1h"}}],` +
 			`"profiles":[{"id":"default","kind":"default"},{"id":"api.anthropic.com","kind":"endpoint"},{"id":"other","kind":"other"}]}`},

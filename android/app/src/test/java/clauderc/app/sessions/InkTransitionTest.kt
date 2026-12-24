@@ -2,29 +2,20 @@ package clauderc.app.sessions
 
 import android.content.Context
 import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -36,13 +27,16 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -70,7 +64,6 @@ import clauderc.app.chat.ChatUiState
 import clauderc.app.chat.TermUiState
 import clauderc.app.chat.TerminalScreen
 import clauderc.app.data.Fleet
-import clauderc.app.data.UiStyle
 import clauderc.app.git.GitActions
 import clauderc.app.git.GitScreen
 import clauderc.app.git.GitTab
@@ -93,19 +86,15 @@ import clauderc.app.testing.machine
 import clauderc.app.testing.sampleProfiles
 import clauderc.app.testing.sampleSessions
 import clauderc.app.testing.session
-import clauderc.app.ui.components.GrowSwap
+import clauderc.app.ui.components.ContentSwap
 import clauderc.app.ui.components.SwapIn
-import clauderc.app.ui.components.growSwap
-import clauderc.app.ui.components.rememberGrowSwap
 import clauderc.app.ui.components.rememberSwapIn
 import clauderc.app.ui.components.swapIn
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercTheme
-import clauderc.app.ui.theme.InkLightColors
+import clauderc.app.ui.theme.LightColors
 import clauderc.app.ui.theme.Motion
 import kotlin.math.abs
-import kotlinx.coroutines.CompletableDeferred
-import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -125,40 +114,14 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "w390dp-h844dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class InkTransitionTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private fun flushFrame() {
         Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeByFrame()
     }
 
-    private fun shot(): ImageBitmap = compose.onRoot().captureToImage()
-
-    private fun ImageBitmap.at(x: Int, y: Int): Color {
-        val px = IntArray(1)
-        readPixels(px, startX = x.coerceIn(0, width - 1), startY = y.coerceIn(0, height - 1), width = 1, height = 1)
-        return Color(px[0])
-    }
-
-    private fun colorDiff(a: Color, b: Color): Float =
-        maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
-
-    /** Count of sampled pixels inside [bounds] whose color changed more than [eps] between [a] and [b]. */
-    private fun diffPixels(a: ImageBitmap, b: ImageBitmap, x0: Int, y0: Int, x1: Int, y1: Int, eps: Float = 0.04f): Int {
-        val pa = a.toPixelMap()
-        val pb = b.toPixelMap()
-        var n = 0
-        for (y in y0.coerceIn(0, pa.height) until y1.coerceIn(0, pa.height) step 2) {
-            for (x in x0.coerceIn(0, pa.width) until x1.coerceIn(0, pa.width) step 2) {
-                if (colorDiff(pa[x, y], pb[x, y]) > eps) n++
-            }
-        }
-        return n
-    }
-
-    private fun assertColorClose(msg: String, expected: Color, actual: Color, tol: Float = 0.03f) {
-        assertTrue("$msg: expected $expected got $actual", colorDiff(expected, actual) <= tol)
-    }
+    private fun tick(ms: Long) = compose.mainClock.advanceTimeBy(ms, ignoreFrameDuration = true)
 
     /** Max channel difference from [bg] inside [node]'s bounds; ~0 means fully transparent. */
     private fun maxContrast(node: SemanticsNodeInteraction, bg: Color): Float {
@@ -183,14 +146,13 @@ class InkTransitionTest {
             profiles = sampleProfiles,
         )
 
-    @Test fun swapInStartsTransparentMidFlightContinuesAndRespectsSystemScaleAndStyle() {
+    @Test fun swapInStartsTransparentMidFlightContinuesAndRespectsSystemScale() {
         var key by mutableStateOf("a")
         var enabled by mutableStateOf(true)
-        var style by mutableStateOf(UiStyle.Ink)
         lateinit var swap: SwapIn
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 swap = rememberSwapIn(key = key, shift = true, enabled = enabled)
                 Box(Modifier.size(40.dp).swapIn(swap).background(Clauderc.colors.fg).testTag("box"))
             }
@@ -222,18 +184,7 @@ class InkTransitionTest {
         flushFrame()
         assertEquals("no replay after re-enabling", 1f, swap.progress, 0.001f)
 
-        // Non-Ink styles stay at terminal state.
-        for (other in listOf(UiStyle.Tile, UiStyle.Clear, UiStyle.Plate)) {
-            style = other
-            flushFrame()
-            key = "other-${other.name}"
-            flushFrame()
-            assertEquals("$other stays settled", 1f, swap.progress, 0.001f)
-        }
-
-        // System animator scale = 0 stays at terminal state in Ink.
-        style = UiStyle.Ink
-        flushFrame()
+        // System animator scale = 0 stays at terminal state.
         val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
         try {
             Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -245,367 +196,43 @@ class InkTransitionTest {
         }
     }
 
-    @Test fun growSwapCoreCurveScalePixelsRapidTapLifecycleAndDisabled() {
-        val bg = InkLightColors.bg
-        val oldColor = Color(0xFFD9534F)
-        val newColor = Color(0xFF2E7D32)
-        val thirdColor = Color(0xFF1565C0)
-        var phase by mutableStateOf(0)
-        var show by mutableStateOf(true)
-        var style by mutableStateOf(UiStyle.Ink)
+    @Test fun leavingCancelsButBackgroundingCommitsThePendingChoice() {
         val owner = TestLifecycleOwner(Lifecycle.State.RESUMED)
-        lateinit var grow: GrowSwap
-
-        compose.mainClock.autoAdvance = false
+        var visible by mutableStateOf(true)
+        var machineId by mutableStateOf("m-1")
+        val choices = mutableListOf<InkListTab>()
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                ClaudercTheme(darkTheme = false, style = style) {
-                    Box(Modifier.fillMaxSize().background(bg)) {
-                        if (show) {
-                            grow = rememberGrowSwap()
-                            Box(Modifier.fillMaxSize().growSwap(grow, bg, InkLightColors.fg).testTag("stage")) {
-                                val fill = when (phase) {
-                                    0 -> oldColor
-                                    1 -> newColor
-                                    else -> thirdColor
-                                }
-                                // Leave a bg margin around a central card so 0.94 -> 1.0 scaling shifts its edge visibly.
-                                Box(Modifier.fillMaxSize().background(bg)) {
-                                    Box(Modifier.padding(40.dp).fillMaxSize().background(fill))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        compose.mainClock.advanceTimeByFrame()
-        val before = shot()
-        val tapAt = Offset(before.width * 0.2f, before.height * 0.25f)
-
-        // Start grow from off-center point: 0.94 -> 1.0 scale, 440ms on cubic-bezier(0.35, 0, 0.15, 1), soft edge 28dp.
-        assertEquals(440, Motion.INK_GROW_MS)
-        assertEquals(0.94f, Motion.INK_GROW_FROM, 0.0001f)
-        assertEquals(28.dp, Motion.INK_GROW_EDGE)
-        compose.runOnUiThread { grow.start(tapAt) { phase = 1 } }
-        flushFrame()
-        assertTrue("grow running on frame 0", grow.running)
-        assertEquals("scale starts at 0.94", 0.94f, grow.contentScale, 0.005f)
-        assertEquals("center x matches tap", tapAt.x, grow.localCenter().x, 1.5f)
-        assertEquals("center y matches tap", tapAt.y, grow.localCenter().y, 1.5f)
-
-        // Quarter and half progress follow inkGrowEase; at quarter (s ~ 0.96) the 40dp card edge shifts visibly
-        // toward center, exposing the unscaled opaque bg (never leaking oldColor).
-        compose.mainClock.advanceTimeBy(110)
-        val qScale = grow.contentScale
-        val qProg = grow.progress
-        assertEquals("quarter progress matches inkGrowEase", Motion.inkGrowEase.transform(110f / 440f), qProg, 0.08f)
-        assertTrue("scale between 0.94 and 1 at quarter: $qScale", qScale > 0.94f && qScale < 1f)
-        val cardTopEdgePx = with(compose.density) { 40.dp.toPx() }
-        val scaledEdgeSampleY = (cardTopEdgePx + 2f).toInt()
-        // The rim shade lies over it here, at most 11% of the ink.
-        assertColorClose("scaled-in margin shows opaque bg, not oldColor", bg, shot().at(tapAt.x.toInt(), scaledEdgeSampleY), tol = 0.11f)
-
-        compose.mainClock.advanceTimeBy(110)
-        val midScale = grow.contentScale
-        val edgePx = with(compose.density) { Motion.INK_GROW_EDGE.toPx() }
-        val rMid = grow.radiusPx(edgePx)
-        assertTrue("scale grew monotonically ($qScale -> $midScale)", midScale > qScale && midScale < 1f)
-        val mid = shot()
-        // Inside (r - edge): new content color; outside r (far corner): old content color untouched.
-        val nearPt = Offset(tapAt.x + 12f, tapAt.y + 12f)
-        val farPt = Offset(before.width - 60f, before.height - 60f)
-        assertTrue("near inside circle, far outside", hypot(nearPt.x - tapAt.x, nearPt.y - tapAt.y) < rMid - edgePx && hypot(farPt.x - tapAt.x, farPt.y - tapAt.y) > rMid + 4f)
-        assertColorClose("inside circle shows new content", newColor, mid.at(nearPt.x.toInt(), nearPt.y.toInt()))
-        assertColorClose("outside circle keeps old content unchanged", oldColor, mid.at(farPt.x.toInt(), farPt.y.toInt()))
-
-        // Settles cleanly at end with no old picture left.
-        compose.mainClock.advanceTimeBy(300)
-        assertFalse("grow finished after 440ms", grow.running)
-        assertNull("old snapshot released", grow.snapshot)
-        assertEquals("scale settled at 1", 1f, grow.contentScale, 0.001f)
-        val end = shot()
-        assertColorClose("card top edge reaches final position at scale 1", newColor, end.at(tapAt.x.toInt(), scaledEdgeSampleY))
-        assertColorClose("far corner is new content at end", newColor, end.at(farPt.x.toInt(), farPt.y.toInt()))
-        compose.mainClock.advanceTimeBy(300)
-        assertTrue("settled frame stays identical", end.asAndroidBitmap().sameAs(shot().asAndroidBitmap()))
-
-        // Rapid double-tap mid-flight replaces snapshot cleanly (never stacks two layers or stalls half-revealed).
-        val tap2 = Offset(before.width * 0.8f, before.height * 0.2f)
-        compose.runOnUiThread { grow.start(tapAt) { phase = 2 } }
-        flushFrame()
-        compose.mainClock.advanceTimeBy(140)
-        assertTrue("first rapid grow active", grow.running)
-        compose.runOnUiThread { grow.start(tap2) { phase = 0 } }
-        flushFrame()
-        assertTrue("second rapid grow active with single snapshot", grow.running)
-        assertEquals("center switched to second tap", tap2.x, grow.localCenter().x, 1.5f)
-        compose.mainClock.advanceTimeBy(500)
-        assertFalse("rapid grow settled cleanly", grow.running)
-        assertColorClose("settled on final target phase 0", oldColor, shot().at(farPt.x.toInt(), farPt.y.toInt()))
-
-        // Going to background (ON_STOP) releases snapshot immediately.
-        compose.runOnUiThread { grow.start(tapAt) { phase = 1 } }
-        flushFrame()
-        compose.mainClock.advanceTimeBy(120)
-        assertTrue(grow.running)
-        compose.runOnUiThread { owner.currentState = Lifecycle.State.CREATED }
-        flushFrame()
-        assertFalse("ON_STOP clears grow immediately", grow.running)
-        assertNull("ON_STOP releases snapshot", grow.snapshot)
-
-        // Leaving composition releases snapshot immediately.
-        compose.runOnUiThread { owner.currentState = Lifecycle.State.RESUMED }
-        flushFrame()
-        compose.runOnUiThread { grow.start(tapAt) { phase = 2 } }
-        flushFrame()
-        compose.mainClock.advanceTimeBy(100)
-        assertTrue(grow.running)
-        show = false
-        flushFrame()
-        assertFalse("dispose clears grow immediately", grow.running)
-        assertNull("dispose releases snapshot", grow.snapshot)
-
-        // System animations off jumps directly to terminal state.
-        show = true
-        flushFrame()
-        shot()
-        val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
-        try {
-            Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-            compose.runOnUiThread { grow.start(tapAt) { phase = 0 } }
-            flushFrame()
-            assertFalse("animations off skips grow", grow.running)
-            assertNull(grow.snapshot)
-            assertColorClose("animations off shows final color immediately", oldColor, shot().at(farPt.x.toInt(), farPt.y.toInt()))
-        } finally {
-            Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-        }
-    }
-
-    @Test fun aChangeStillWaitingForTheOldPictureIsNotLost() {
-        val gate = CompletableDeferred<ImageBitmap?>()
-        lateinit var grow: GrowSwap
-        compose.setContent {
-            val scope = rememberCoroutineScope()
-            val layer = rememberGraphicsLayer()
-            grow = remember { GrowSwap(scope, layer, page = false) { gate.await() } }
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                Box(Modifier.fillMaxSize().growSwap(grow, InkLightColors.bg, InkLightColors.fg))
-            }
-        }
-        compose.waitForIdle()
-        shot()
-        val made = mutableListOf<Int>()
-        compose.runOnUiThread {
-            grow.start(Offset.Zero) { made += 1 }
-            assertEquals("waits for the picture", emptyList<Int>(), made)
-            // Tapped again before the picture came, or the app left the screen: the first change is made at once.
-            grow.start(Offset.Zero) { made += 2 }
-            assertEquals(listOf(1), made)
-            grow.clear()
-            assertEquals(listOf(1, 2), made)
-            grow.start(Offset.Zero) { made += 3 }
-            grow.dispose()
-            assertEquals("a page that is gone has nothing left to change", listOf(1, 2), made)
-        }
-    }
-
-    @Test fun tappingBackBeforeCaptureReturnsKeepsTheCurrentBrushTab() {
-        val capture = CompletableDeferred<ImageBitmap?>()
-        var selected by mutableStateOf(0)
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                val scope = rememberCoroutineScope()
-                val layer = rememberGraphicsLayer()
-                val grow = remember { GrowSwap(scope, layer, page = false) { capture.await() } }
-                Box(Modifier.fillMaxSize().growSwap(grow, InkLightColors.bg, InkLightColors.fg)) {
-                    InkBrushTabs(listOf("A" to null, "B" to null), selected, onSelect = { next, at ->
-                        if (next == selected) grow.cancelPending() else grow.start(at) { selected = next }
-                    })
-                }
-            }
-        }
-        val before = shot()
-        compose.onNodeWithTag("brushTab:1").performTouchInput { click(center) }
-        assertEquals(0, selected)
-        compose.onNodeWithTag("brushTab:0").performTouchInput { click(center) }
-        capture.complete(before)
-        compose.waitForIdle()
-        assertEquals(0, selected)
-    }
-
-    private class DrawerPages {
-        val selection = Selection()
-        var machineId by mutableStateOf("m-1")
-        var settingsTaps = 0
-        lateinit var nav: NavHostController
-        lateinit var grow: GrowSwap
-    }
-
-    /** The drawer, held open, over one plain page per tab and a chat page. */
-    private fun drawerPages(capture: (suspend () -> ImageBitmap?)? = null): DrawerPages {
-        val p = DrawerPages()
-        val dirs = dirGroups(listOf("app", "api").map { session(it, it, SessionState.Working, "default", cwd = "/Users/me/github/$it") })
-        p.selection.openSessionDir("/Users/me/github/app")
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                p.nav = rememberNavController()
-                val scope = rememberCoroutineScope()
-                val layer = rememberGraphicsLayer()
-                p.grow = if (capture == null) rememberGrowSwap(page = true) else remember { GrowSwap(scope, layer, page = true) { capture() } }
-                InkDrawerPages(
-                    open = true, machine = machine(p.machineId, p.machineId), dirs = dirs, totalSessions = 2,
-                    selection = p.selection, nav = p.nav, onScanPairAt = {}, onClose = {}, pageGrow = p.grow,
-                ) { _, _ ->
-                    ClaudercNavHost(p.nav, startDestination = HomeRoute, instantPop = { true }) {
-                        composable<HomeRoute> {
-                            val tab by p.selection.tab.collectAsState()
-                            when (tab) {
-                                MainTab.Sessions -> Box(Modifier.fillMaxSize().background(Color.Red))
-                                MainTab.Git -> Box(Modifier.fillMaxSize().background(Color.Green))
-                                MainTab.Settings -> Box(Modifier.fillMaxSize().background(Color.Blue).testTag("settingsPage"))
-                            }
-                        }
-                        composable<ChatRoute> { Box(Modifier.fillMaxSize().background(Color.Yellow)) }
-                    }
-                }
-            }
-        }
-        compose.waitForIdle()
-        shot()
-        compose.mainClock.autoAdvance = false
-        return p
-    }
-
-    private fun tapDir(name: String) =
-        compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("inkDrawer"))).performTouchInput { click(center) }
-
-    /** The colour of the page's middle, as the drawer leaves it. */
-    private fun DrawerPages.pageColor(): Color {
-        val at = grow.coordinates!!.let { it.localToWindow(Offset(it.size.width * 0.2f, it.size.height * 0.9f)) }
-        return shot().at(at.x.toInt(), at.y.toInt())
-    }
-
-    @Test fun movingOnEndsTheGrowingPageAtOnce() {
-        val p = drawerPages()
-        tapDir("api")
-        flushFrame()
-        assertTrue(p.grow.running)
-        assertEquals("/Users/me/github/api", p.selection.sessionDir.value)
-        compose.runOnUiThread { p.selection.tab.value = MainTab.Settings }
-        compose.mainClock.advanceTimeByFrame()
-        assertFalse("another tab", p.grow.running)
-        assertColorClose("no old picture over the new tab", Color.Blue, p.pageColor())
-
-        compose.mainClock.advanceTimeBy(500)
-        tapDir("app")
-        flushFrame()
-        assertTrue(p.grow.running)
-        compose.runOnUiThread { p.machineId = "m-2" }
-        compose.mainClock.advanceTimeByFrame()
-        assertFalse("another machine", p.grow.running)
-
-        compose.mainClock.advanceTimeBy(500)
-        tapDir("api")
-        flushFrame()
-        assertTrue(p.grow.running)
-        compose.runOnUiThread { p.nav.navigate(ChatRoute("m-2", "s")) }
-        compose.mainClock.advanceTimeByFrame()
-        assertFalse("away from home", p.grow.running)
-    }
-
-    @Test fun movingOnBeforeTheOldPictureIsTakenDropsTheWaitingDir() {
-        val picture = CompletableDeferred<ImageBitmap?>()
-        val p = drawerPages { picture.await() }
-        tapDir("api")
-        compose.runOnUiThread { p.selection.tab.value = MainTab.Settings }
-        compose.mainClock.advanceTimeByFrame()
-        picture.complete(shot())
-        compose.mainClock.advanceTimeBy(100)
-        assertEquals(MainTab.Settings, p.selection.tab.value)
-        assertEquals("/Users/me/github/app", p.selection.sessionDir.value)
-    }
-
-    @Test fun tappingTheShownDirAgainCancelsTheOneStillWaiting() {
-        val picture = CompletableDeferred<ImageBitmap?>()
-        val p = drawerPages { picture.await() }
-        tapDir("api")
-        assertEquals("/Users/me/github/app", p.selection.sessionDir.value)
-        tapDir("app")
-        picture.complete(shot())
-        compose.mainClock.advanceTimeBy(100)
-        assertEquals("/Users/me/github/app", p.selection.sessionDir.value)
-        assertFalse(p.grow.running)
-    }
-
-    @Test fun draggingTheBrushTabsWhileTheyGrowLeavesOneLayerOfTabs() {
-        val list = SessionList(
-            sessions = (1..20).map { i -> session("work-$i", "活跃任务 $i", SessionState.Working, "default", minutesAgo = i.toLong()) },
-            profiles = sampleProfiles,
-        )
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                Box(Modifier.fillMaxSize().background(InkLightColors.bg)) {
-                    SessionsScreen(
-                        state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
+                ClaudercTheme(darkTheme = false) {
+                    if (visible) SessionsScreen(
+                        state = SessionsUiState(machine(machineId, "Mac"), groupSessions(sampleSessions, emptyMap())),
                         onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                        onInkTabChange = { choices += it },
                     )
                 }
             }
         }
         compose.waitForIdle()
-        shot()
         compose.mainClock.autoAdvance = false
-        val rest = compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithTag("brushTab:1").performTouchInput { click(center) }
+        fun start() { compose.onNodeWithTag("brushTab:1").performClick(); tick(45) }
+        start()
+        machineId = "m-2"
+        tick(400)
+        start()
+        visible = false
+        tick(160)
+        assertTrue(choices.isEmpty())
+        visible = true
         flushFrame()
-        compose.mainClock.advanceTimeBy(48)
-        compose.onNodeWithTag("sessionList").performTouchInput {
-            down(rest.center)
-            repeat(6) { moveBy(Offset(0f, -12f)) }
-        }
-        compose.mainClock.advanceTimeByFrame()
-        val moved = compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot
-        assertTrue("the tabs moved up: $rest -> $moved", moved.top < rest.top - 10f)
-        val first = shot()
-        compose.mainClock.advanceTimeBy(600)
-        val settled = shot()
-        assertEquals("nothing of the old picture under the tabs", 0, diffPixels(first, settled, 0, moved.bottom.toInt() + 2, first.width, rest.bottom.toInt()))
-        compose.onNodeWithTag("sessionList").performTouchInput { up() }
+        start()
+        compose.runOnUiThread { owner.currentState = Lifecycle.State.CREATED }
+        assertEquals(listOf(InkListTab.All), choices)
+        flushFrame()
+        compose.onNodeWithText("默认").assertIsDisplayed()
     }
 
-    @Test fun inkBrushTabsReportsPressedPointAndAccessibilityCenterFallback() {
-        var pickedTabAt = Offset.Zero
-        var selectedBrush by mutableStateOf(0)
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
-                InkBrushTabs(
-                    labels = listOf("活跃" to null, "全部" to null),
-                    selected = selectedBrush,
-                    onSelect = { idx, at -> selectedBrush = idx; pickedTabAt = at },
-                )
-            }
-        }
-        compose.waitForIdle()
-        val tab1 = compose.onNodeWithTag("brushTab:1")
-        val tab1Bounds = tab1.fetchSemanticsNode().boundsInRoot
-        val offCenter = Offset(tab1Bounds.width * 0.85f, tab1Bounds.height * 0.3f)
-        tab1.performTouchInput { click(offCenter) }
-        compose.waitForIdle()
-        assertEquals("tap x matches press point", tab1Bounds.left + offCenter.x, pickedTabAt.x, 2f)
-        assertEquals("tap y matches press point", tab1Bounds.top + offCenter.y, pickedTabAt.y, 2f)
-
-        val tab0 = compose.onNodeWithTag("brushTab:0")
-        val tab0Bounds = tab0.fetchSemanticsNode().boundsInRoot
-        tab0.performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitForIdle()
-        assertEquals("accessibility click falls back to center x", tab0Bounds.center.x, pickedTabAt.x, 2f)
-        assertEquals("accessibility click falls back to center y", tab0Bounds.center.y, pickedTabAt.y, 2f)
-    }
-
-    @Test fun sessionsTabSwitchesAndViewAllGrowFromTapScrollTopAndKeepBrushTabsInteractive() {
-        val bg = InkLightColors.bg
+    @Test fun tabsReverseWithoutScrollingThenReplaceTheListAndViewAllMovesFocus() {
+        val bg = LightColors.bg
         val activeOnly = SessionList(
             sessions = (1..20).map { i -> session("work-$i", "活跃任务 $i", SessionState.Working, "default", minutesAgo = i.toLong()) } +
                 listOf(session("stop-1", "旧的归档会话", SessionState.Stopped, "default", minutesAgo = 900L)),
@@ -618,7 +245,7 @@ class InkTransitionTest {
         var groups by mutableStateOf(groupSessions(activeOnly, emptyMap()))
         val opened = mutableListOf<String>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 Box(Modifier.fillMaxSize().background(bg)) {
                     SessionsScreen(
                         state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groups),
@@ -640,85 +267,50 @@ class InkTransitionTest {
         )
 
         compose.mainClock.autoAdvance = false
-        val beforeAll = shot()
-        // Tap off-center on the right side of 「全部」.
-        compose.onNodeWithTag("brushTab:1").performTouchInput { click(Offset(width * 0.85f, height * 0.5f)) }
-        flushFrame()
-        assertEquals("list returned to top on 全部", tabsTopAtRest, compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot.top, 2f)
-        assertTrue("brush tabs stay visible and untouched", maxContrast(compose.onNodeWithTag("inkBrushTabs"), bg) > 0.5f)
-        compose.onNodeWithText("默认").assertExists()
-
-        // Mid-grow (~100ms, r ~ 240dp): near tap (just below brush tabs) shows new 全部 rows while far bottom still keeps old 活跃 pixels.
-        compose.mainClock.advanceTimeBy(100)
-        val midAll = shot()
-        val tabsBottom = compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot.bottom.toInt()
-        val topBandDiff = diffPixels(beforeAll, midAll, 0, tabsBottom + 4, beforeAll.width, tabsBottom + 140)
-        val bottomBandDiff = diffPixels(beforeAll, midAll, 0, beforeAll.height - 200, beforeAll.width, beforeAll.height - 100)
-        assertTrue("near tap already shows new 全部 content (diff=$topBandDiff)", topBandDiff > 20)
-        assertEquals("far bottom outside circle still keeps old 活跃 pixels", 0, bottomBandDiff)
-
-        val row = compose.onNodeWithTag("sessionRow:work-1")
+        val tabs = compose.onNodeWithTag("inkBrushTabs")
+        val top = tabs.fetchSemanticsNode().boundsInRoot.top
+        val all = compose.onNodeWithTag("brushTab:1")
+        all.performClick()
+        tick(45)
+        all.assertIsSelected()
+        compose.onNodeWithTag("brushTab:0").performClick()
+        tick(120)
+        assertEquals(top, tabs.fetchSemanticsNode().boundsInRoot.top, 1f)
+        compose.onNodeWithTag("activeRow:work-1").assertExists()
+        all.performClick()
+        tick(89)
+        compose.onNodeWithTag("activeRow:work-1", true).assertExists()
+        compose.onNodeWithTag("activeRow:work-1").assertDoesNotExist()
+        compose.onNodeWithText("默认", useUnmergedTree = true).assertDoesNotExist()
+        tick(7)
+        compose.onNodeWithTag("activeRow:work-1", true).assertDoesNotExist()
+        compose.onNodeWithText("默认", useUnmergedTree = true).assertExists()
+        assertEquals(tabsTopAtRest, tabs.fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertTrue(maxContrast(tabs, bg) > 0.5f)
+        val row = compose.onNodeWithTag("sessionRow:work-1", true)
+        tick(83)
         row.performTouchInput { click(center) }
-        row.performTouchInput { down(center) }
         assertTrue(opened.isEmpty())
-        compose.mainClock.advanceTimeBy(420)
-        row.performTouchInput { up() }
-        assertTrue("a press that began during grow stays blocked", opened.isEmpty())
+        tick(2)
         row.performTouchInput { click(center) }
         assertEquals(listOf("work-1"), opened)
-        val endAll = shot()
-        compose.mainClock.advanceTimeBy(200)
-        assertTrue("全部 settled with no old picture left", endAll.asAndroidBitmap().sameAs(shot().asAndroidBitmap()))
-
-        // Rapid double-tap (全部 -> 活跃 -> 全部 mid-flight) settles cleanly without stacking or stalling.
-        compose.onNodeWithTag("brushTab:0").performClick()
-        flushFrame()
-        compose.mainClock.advanceTimeBy(120)
-        compose.onNodeWithTag("brushTab:1").performTouchInput { click(center) }
-        flushFrame()
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("默认").assertIsDisplayed()
-        val settledRapid = shot()
-        compose.mainClock.advanceTimeBy(200)
-        assertTrue("rapid tap settled cleanly", settledRapid.asAndroidBitmap().sameAs(shot().asAndroidBitmap()))
-
-        // Scroll down on 全部, switch back to 活跃 (also tests accessibility OnClick fallback to element center).
-        compose.mainClock.autoAdvance = true
-        compose.onNodeWithTag("sessionList").performTouchInput {
-            swipeUp(startY = bottom * 0.6f, endY = bottom * 0.6f - 40f, durationMillis = 800)
-        }
-        compose.waitForIdle()
-        compose.mainClock.autoAdvance = false
-        shot()
+        tick(200)
         compose.onNodeWithTag("brushTab:0").performSemanticsAction(SemanticsActions.OnClick)
-        flushFrame()
-        assertEquals("list returned to top on 活跃", tabsTopAtRest, compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot.top, 2f)
-        assertTrue("brush tabs stay visible switching back", maxContrast(compose.onNodeWithTag("inkBrushTabs"), bg) > 0.5f)
-        compose.mainClock.advanceTimeBy(500)
-        assertTrue("活跃 settled visible", maxContrast(compose.onNodeWithTag("sessionRow:work-1"), bg) > 0.5f)
-
-        // Empty 活跃 -> tap 「查看全部 N 个会话」 grows from the tapped button while brush tabs stay untouched.
-        compose.mainClock.autoAdvance = true
+        tick(800)
         groups = groupSessions(stoppedOnly, emptyMap())
-        compose.waitForIdle()
-        compose.mainClock.autoAdvance = false
-        val beforeViewAll = shot()
-        compose.onNode(hasText("查看全部", substring = true)).performTouchInput { click(Offset(width * 0.7f, height * 0.5f)) }
         flushFrame()
-        compose.mainClock.advanceTimeBy(100)
-        val midViewAll = shot()
-        assertTrue("brush tabs stay visible on 查看全部", maxContrast(compose.onNodeWithTag("inkBrushTabs"), bg) > 0.5f)
-        assertTrue("new 全部 rows appeared near tap", diffPixels(beforeViewAll, midViewAll, 0, tabsBottom + 4, beforeViewAll.width, tabsBottom + 220) > 20)
-        assertEquals("bottom far outside circle still shows old empty screen", 0, diffPixels(beforeViewAll, midViewAll, 0, beforeViewAll.height - 200, beforeViewAll.width, beforeViewAll.height - 100))
-        compose.mainClock.advanceTimeBy(450)
-        val endViewAll = shot()
-        assertTrue("settled after 查看全部", maxContrast(compose.onNodeWithTag("sessionRow:stop-1"), bg) > 0.5f)
-        compose.mainClock.advanceTimeBy(200)
-        assertTrue("no old layer left after 查看全部", endViewAll.asAndroidBitmap().sameAs(shot().asAndroidBitmap()))
+        compose.onNodeWithText("查看全部 12 个会话").performClick()
+        tick(64)
+        compose.onNodeWithText("当前没有活跃的会话", useUnmergedTree = true).assertExists()
+        tick(48)
+        all.assertIsSelected().assertIsFocused()
+        compose.onNodeWithText("当前没有活跃的会话", useUnmergedTree = true).assertDoesNotExist()
+        tick(300)
+        compose.onNodeWithTag("sessionRow:stop-1").assertIsDisplayed()
     }
 
     @Test fun sessionsRefreshStatusUpdateAndTransientMissingDirDoNotSwapIn() {
-        val bg = InkLightColors.bg
+        val bg = LightColors.bg
         val dirA = "/Users/me/github/app"
         val dirB = "/Users/me/github/other"
         val withA = SessionList(
@@ -731,7 +323,7 @@ class InkTransitionTest {
         var state by mutableStateOf(SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(withA, emptyMap())))
         var dirFilter by mutableStateOf<String?>(dirA)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(
                     state = state,
                     onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
@@ -753,18 +345,19 @@ class InkTransitionTest {
         flushFrame()
         assertTrue("status update stays opaque", maxContrast(compose.onNodeWithTag("sessionRow:s1"), bg) > 0.5f)
 
-        // Dir briefly disappearing on refresh (effectiveDirFilter flickers) does not trigger swapIn.
+        // Losing the last match keeps the filter and the empty view opaque.
         val withoutA = SessionList(listOf(session("s2", "其他任务", SessionState.Working, "default", cwd = dirB)), sampleProfiles)
         state = state.copy(groups = groupSessions(withoutA, emptyMap()))
         flushFrame()
-        assertTrue("transient missing dir stays opaque", maxContrast(compose.onNodeWithTag("sessionRow:s2"), bg) > 0.5f)
+        compose.onNodeWithTag("sessionRow:s2").assertDoesNotExist()
+        assertTrue("transient missing dir stays opaque", maxContrast(compose.onNodeWithText("没有会话"), bg) > 0.5f)
         state = state.copy(groups = groupSessions(withA, emptyMap()))
         flushFrame()
         assertTrue("dir returning stays opaque", maxContrast(compose.onNodeWithTag("sessionRow:s1"), bg) > 0.5f)
     }
 
     @Test fun sessionsDirSwitchAndMachineSwitchSwapInOnceAndScrollTop() {
-        val bg = InkLightColors.bg
+        val bg = LightColors.bg
         val dirA = "/Users/me/github/app"
         val dirB = "/Users/me/github/api"
         val m1Sessions = SessionList(
@@ -776,7 +369,7 @@ class InkTransitionTest {
         var state by mutableStateOf(SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(m1Sessions, emptyMap())))
         var dirFilter by mutableStateOf<String?>(null)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 // In the app the root drawer host paints the page background under the sessions list.
                 Box(Modifier.fillMaxSize().background(bg)) {
                     SessionsScreen(
@@ -791,7 +384,7 @@ class InkTransitionTest {
         }
         compose.waitForIdle()
         val tabsTopAtRest = compose.onNodeWithTag("inkBrushTabs").fetchSemanticsNode().boundsInRoot.top
-        compose.onNodeWithTag("sessionList").performScrollToIndex(2)
+        compose.onNodeWithTag("sessionList").performScrollToKey("dir:m-1:default:$dirB")
         compose.waitForIdle()
         compose.onNodeWithTag("inkBrushTabs").assertIsNotDisplayed()
 
@@ -805,20 +398,23 @@ class InkTransitionTest {
         compose.mainClock.advanceTimeBy(450)
         assertTrue("dir switch settles opaque", maxContrast(compose.onNodeWithTag("sessionRow:b-1"), bg) > 0.5f)
 
-        // Clear dir filter via 「清除目录筛选」 button (no grow tap) still uses swapIn.
-        compose.mainClock.autoAdvance = true
-        compose.onNodeWithTag("inkFilterNote").assertIsDisplayed()
-        compose.mainClock.autoAdvance = false
+        val note = compose.onNodeWithText("只看", substring = true, useUnmergedTree = true)
+        val before = maxContrast(note, bg)
         compose.onNodeWithContentDescription("清除目录筛选").performClick()
-        flushFrame()
-        assertTrue("clear filter starts transparent via swapIn", maxContrast(compose.onNodeWithTag("sessionRow:a-1"), bg) < 0.01f)
+        tick(80)
+        assertEquals(dirB, dirFilter)
+        val fading = maxContrast(note, bg)
+        assertTrue("filter fades: $before to $fading", fading > 0f && fading < before)
+        tick(16)
+        note.assertDoesNotExist()
+        assertTrue(maxContrast(compose.onNodeWithTag("sessionRow:a-1", true), bg) < 0.01f)
         compose.mainClock.advanceTimeBy(450)
         assertTrue("clear filter settles opaque", maxContrast(compose.onNodeWithTag("sessionRow:a-1"), bg) > 0.5f)
 
         // Switch machine -> transparent on frame 0, scrolled to top, settled after 380ms.
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        compose.onNodeWithTag("sessionList").performScrollToIndex(2)
+        compose.onNodeWithTag("sessionList").performScrollToKey("dir:m-1:default:$dirB")
         compose.waitForIdle()
         compose.onNodeWithTag("inkBrushTabs").assertIsNotDisplayed()
         compose.mainClock.autoAdvance = false
@@ -862,7 +458,7 @@ class InkTransitionTest {
             val liveSel = Selection().apply { tab.value = MainTab.Git }
             var swapRef: SwapIn? = null
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = false) {
                     HomeTabsContent(liveSel, fleet) { tab, _ ->
                         when (tab) {
                             MainTab.Sessions -> {
@@ -914,7 +510,7 @@ class InkTransitionTest {
     }
 
     @Test fun gitMachineSwitchAndFirstLoadFadeOnceWithoutReplayingOnRefreshOrCacheHit() {
-        val bg = InkLightColors.bg
+        val bg = LightColors.bg
         val commitA = Commit(hash = "a000001", author = "林舟", time = T0, subject = "仓库甲提交", edges = listOf(Edge(0, 0)))
         val commitB = Commit(hash = "b000001", author = "林舟", time = T0, subject = "仓库乙提交", edges = listOf(Edge(0, 0)))
         var state by mutableStateOf(GitUiState(dir = "/Users/me/github/app", loading = true))
@@ -922,7 +518,7 @@ class InkTransitionTest {
         var cacheHit by mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 Box(Modifier.fillMaxSize().background(bg)) {
                     if (!cacheHit) {
                         GitScreen(state, GitActions(), currentMachineId = machineId)
@@ -968,8 +564,8 @@ class InkTransitionTest {
     }
 
     @Test fun firstLoadFadesOnceOnSessionsChatAgentAndTerminalAndSkipsCacheAndUpdates() {
-        val bg = InkLightColors.bg
-        val cardBg = InkLightColors.card
+        val bg = LightColors.bg
+        val cardBg = LightColors.card
         var page by mutableStateOf(0)
         var sessState by mutableStateOf(SessionsUiState(machine = machine("m-1", "工作室 Mac mini"), groups = null))
         var chatState by mutableStateOf(ChatUiState(loading = true))
@@ -977,7 +573,7 @@ class InkTransitionTest {
         var termState by mutableStateOf(TermUiState(loading = true, screen = null))
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 when (page) {
                     // In the app the root drawer host paints the page background under the sessions list.
                     0 -> Box(Modifier.fillMaxSize().background(bg)) { SessionsScreen(sessState, {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = InkListTab.All) }
@@ -1043,18 +639,17 @@ class InkTransitionTest {
         assertTrue("cache hit is immediately opaque", maxContrast(compose.onNodeWithText("缓存命中的回复"), bg) > 0.5f)
     }
 
-    @Test fun nonInkStylesAndSystemAnimationsOffSkipSwapInOnScreens() {
+    @Test fun systemAnimationsOffMakesTheNewListClickableAtOnce() {
         val list = sampleSessions
         val m1 = machine("m-1", "工作室 Mac mini")
-        val m2 = machine("m-2", "家里的 iMac")
-        var style by mutableStateOf(UiStyle.Tile)
-        var state by mutableStateOf(SessionsUiState(m1, groupSessions(list, emptyMap())))
+        val opened = mutableListOf<String>()
+        val state = SessionsUiState(m1, groupSessions(list, emptyMap()))
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 Box(Modifier.fillMaxSize().background(Clauderc.colors.bg)) {
                     SessionsScreen(
                         state = state,
-                        onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
+                        onRefresh = {}, onOpenChat = { opened += it.id }, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
                         initialInkTab = InkListTab.All,
                     )
                 }
@@ -1063,35 +658,24 @@ class InkTransitionTest {
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
 
-        // Tile, Clear, Plate never fade when switching machine.
-        for (other in listOf(UiStyle.Tile, UiStyle.Clear, UiStyle.Plate)) {
-            style = other
-            flushFrame()
-            val bg = clauderc.app.ui.theme.palette(other, dark = false).bg
-            state = SessionsUiState(if (state.machine?.id == "m-1") m2 else m1, groupSessions(list, emptyMap()))
-            flushFrame()
-            assertTrue("$other stays immediately opaque on machine switch", maxContrast(compose.onNodeWithTag("sessionRow:s-work"), bg) > 0.5f)
-        }
-
-        // Ink with system animator duration scale = 0 skips GrowSwap and stays immediately settled on tab switch.
         val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
         try {
             Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-            style = UiStyle.Ink
-            flushFrame()
             compose.onNodeWithTag("brushTab:0").performClick()
             flushFrame()
             assertTrue(
                 "Ink with system animations off stays opaque on tab switch",
-                maxContrast(compose.onNodeWithTag("sessionRow:s-work"), InkLightColors.bg) > 0.5f,
+                maxContrast(compose.onNodeWithTag("sessionRow:s-work"), LightColors.bg) > 0.5f,
             )
+            compose.onNodeWithTag("sessionRow:s-work").performTouchInput { click(center) }
+            assertEquals(listOf("s-work"), opened)
         } finally {
             Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }
     }
 
-    @Test fun gitTabsGrowFromTapKeepChromeAndScrollAndCommitReturnSwapsInAndOtherStylesUnchanged() {
-        val bg = InkLightColors.bg
+    @Test fun gitPanesSwapWhileTheCommitBarComesAndGoesAndCommitReturnSwapsIn() {
+        val bg = LightColors.bg
         val commits = (0 until 25).map { i ->
             Commit(hash = "c%06d".format(i), author = "林舟", time = T0, subject = "提交记录 $i", edges = listOf(Edge(0, 0)))
         }
@@ -1102,93 +686,91 @@ class InkTransitionTest {
             staged = listOf(FileStatus("src/A.kt", change = FileChange.Modified)),
             unstaged = (1..15).map { FileStatus("src/File$it.kt", change = FileChange.Modified) },
         )
-        var style by mutableStateOf(UiStyle.Ink)
         var gitState by mutableStateOf(GitUiState(dir = "/Users/me/github/app", status = status, commits = commits))
         val requested = mutableListOf<clauderc.app.git.GitOp>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 Box(Modifier.fillMaxSize().background(Clauderc.colors.bg)) {
                     GitScreen(gitState, GitActions(onTab = { gitState = gitState.copy(tab = it) }, onRequest = { op, _ -> requested += op }), currentMachineId = "m-1")
                 }
             }
         }
         compose.waitForIdle()
-        // Scroll timeline down first so we can verify its scroll position survives tab switches.
+        // A new tab selection must reset the destination scroll position.
         compose.onNodeWithTag("timeline").performScrollToIndex(8)
         compose.waitForIdle()
         compose.onNodeWithText("提交记录 8").assertIsDisplayed()
 
         compose.mainClock.autoAdvance = false
-        val beforeStatus = shot()
-        compose.onNodeWithTag("brushTab:1").performTouchInput { click(Offset(width * 0.8f, height * 0.5f)) }
-        flushFrame()
-        // 浮墨 drops AnimatedContent horizontal slide: timeline leaves immediately, changes mounts directly.
-        compose.onNodeWithTag("timeline").assertDoesNotExist()
-        compose.onNodeWithTag("changes").assertExists()
-        compose.mainClock.advanceTimeBy(100)
-        val midStatus = shot()
-        val opsTop = compose.onNodeWithTag("gitOpsBar").fetchSemanticsNode().boundsInRoot.top.toInt()
-        // Near tap (top of pane) shows new changes content; far bottom (above commit bar) still matches old timeline pixels.
-        assertTrue("top of git pane shows new changes mid-grow", diffPixels(beforeStatus, midStatus, 0, opsTop, beforeStatus.width, opsTop + 140) > 20)
-        assertEquals(
-            "lower git pane outside circle still shows old timeline",
-            0,
-            diffPixels(beforeStatus, midStatus, 0, beforeStatus.height - 320, beforeStatus.width, beforeStatus.height - 230),
-        )
-        assertTrue("brush tabs stay visible mid-grow", maxContrast(compose.onNodeWithTag("inkBrushTabs"), bg) > 0.5f)
+        compose.onNodeWithTag("brushTab:1").performClick()
+        tick(80)
+        compose.onNodeWithTag("timeline", true).assertExists()
+        compose.onNodeWithTag("changes", true).assertDoesNotExist()
+        // The commit bar has its own entrance, from the tap on.
         compose.onNodeWithTag("gitCommitBar").assertExists()
-        val unstage = compose.onNodeWithContentDescription("取消暂存")
+        compose.onNodeWithTag("brushTab:1").assertIsSelected()
+        tick(32)
+        compose.onNodeWithTag("timeline", true).assertDoesNotExist()
+        compose.onNodeWithTag("changes", true).assertExists()
+        compose.onNodeWithTag("gitCommitBar").assertExists()
+        val unstage = compose.onNodeWithContentDescription("取消暂存", useUnmergedTree = true)
         unstage.performTouchInput { click(center) }
         assertTrue(requested.isEmpty())
 
         compose.mainClock.advanceTimeBy(420)
         unstage.performTouchInput { click(center) }
         assertEquals(listOf(clauderc.app.git.GitOp.Unstage("src/A.kt")), requested)
-        val endStatus = shot()
-        compose.mainClock.advanceTimeBy(200)
-        assertTrue("git changes settled with no old layer", endStatus.asAndroidBitmap().sameAs(shot().asAndroidBitmap()))
 
-        // Scroll changes down, tap 时间线 -> timeline keeps its previous scroll index (8).
         compose.mainClock.autoAdvance = true
         compose.onNodeWithTag("changes").performScrollToIndex(6)
         compose.waitForIdle()
         compose.onNodeWithText("File5.kt").assertIsDisplayed()
         compose.onNodeWithTag("brushTab:0").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("提交记录 8").assertIsDisplayed()
+        compose.onNodeWithText("提交记录 0").assertIsDisplayed()
+        compose.onNodeWithTag("gitCommitBar").assertDoesNotExist()
 
-        // Tap 改动 again -> changes kept its scroll position too.
         compose.onNodeWithTag("brushTab:1").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("File5.kt").assertIsDisplayed()
+        compose.onNodeWithText("A.kt").assertIsDisplayed()
 
-        // Programmatic switch back to 时间线 (as after commit, no tap point) uses SwapIn (transparent + shifted on frame 0).
+        // Returning to the timeline after a commit still uses the programmatic entrance.
         compose.mainClock.autoAdvance = false
         gitState = gitState.copy(tab = GitTab.Log)
         flushFrame()
-        assertTrue("commit return to timeline starts transparent via swapIn", maxContrast(compose.onNodeWithText("提交记录 8"), bg) < 0.01f)
+        assertTrue("commit return to timeline starts transparent via swapIn", maxContrast(compose.onNodeWithText("提交记录 0"), bg) < 0.01f)
         compose.mainClock.advanceTimeBy(420)
-        assertTrue("commit return settles opaque", maxContrast(compose.onNodeWithText("提交记录 8"), bg) > 0.5f)
+        assertTrue("commit return settles opaque", maxContrast(compose.onNodeWithText("提交记录 0"), bg) > 0.5f)
+    }
 
-        // Non-Ink styles (Clear, Tile, Plate) keep their existing AnimatedContent transitions (both panes coexist mid-swap).
-        for (other in listOf(UiStyle.Clear, UiStyle.Tile, UiStyle.Plate)) {
-            compose.mainClock.autoAdvance = true
-            style = other
-            gitState = gitState.copy(tab = GitTab.Log)
+    @Test fun aTabTappedWhileTheGitPageStillSlidesInIsTaken() {
+        val relay = FakeRelay().apply { respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "工作室 Mac mini")))) }
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        try {
+            val fleet = Fleet(relay, scope)
+            val selection = Selection()
+            var git by mutableStateOf(GitUiState(dir = "/x/app", status = GitStatusResponse(branch = "dev"), commits = listOf(Commit(hash = "c1", author = "林舟", time = T0, subject = "提交", edges = listOf(Edge(0, 0))))))
+            compose.setContent {
+                ClaudercTheme(darkTheme = false) {
+                    HomeTabsContent(selection, fleet) { tab, _ ->
+                        if (tab == MainTab.Git) GitScreen(git, GitActions(onTab = { git = git.copy(tab = it) })) else Box(Modifier.fillMaxSize())
+                    }
+                }
+            }
             compose.waitForIdle()
             compose.mainClock.autoAdvance = false
-            compose.onNodeWithText("改动", substring = true).performClick()
-            flushFrame()
-            compose.mainClock.advanceTimeBy(100)
-            compose.onNodeWithTag("timeline").assertExists()
-            compose.onNodeWithTag("changes").assertExists()
-            compose.mainClock.advanceTimeBy(600)
-            compose.onNodeWithTag("timeline").assertDoesNotExist()
-            compose.onNodeWithTag("changes").assertExists()
+            selection.tab.value = MainTab.Git
+            compose.waitForIdle()
+            tick(100)
+            compose.onNodeWithTag("brushTab:1").performSemanticsAction(SemanticsActions.OnClick)
+            tick(600)
+            assertEquals(GitTab.Status, git.tab)
+        } finally {
+            scope.cancel()
         }
     }
 
-    @Test fun drawerDirPickGrowsFromPinnedTapAcrossDrawerCloseAndReplacesTabAndChatTransitions() {
+    @Test fun drawerCommitsBeforeClosingAndSkipsTabAndChatTransitions() {
         val dirA = "/Users/me/github/app"
         val dirB = "/Users/me/github/api"
         val list = SessionList(
@@ -1207,18 +789,15 @@ class InkTransitionTest {
             val selection = Selection()
             var drawerOpen by mutableStateOf(false)
             lateinit var nav: NavHostController
-            lateinit var pageGrow: GrowSwap
-            var sessionsSwap: SwapIn? = null
+            lateinit var swap: ContentSwap<SessionTarget>
             val opened = mutableListOf<String>()
-            var navTaps = 0
             val chatColor = Color(0xFF1E3A5F)
             val gitColor = Color(0xFF2D4A22)
             val settingsColor = Color(0xFF5A2A44)
 
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = false) {
                     nav = rememberNavController()
-                    pageGrow = rememberGrowSwap(page = true)
                     InkDrawerPages(
                         open = drawerOpen,
                         machine = machine("m-1", "工作室 Mac mini"),
@@ -1228,27 +807,15 @@ class InkTransitionTest {
                         nav = nav,
                         onScanPairAt = {},
                         onClose = { drawerOpen = false },
-                        pageGrow = pageGrow,
-                        navBar = {
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 16.dp)
-                                    .size(200.dp, 48.dp)
-                                    .background(Color(0xFFE07A5F))
-                                    .clickable { navTaps++ }
-                                    .testTag("fakeNavBar"),
-                            )
-                        },
-                    ) { instantPop, instantTabSwap ->
-                        ClaudercNavHost(nav, startDestination = HomeRoute, instantPop = instantPop) {
+                    ) {
+                        swap = requireNotNull(LocalSessionSwap.current)
+                        ClaudercNavHost(nav, startDestination = HomeRoute) {
                             composable<HomeRoute> {
-                                HomeTabsContent(selection, fleet, instantTabSwap = instantTabSwap) { tab, _ ->
+                                HomeTabsContent(selection, fleet) { tab, _ ->
                                     when (tab) {
                                         MainTab.Sessions -> {
                                             val dir by selection.sessionDir.collectAsState()
                                             val inkTab by selection.sessionTab.collectAsState()
-                                            sessionsSwap = rememberSwapIn(Triple("m-1", inkTab, dir))
                                             SessionsScreen(
                                                 state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
                                                 onRefresh = {}, onOpenChat = { opened += it.id }, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
@@ -1273,155 +840,100 @@ class InkTransitionTest {
                 }
             }
             compose.waitForIdle()
-            val fullWidth = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
-
-            // 1. Open drawer on Sessions and pick current 「全部目录」 -> no grow, only closes drawer.
-            drawerOpen = true
-            compose.waitForIdle()
-            compose.onNode(hasText("全部目录") and hasAnyAncestor(hasTestTag("inkDrawer"))).performClick()
-            compose.waitForIdle()
-            assertFalse("picking current 全部目录 does not grow", pageGrow.running)
-            assertFalse("drawer closed", drawerOpen)
-
-            // 2. Open drawer on Sessions and pick a specific dir (api): center stays pinned to window tap across 340ms drawer close.
-            drawerOpen = true
-            compose.waitForIdle()
-            shot()
-            val cardAtOpen = pageGrow.coordinates!!.localToWindow(Offset.Zero)
-            assertTrue("card shifted right while drawer open: x=${cardAtOpen.x}", cardAtOpen.x > fullWidth * 0.4f)
-            val apiRow = compose.onNode(hasText("api") and hasAnyAncestor(hasTestTag("inkDrawer")))
-            val apiBounds = apiRow.fetchSemanticsNode().boundsInRoot
-            val tapLocal = Offset(apiBounds.width * 0.3f, apiBounds.height * 0.65f)
-            val expectedWindowTap = Offset(apiBounds.left + tapLocal.x, apiBounds.top + tapLocal.y)
-
-            compose.mainClock.autoAdvance = false
-            apiRow.performTouchInput { click(tapLocal) }
-            flushFrame()
-            assertTrue("drawer dir pick started grow", pageGrow.running)
-            assertEquals("inner swapIn suppressed during grow", 1f, requireNotNull(sessionsSwap).progress, 0.001f)
-            assertEquals("page starts at 0.9", Motion.INK_GROW_PAGE_FROM, pageGrow.contentScale, 0.005f)
-            val edge = with(compose.density) { Motion.INK_GROW_EDGE.toPx() }
-            val startAt = pageGrow.localCenter()
-            assertEquals("the circle starts at the page's edge", hypot(minOf(0f, startAt.x), maxOf(0f, -startAt.y)), pageGrow.radiusPx(edge), 24f)
-            val window = compose.onRoot().fetchSemanticsNode().size
-            assertEquals(
-                "and has to cover the page as it lies full size, not as the drawer leaves it",
-                hypot(maxOf(expectedWindowTap.x, window.width - expectedWindowTap.x), maxOf(expectedWindowTap.y, window.height - expectedWindowTap.y)),
-                pageGrow.farthest, 2f,
-            )
-
-            // Start (~16ms), middle (~170ms, card scaling back up), and late (~380ms, drawer settled, grow still active):
-            // localCenter mapped back to window always equals the exact tap point.
-            val checkPoints = listOf(16L, 154L, 210L)
-            var prevCardX = Float.MAX_VALUE
-            for (dt in checkPoints) {
-                compose.mainClock.advanceTimeBy(dt)
-                assertTrue("grow still active at +$dt", pageGrow.running)
-                val coords = pageGrow.coordinates!!
-                val winCenter = coords.localToWindow(pageGrow.localCenter())
-                assertEquals("pinned window x at +$dt", expectedWindowTap.x, winCenter.x, 2f)
-                assertEquals("pinned window y at +$dt", expectedWindowTap.y, winCenter.y, 2f)
-                val cardX = coords.localToWindow(Offset.Zero).x
-                assertTrue("drawer card returns left ($cardX <= $prevCardX)", cardX <= prevCardX + 0.5f)
-                prevCardX = cardX
+            fun pick(name: String) {
+                compose.mainClock.autoAdvance = true
+                drawerOpen = true
+                compose.waitForIdle()
+                compose.mainClock.autoAdvance = false
+                compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("inkDrawer"))).performClick()
             }
-            assertEquals("drawer card back to x=0 by 380ms", 0f, pageGrow.coordinates!!.localToWindow(Offset.Zero).x, 1.5f)
-            assertTrue("the page still grows after the drawer has closed", pageGrow.running)
-            val bodyRow = compose.onNodeWithTag("sessionRow:b-1")
-            bodyRow.performTouchInput { click(center) }
+            fun x() = compose.onNodeWithTag("inkAppLayer").fetchSemanticsNode().positionInRoot.x
+            pick("api")
+            val openX = x()
+            tick(89)
+            assertTrue(drawerOpen)
+            assertEquals(openX, x(), 0.1f)
+            assertNull(selection.sessionDir.value)
+            compose.onNodeWithTag("brushTab:0").assertIsSelected()
+            tick(7)
+            assertFalse(drawerOpen)
+            assertEquals(dirB, selection.sessionDir.value)
+            compose.onNodeWithTag("brushTab:1").assertIsSelected()
+            compose.onNodeWithTag("inkFilterNote").assertExists()
+            assertEquals(0f, swap.alpha)
+            tick(329)
+            val body = compose.onNodeWithTag("sessionRow:b-1", true)
+            body.performTouchInput { click(center) }
             assertTrue(opened.isEmpty())
-            compose.onNodeWithTag("fakeNavBar").performTouchInput { click(center) }
-            assertEquals(1, navTaps)
-            compose.mainClock.advanceTimeBy(420)
-            bodyRow.performTouchInput { click(center) }
+            tick(16)
+            assertEquals(0f, x(), 0.1f)
+            body.performTouchInput { click(center) }
             assertEquals(listOf("b-1"), opened)
-            assertFalse("drawer grow finished", pageGrow.running)
-            assertEquals("inner swapIn never replayed", 1f, requireNotNull(sessionsSwap).progress, 0.001f)
-            compose.onNodeWithTag("inkFilterNote").assertIsDisplayed()
+            pick("api")
+            assertFalse(swap.running)
+            assertFalse(drawerOpen)
+            // Neither back nor another tab makes the closing drawer jump.
+            fun closing(name: String, disturb: Boolean): List<Float> {
+                pick(name)
+                tick(160)
+                assertFalse(drawerOpen)
+                return (0..5).map { i ->
+                    if (disturb && i == 1) compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                    // Not performClick, which moves the clock.
+                    if (disturb && i == 3) compose.onNodeWithTag("brushTab:0").performSemanticsAction(SemanticsActions.OnClick)
+                    flushFrame()
+                    x()
+                }
+            }
+            val left = closing("app", disturb = false)
+            assertTrue("$left", left.all { it > 0f } && left.zipWithNext().all { (a, b) -> b < a })
+            tick(500)
+            pick("api")
+            tick(500)
+            closing("app", disturb = true).zip(left).forEach { (now, plain) -> assertEquals("$left", plain, now, 1f) }
+            tick(500)
+            assertEquals(0f, x(), 0.1f)
+            assertEquals(dirA, selection.sessionDir.value)
+            assertEquals(InkListTab.Active, selection.sessionTab.value)
+            assertFalse(swap.running)
+            compose.onNodeWithTag("brushTab:1").performClick()
+            tick(500)
 
-            // Picking the ALREADY selected dir api on Sessions (All) does not grow.
-            compose.mainClock.autoAdvance = true
-            drawerOpen = true
-            compose.waitForIdle()
-            shot()
-            compose.mainClock.autoAdvance = false
-            compose.onNode(hasText("api") and hasAnyAncestor(hasTestTag("inkDrawer"))).performClick()
-            flushFrame()
-            assertFalse("picking same dir on Sessions does not grow", pageGrow.running)
-            compose.mainClock.advanceTimeBy(400)
-
-            // 3. From Git tab: horizontal slide is suppressed, only pageGrow runs once, old Git pixels stay outside circle.
-            compose.mainClock.autoAdvance = true
-            selection.tab.value = MainTab.Git
-            compose.waitForIdle()
-            drawerOpen = true
-            compose.waitForIdle()
-            shot()
-            compose.mainClock.autoAdvance = false
+            pick("api")
+            tick(45)
             compose.onNode(hasText("app") and hasAnyAncestor(hasTestTag("inkDrawer"))).performClick()
-            flushFrame()
-            assertTrue("grow started from Git", pageGrow.running)
-            compose.mainClock.advanceTimeBy(32)
-            compose.onNodeWithTag("gitTabPage").assertDoesNotExist()
-            assertEquals("inner swapIn suppressed from Git", 1f, requireNotNull(sessionsSwap).progress, 0.001f)
-            compose.mainClock.advanceTimeBy(88)
-            val midFromGit = shot()
-            val farCorner = Offset(midFromGit.width - 30f, midFromGit.height - 200f)
-            val navBarCenter = compose.onNodeWithTag("fakeNavBar").fetchSemanticsNode().boundsInRoot.center
-            assertColorClose("far corner outside circle still shows old Git page", gitColor, midFromGit.at(farCorner.x.toInt(), farCorner.y.toInt()))
-            assertColorClose("navBar stays outside pageGrow", Color(0xFFE07A5F), midFromGit.at(navBarCenter.x.toInt(), navBarCenter.y.toInt()))
-            val nearGitTap = pageGrow.coordinates!!.localToWindow(pageGrow.localCenter())
-            assertTrue("near tap inside circle shows new Sessions content, not old Git", colorDiff(gitColor, midFromGit.at((nearGitTap.x + 20f).toInt(), (nearGitTap.y + 20f).toInt())) > 0.2f)
-            compose.mainClock.advanceTimeBy(700)
-            assertFalse(pageGrow.running)
-            assertEquals("inner swapIn stays settled after Git grow", 1f, requireNotNull(sessionsSwap).progress, 0.001f)
+            tick(120)
+            assertEquals(dirA, selection.sessionDir.value)
+            assertFalse(swap.running)
+            pick("api")
+            tick(45)
+            compose.runOnUiThread { selection.tab.value = MainTab.Git }
+            tick(120)
+            assertEquals(MainTab.Git, selection.tab.value)
+            assertEquals(dirA, selection.sessionDir.value)
+            assertFalse(swap.running)
+            for (old in listOf("gitTabPage", "settingsTabPage", "chatPage")) {
+                compose.mainClock.autoAdvance = true
+                compose.runOnUiThread {
+                    if (old == "settingsTabPage") selection.tab.value = MainTab.Settings
+                    if (old == "chatPage") nav.navigate(ChatRoute("m-1", "a-1"))
+                }
+                compose.waitForIdle()
+                pick("api")
+                tick(80)
+                compose.onNodeWithTag(old, true).assertExists()
+                assertTrue(drawerOpen && swap.alpha in 0.01f..0.95f)
+                tick(16)
+                compose.onNodeWithTag(old, true).assertDoesNotExist()
+                compose.onNodeWithTag("inkFilterNote").assertExists()
+                assertEquals(0f, swap.alpha)
+                val map = compose.onRoot().captureToImage().toPixelMap()
+                assertEquals("no old page in the exposed strip", LightColors.bg, map[map.width - 25, map.height / 2])
+                assertEquals(MainTab.Sessions, selection.tab.value)
+                tick(400)
+            }
 
-            // 4. From Settings tab: horizontal slide suppressed, only pageGrow runs once, old Settings pixels stay outside circle.
-            compose.mainClock.autoAdvance = true
-            selection.tab.value = MainTab.Settings
-            compose.waitForIdle()
-            drawerOpen = true
-            compose.waitForIdle()
-            shot()
-            compose.mainClock.autoAdvance = false
-            compose.onNode(hasText("全部目录") and hasAnyAncestor(hasTestTag("inkDrawer"))).performClick()
-            flushFrame()
-            assertTrue("grow started from Settings", pageGrow.running)
-            compose.mainClock.advanceTimeBy(32)
-            compose.onNodeWithTag("settingsTabPage").assertDoesNotExist()
-            assertEquals("inner swapIn suppressed from Settings", 1f, requireNotNull(sessionsSwap).progress, 0.001f)
-            compose.mainClock.advanceTimeBy(88)
-            val midFromSettings = shot()
-            assertColorClose("far corner outside circle still shows old Settings page", settingsColor, midFromSettings.at(farCorner.x.toInt(), farCorner.y.toInt()))
-            val nearSettingsTap = pageGrow.coordinates!!.localToWindow(pageGrow.localCenter())
-            assertTrue("near tap inside circle shows new Sessions content, not old Settings", colorDiff(settingsColor, midFromSettings.at((nearSettingsTap.x + 20f).toInt(), (nearSettingsTap.y + 20f).toInt())) > 0.2f)
-            compose.mainClock.advanceTimeBy(700)
-            assertFalse(pageGrow.running)
-
-            // 5. From ChatRoute: NavHost pop animation is skipped for this return, old Chat pixels stay outside circle, grow runs once.
-            compose.mainClock.autoAdvance = true
-            compose.runOnUiThread { nav.navigate(ChatRoute("m-1", "a-1")) }
-            compose.waitForIdle()
-            compose.onNodeWithTag("chatPage").assertIsDisplayed()
-            drawerOpen = true
-            compose.waitForIdle()
-            shot()
-            compose.mainClock.autoAdvance = false
-            compose.onNode(hasText("api") and hasAnyAncestor(hasTestTag("inkDrawer"))).performClick()
-            flushFrame()
-            assertTrue("grow started from Chat", pageGrow.running)
-            compose.mainClock.advanceTimeBy(48)
-            compose.onNodeWithTag("chatPage").assertDoesNotExist()
-            compose.mainClock.advanceTimeBy(72)
-            val midFromChat = shot()
-            assertColorClose("far corner outside circle still shows old Chat page", chatColor, midFromChat.at(farCorner.x.toInt(), farCorner.y.toInt()))
-            val nearChatTap = pageGrow.coordinates!!.localToWindow(pageGrow.localCenter())
-            assertTrue("near tap inside circle shows new Sessions content, not old Chat", colorDiff(chatColor, midFromChat.at((nearChatTap.x + 20f).toInt(), (nearChatTap.y + 20f).toInt())) > 0.2f)
-            compose.mainClock.advanceTimeBy(700)
-            assertFalse(pageGrow.running)
-            compose.onNodeWithTag("inkFilterNote").assertIsDisplayed()
-
-            // Normal Chat push + pop afterwards STILL plays NavHost's pop slide animation (one-shot suppress reset).
+            // A normal back gesture still slides the chat off to the right.
             compose.mainClock.autoAdvance = true
             compose.runOnUiThread { nav.navigate(ChatRoute("m-1", "a-1")) }
             compose.waitForIdle()

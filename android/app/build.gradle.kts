@@ -104,8 +104,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.android.embedded)
-    implementation(libs.haze)
-    implementation(libs.haze.blur)
     // Replies are cut into blocks by a CommonMark parser; the chat draws the blocks itself.
     implementation(libs.commonmark)
     implementation(libs.commonmark.ext.gfm.tables)

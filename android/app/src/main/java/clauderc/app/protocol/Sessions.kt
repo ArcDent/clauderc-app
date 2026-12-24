@@ -129,6 +129,10 @@ enum class KeepAliveEnd {
     @SerialName("limit") Limit,
 }
 
+/** [background] marks a phone that only watches for sessions waiting for the user; see internal/protocol/sessions.go. */
+@Serializable
+data class SessionsSubscribeRequest(val background: Boolean? = null)
+
 @Serializable
 data class SessionList(
     val sessions: List<Session> = emptyList(),

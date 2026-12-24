@@ -21,7 +21,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.PairResponse
 import clauderc.app.ui.theme.ClaudercMotion
 import clauderc.app.ui.theme.ClaudercTheme
@@ -55,7 +54,7 @@ class PairScreenTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                PairScreen(PairUiState.Scanning, {}, {}, scanner = { m, _ ->
+                PairMorphPanel(PairUiState.Scanning, {}, {}, {}, scanner = { m, _ ->
                     opened = true
                     Box(m)
                 })
@@ -69,22 +68,21 @@ class PairScreenTest {
 
     @Test fun scanLineTakesLongerToCross() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { ClaudercTheme(darkTheme = false) { PairScreen(PairUiState.Scanning, {}, {}, scanner = { m, _ -> Box(m) }) } }
-        val box = compose.onNodeWithTag("viewfinder").fetchSemanticsNode().boundsInRoot
+        compose.setContent { ClaudercTheme(darkTheme = false) { PairMorphPanel(PairUiState.Scanning, {}, {}, {}, scanner = { m, _ -> Box(m) }) } }
         val d = compose.density.density
-        // The line starts 10dp down and travels 220dp: its bottom place is 230dp down the finder.
-        val bottom = Offset(box.center.x, box.top + 230.5f * d)
+        // The line starts 10dp down and travels 200dp: its bottom place is 210dp down the finder.
+        fun atBottom() = compose.onNodeWithTag("viewfinder").captureToImage().let { it.at(Offset(it.width / 2f, 210.5f * d)) }
         val black = LightColors.camera.toArgb()
 
         compose.mainClock.advanceTimeBy(2_600)
-        assertEquals("at the old 2.6s the line has not reached the bottom yet", black, shot().at(bottom))
+        assertEquals("at the old 2.6s the line has not reached the bottom yet", black, atBottom())
         compose.mainClock.advanceTimeBy(1_000 + 16)
-        assertNotEquals("at 3.6s the line is at the bottom", black, shot().at(bottom))
+        assertNotEquals("at 3.6s the line is at the bottom", black, atBottom())
     }
 
     @Test fun aRedeemedCodeSaysItWasPairedAndAnInvalidOneKeepsItsText() {
         var state by mutableStateOf<PairUiState>(PairUiState.Redeemed)
-        compose.setContent { ClaudercTheme(darkTheme = false) { PairScreen(state, {}, {}, scanner = { m, _ -> Box(m) }) } }
+        compose.setContent { ClaudercTheme(darkTheme = false) { PairMorphPanel(state, {}, {}, {}, scanner = { m, _ -> Box(m) }) } }
         compose.onNodeWithText("二维码已经用过").assertIsDisplayed()
         compose.onNodeWithText("请在目标机上重新生成一个。").assertIsDisplayed()
 
@@ -102,7 +100,7 @@ class PairScreenTest {
         var scan: ((String) -> Unit)? = null
         try {
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = false) {
                     if (open) {
                         val store = remember { ViewModelStore() }
                         DisposableEffect(store) { onDispose { store.clear() } }

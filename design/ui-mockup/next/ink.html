@@ -431,7 +431,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
         <li>设置里换深浅色和主题色的扩散</li>
       </ol>
     </div>
-    <p class="lead">Esc 返回。另一套：<a href="tile.html">素卡</a></p>
+    <p class="lead">Esc 返回。</p>
   </aside>
 </div>
 <script src="data.js"></script>
@@ -833,7 +833,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
       var t = e.target.closest("[data-mode],[data-acc],[data-sty],[data-act]"); if (!t) return;
       if (t.dataset.mode) { var mode = t.dataset.mode === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : t.dataset.mode; K.reveal(e.clientX, e.clientY, function () { setTheme(mode); el.querySelectorAll("[data-mode]").forEach(function (b) { b.classList.toggle("on", b === t); }); }, phone); }
       else if (t.dataset.acc) { if (t.dataset.acc === S.acc) return; K.reveal(e.clientX, e.clientY, function () { setAcc(t.dataset.acc); }, phone); }
-      else if (t.dataset.sty) { if (t.dataset.sty === "tile") location.href = "tile.html"; else if (t.dataset.sty !== "ink") toast("清玻和格栅在 demo.html 里看"); }
+      else if (t.dataset.sty) { if (t.dataset.sty !== "ink") toast("这套样式已移除"); }
       else if (t.dataset.act === "tog") t.classList.toggle("on");
     });
     return el;

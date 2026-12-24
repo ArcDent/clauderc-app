@@ -20,15 +20,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -67,7 +64,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import clauderc.app.data.UiStyle
 import clauderc.app.net.ConnectionState
 import clauderc.app.net.Relay
 import clauderc.app.net.RemoteException
@@ -81,28 +77,16 @@ import clauderc.app.protocol.GitShowRequest
 import clauderc.app.protocol.GitShowResponse
 import clauderc.app.protocol.Method
 import clauderc.app.ui.baseName
-import clauderc.app.ui.components.InkPageBar
-import clauderc.app.ui.components.InkTitlePill
-import clauderc.app.ui.components.inkPillSurface
 import clauderc.app.ui.components.smallPressButton
 import clauderc.app.ui.components.smallButtonTint
-import clauderc.app.ui.components.AppBar
-import clauderc.app.ui.components.BarTitle
-import clauderc.app.ui.components.CardCorner
-import clauderc.app.ui.components.GroupBlock
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.MorphOverlay
 import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.PillButton
 import clauderc.app.ui.components.PillStyle
-import clauderc.app.ui.components.SectionHeading
 import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.captureAnchor
-import clauderc.app.ui.components.groupItem
-import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.plateBox
 import clauderc.app.ui.components.rememberAnchorBox
-import clauderc.app.ui.components.tileSurface
 import androidx.compose.ui.text.style.TextOverflow
 import clauderc.app.ui.theme.listRowPress
 import clauderc.app.ui.theme.PressKind
@@ -264,7 +248,7 @@ fun CommitMorphPanel(
                                                         .testTag("commitParent:${ph.take(7)}"),
                                                     fontFamily = MonoFamily,
                                                     fontSize = Clauderc.fontSizes.monoSm,
-                                                    color = smallButtonTint(parentPress, c.fg),
+                                                    color = smallButtonTint(c.fg),
                                                 )
                                             }
                                         }
@@ -352,7 +336,7 @@ fun DiffMorphPanel(
                 label = "inkDiffBody",
             ) { current ->
                 val curLines = remember(current.value?.patch) { parsePatch(current.value?.patch.orEmpty()) }
-                DiffBody(state = current, lines = curLines, framed = false)
+                DiffBody(state = current, lines = curLines)
             }
             if (onToggleStage != null && staged != null) {
                 Row(
@@ -375,65 +359,10 @@ fun DiffMorphPanel(
 }
 
 @Composable
-fun CommitScreen(hash: String, state: Loadable<GitShowResponse>, onBack: () -> Unit, onOpenFile: (CommitFile) -> Unit, dir: String = "") {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val card = Clauderc.look.cards
-    val plate = Clauderc.style == UiStyle.Plate
-    Column(Modifier.fillMaxSize().page()) {
-        if (Clauderc.style == UiStyle.Ink) InkPageBar(onBack) { InkTitlePill(hash.take(7), baseName(dir).ifEmpty { null }, Modifier.inkPillSurface()) }
-        else AppBar(navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = onBack) }, title = { BarTitle(hash.take(7), mono = true) })
-        val show = state.value
-        when {
-            state.error != null -> Text(state.error, Modifier.padding(sp.page), color = c.danger, fontSize = Clauderc.fontSizes.label)
-            show == null -> Box(Modifier.fillMaxWidth().padding(sp.sp8), contentAlignment = Alignment.Center) { PageSpinner() }
-            else -> LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(bottom = sp.sp8)) {
-                item {
-                    val subject = show.message.substringBefore('\n')
-                    val body = show.message.substringAfter('\n', "").trim()
-                    GroupBlock(Modifier.padding(top = sp.sp2, bottom = if (card) sp.sp3 else sp.sp5), padding = sp.sp5) {
-                        Column(if (card) Modifier else Modifier.padding(horizontal = if (plate) sp.sp4 else sp.page)) {
-                            Text(
-                                subject,
-                                fontSize = if (card) Clauderc.fontSizes.title else Clauderc.fontSizes.headline,
-                                fontWeight = if (card || plate) FontWeight.Bold else FontWeight.Light,
-                                lineHeight = 1.35.em,
-                                letterSpacing = (-0.01).em,
-                            )
-                            if (body.isNotEmpty()) Text(body, Modifier.padding(top = sp.sp3), fontSize = Clauderc.fontSizes.label, color = c.fg2, lineHeight = 1.75.em)
-                        }
-                    }
-                }
-                item {
-                    GroupBlock(Modifier.padding(bottom = sp.sp2)) {
-                        Column(
-                            Modifier.padding(start = if (card) sp.sp5 else if (plate) sp.sp4 else sp.page, end = if (card) sp.sp5 else if (plate) sp.sp4 else sp.page, top = if (card) sp.sp4 else 0.dp, bottom = if (card) sp.sp4 else 0.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Meta("作者", show.author)
-                            Meta("时间", commitTime.format(show.time.atZone(ZoneId.systemDefault())))
-                            if (show.parents.isNotEmpty()) Meta("父提交", show.parents.joinToString(" ") { it.take(7) }, mono = true)
-                        }
-                    }
-                }
-                item {
-                    SectionHeading("${show.files.size} 个文件") {
-                        Counts(show.files.sumOf { it.added }, show.files.sumOf { it.deleted })
-                    }
-                }
-                itemsIndexed(show.files, key = { _, it -> it.path }) { i, f ->
-                    CommitFileRow(f, Modifier.groupItem(i == 0, i == show.files.lastIndex)) { onOpenFile(f) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Meta(label: String, value: String, mono: Boolean = false) {
+private fun Meta(label: String, value: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp4)) {
         Text(label, Modifier.width(56.dp), fontSize = Clauderc.fontSizes.label, color = Clauderc.colors.fg3)
-        Text(value, fontSize = if (mono) Clauderc.fontSizes.monoSm else Clauderc.fontSizes.label, fontFamily = if (mono) MonoFamily else null)
+        Text(value, fontSize = Clauderc.fontSizes.label, fontFamily = null)
     }
 }
 
@@ -455,7 +384,7 @@ private fun CommitFileRow(f: CommitFile, modifier: Modifier = Modifier, onClick:
         modifier
             .fillMaxWidth()
             .listRowPress(PressRow.Panel, enabled = !f.binary, onClick = onClick)
-            .padding(start = Clauderc.look.rowStart, end = if (Clauderc.look.cards) sp.sp4 else sp.sp4 + sp.sp2, top = 10.dp, bottom = 10.dp),
+            .padding(start = Clauderc.spacing.page, end = sp.sp4 + sp.sp2, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(sp.sp4),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -615,42 +544,9 @@ private val SignWidth = 14.dp
 private val SignCodeGap = 4.dp
 
 @Composable
-fun DiffScreen(path: String, subtitle: String, state: Loadable<GitDiffResponse>, onBack: () -> Unit) {
+private fun DiffBody(state: Loadable<GitDiffResponse>, lines: List<DiffLine>) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val diff = state.value
-    val lines = remember(diff?.patch) { parsePatch(diff?.patch.orEmpty()) }
-    val counts: (@Composable () -> Unit)? = if (diff == null || diff.binary) null else ({
-        Counts(lines.count { it.kind == DiffKind.Add }, lines.count { it.kind == DiffKind.Del })
-    })
-    Column(Modifier.fillMaxSize().page()) {
-        if (Clauderc.style == UiStyle.Ink) InkPageBar(
-            onBack,
-            end = counts?.let { { Box(Modifier.widthIn(min = 48.dp), contentAlignment = Alignment.Center) { it() } } },
-        ) { InkTitlePill(path.substringAfterLast('/'), subtitle, Modifier.inkPillSurface()) }
-        else AppBar(
-            navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = onBack) },
-            title = {
-                BarTitle(path.substringAfterLast('/'), mono = true) {
-                    Text(subtitle, fontFamily = MonoFamily, fontSize = 11.sp, color = c.fg2)
-                }
-            },
-            actions = {
-                counts?.let { Box(Modifier.padding(end = sp.sp4)) { it() } }
-            },
-        )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            DiffBody(state = state, lines = lines, framed = true)
-        }
-    }
-}
-
-@Composable
-private fun DiffBody(state: Loadable<GitDiffResponse>, lines: List<DiffLine>, framed: Boolean) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val ui = Clauderc.style
-    val card = Clauderc.look.cards
     val diff = state.value
     val formatted = remember(lines) { lines.map { it.copy(text = formatDiffLine(it.text)) } }
     val blocks = remember(formatted) { groupDiffLines(formatted) }
@@ -658,14 +554,14 @@ private fun DiffBody(state: Loadable<GitDiffResponse>, lines: List<DiffLine>, fr
     val changed = lines.count { it.kind != DiffKind.Hunk }
     when {
         state.error != null -> Text(state.error, Modifier.padding(sp.page), color = c.danger, fontSize = Clauderc.fontSizes.label)
-        diff == null -> Box(Modifier.fillMaxWidth().padding(sp.sp8), contentAlignment = Alignment.Center) { PageSpinner(inPanel = !framed) }
+        diff == null -> Box(Modifier.fillMaxWidth().padding(sp.sp8), contentAlignment = Alignment.Center) { PageSpinner(inPanel = true) }
         diff.binary -> Text("二进制文件已更改，不显示内容", Modifier.padding(sp.page), fontSize = Clauderc.fontSizes.label, color = c.fg2)
-        (diff.collapsed || changed > GitLimits.DIFF_COLLAPSE_LINES) && !expanded -> GroupBlock(Modifier.padding(top = if (card && framed) sp.sp4 else 0.dp), padding = sp.sp5) {
+        (diff.collapsed || changed > GitLimits.DIFF_COLLAPSE_LINES) && !expanded -> Column(Modifier.fillMaxWidth()) {
             Column(
-                if (card && framed) Modifier else Modifier.padding(horizontal = sp.page, vertical = sp.sp6),
+                Modifier.padding(horizontal = sp.page, vertical = sp.sp6),
                 verticalArrangement = Arrangement.spacedBy(sp.sp2),
             ) {
-                Text("%,d 行差异，已折叠".format(changed), fontSize = Clauderc.fontSizes.title, fontWeight = if (card) FontWeight.SemiBold else FontWeight.Light)
+                Text("%,d 行差异，已折叠".format(changed), fontSize = Clauderc.fontSizes.title, fontWeight = FontWeight.Light)
                 Text("超过 1000 行的差异默认不展开。", fontSize = Clauderc.fontSizes.label, color = c.fg2, lineHeight = 1.6.em)
                 PillButton("展开", onClick = { expanded = true }, style = PillStyle.Tonal, modifier = Modifier.padding(top = sp.sp3))
             }
@@ -674,14 +570,6 @@ private fun DiffBody(state: Loadable<GitDiffResponse>, lines: List<DiffLine>, fr
         else -> {
             val shown = remember { MutableTransitionState(!expanded) }.apply { targetState = true }
             val list = rememberLazyListState()
-            val frame = if (!framed) Modifier else when (ui) {
-                UiStyle.Ink -> Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp2, bottom = sp.sp4).inkSurface(c.card, c.edge, CardCorner)
-                UiStyle.Tile -> Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp2, bottom = sp.sp4).tileSurface(c.card, CardCorner)
-                UiStyle.Plate -> Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp2, bottom = sp.sp4).plateBox(c.bg, c.fg, 1.5.dp)
-                UiStyle.Clear -> Modifier.drawBehind {
-                    drawLine(c.line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx())
-                }
-            }
             val measurer = rememberTextMeasurer()
             val density = LocalDensity.current
             val longestLine = remember(formatted) {
@@ -698,7 +586,7 @@ private fun DiffBody(state: Loadable<GitDiffResponse>, lines: List<DiffLine>, fr
                 ).size.width
             }
             AnimatedVisibility(shown, enter = fadeIn(Motion.enter())) {
-                BoxWithConstraints(frame.fillMaxWidth().then(if (framed) Modifier.fillMaxHeight() else Modifier)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val contentWidth = with(density) {
                         clampDiffContentWidthPx(
                             viewportWidthPx = maxWidth.roundToPx(),
@@ -706,11 +594,10 @@ private fun DiffBody(state: Loadable<GitDiffResponse>, lines: List<DiffLine>, fr
                             extraWidthPx = 136.dp.roundToPx(),
                         ).toDp()
                     }
-                    Box(Modifier.fillMaxWidth().then(if (framed) Modifier.fillMaxHeight() else Modifier).horizontalScroll(rememberScrollState())) {
+                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                         LazyColumn(
                             Modifier
                                 .width(contentWidth)
-                                .then(if (framed) Modifier.fillMaxHeight().navigationBarsPadding() else Modifier)
                                 .testTag("diff"),
                             state = list,
                             contentPadding = PaddingValues(bottom = sp.sp4),
@@ -815,7 +702,7 @@ internal fun Modifier.diffGroupFrame(add: Boolean, openTop: Boolean, openBottom:
     val c = Clauderc.colors
     val accent = if (add) c.addFg else c.delFg
     val borderColor = accent.copy(alpha = 0.58f)
-    val radius = if (Clauderc.style == UiStyle.Plate) 0.dp else 8.dp
+    val radius = 8.dp
     val topR = if (openTop) 0.dp else radius
     val bottomR = if (openBottom) 0.dp else radius
     val shape = RoundedCornerShape(topStart = topR, topEnd = topR, bottomStart = bottomR, bottomEnd = bottomR)

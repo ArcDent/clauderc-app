@@ -2,12 +2,9 @@ package clauderc.app.chat
 
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.border
-import clauderc.app.data.UiStyle
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,7 +29,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -56,7 +51,6 @@ import androidx.compose.ui.unit.sp
 import clauderc.app.git.diffGroupFrame
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercColors
 import clauderc.app.ui.theme.MonoFamily
@@ -234,7 +228,7 @@ class Fold(expanded: Boolean) {
 /** Every tool row starts folded (tool view A); what the user opened stays open when the row scrolls back into view. */
 @Composable
 fun rememberFold(key: String): Fold {
-    val spec = if (Clauderc.style == UiStyle.Ink) Clauderc.motion.change<Float>() else Motion.enter()
+    val spec = Clauderc.motion.change<Float>()
     return rememberSaveable(key, saver = Fold.Saver) { Fold(false) }.also { it.spec = spec }
 }
 
@@ -351,28 +345,17 @@ fun PatchStatText(stat: PatchStat) {
     }
 }
 
-/**
- * The box a tool's detail sits in (.tool-detail): an 8dp grey tile; 贴纸 makes it a 14dp white tile
- * with a thin ink outline.
- */
+/** The box a tool's detail sits in (.tool-detail). */
 @Composable
 internal fun Modifier.toolDetail(): Modifier {
     val c = Clauderc.colors
-    return when (Clauderc.style) {
-        UiStyle.Plate -> background(c.surface).border(1.5.dp, c.fg)
-        UiStyle.Ink -> inkSurface(c.card, c.edge, 14.dp)
-        UiStyle.Tile -> tileSurface(c.card, 14.dp)
-        UiStyle.Clear -> clip(RoundedCornerShape(Clauderc.radii.sm)).background(c.surface)
-    }
+    return inkSurface(c.card, c.edge, 14.dp)
 }
 
 @Composable
 internal fun Modifier.toolBox(state: ScrollState = rememberScrollState()): Modifier {
     val c = Clauderc.colors
-    val (color, round) = when (Clauderc.style) {
-        UiStyle.Plate -> c.fg to false
-        UiStyle.Clear, UiStyle.Tile, UiStyle.Ink -> c.fg.copy(alpha = 0.22f) to true
-    }
+    val (color, round) = c.fg.copy(alpha = 0.22f) to true
     return heightIn(max = ToolBoxMax)
         .scrollThumb(state, color, if (round) 2.dp else 0.dp)
         .verticalScroll(state)

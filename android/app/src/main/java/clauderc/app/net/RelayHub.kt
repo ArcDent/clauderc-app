@@ -240,6 +240,16 @@ class RelayHub(
         }
     }
 
+    @Volatile
+    override var missed = false
+        private set
+
+    /** Whether every paired relay has said which machines it has, now or before. */
+    val allListed: Boolean get() = entries.value.keys.all(lists::containsKey)
+
+    /** The machines [relay] listed last. */
+    fun machinesOf(relay: String): List<Machine> = lists[relay].orEmpty()
+
     /** Asks every relay for its machines; a relay that cannot answer keeps its last list. */
     private suspend fun listAll(): JsonElement {
         val map = entries.value
@@ -267,6 +277,8 @@ class RelayHub(
                 }
             }.awaitAll()
         }
+        // One that is not connected is asked again as soon as it is.
+        missed = map.values.zip(answered).any { (e, ok) -> !ok && e.line.state.value == ConnectionState.Connected }
         val live = synchronized(lock) {
             val cur = entries.value
             cur.keys to cur.keys.flatMap { lists[it].orEmpty() }

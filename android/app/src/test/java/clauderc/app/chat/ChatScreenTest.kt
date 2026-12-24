@@ -72,7 +72,6 @@ import androidx.compose.runtime.snapshots.Snapshot
 import clauderc.app.testing.ShadowMagnifier
 import kotlin.math.abs
 import kotlinx.coroutines.awaitCancellation
-import clauderc.app.data.UiStyle
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.graphics.luminance
@@ -153,8 +152,8 @@ class ChatScreenTest {
         commands = listOf(Command("model", "切换模型"), Command("memory", "编辑记忆文件"), Command("compact", "压缩对话上下文")),
     )
 
-    private fun show(state: ChatUiState, actions: ChatActions = ChatActions(), style: UiStyle = UiStyle.Ink) {
-        compose.setContent { ClaudercTheme(darkTheme = false, style = style) { ChatScreen(state, actions) } }
+    private fun show(state: ChatUiState, actions: ChatActions = ChatActions()) {
+        compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, actions) } }
     }
 
     private fun clipboardText() = ApplicationProvider.getApplicationContext<android.app.Application>()
@@ -223,10 +222,10 @@ class ChatScreenTest {
      */
     private fun awaitToolbar(what: String, shown: () -> Boolean) = compose.waitUntil(what, 3_000, shown)
 
-    private fun showSelecting(state: ChatUiState, toolbar: FakeToolbar, style: UiStyle = UiStyle.Clear): () -> ClaudercColors {
+    private fun showSelecting(state: ChatUiState, toolbar: FakeToolbar): () -> ClaudercColors {
         var colors: ClaudercColors? = null
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 colors = Clauderc.colors
                 CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) { ChatScreen(state, ChatActions()) }
             }
@@ -281,77 +280,24 @@ class ChatScreenTest {
         assertEquals("no selection while it types", 0, toolbar.times)
     }
 
-    @Config(shadows = [ShadowMagnifier::class])
-    @Test fun tilesSelectionOnTheUsersBubbleShowsOnItsAccent() {
-        val toolbar = FakeToolbar()
-        val colors = showSelecting(baseState().copy(items = listOf(ChatItem(1, ItemKind.USER, text = "跑一遍 go vet 再提交")), hasMore = false), toolbar, UiStyle.Tile)
-        val bubble = compose.onNodeWithText("跑一遍 go vet 再提交")
-        bubble.performTouchInput { longClick(Offset(width * 0.3f, height / 2f)) }
-        awaitToolbar("the user's message selects") { toolbar.shown != null }
-        val c = colors()
-        val selection = c.onAccent.copy(alpha = 0.28f).compositeOver(c.accent)
-        assertTrue("the selection $selection stands out from the bubble ${c.accent}", abs(selection.luminance() - c.accent.luminance()) > 0.05f)
-        val px = bubble.captureToImage().toPixelMap()
-        var hits = 0
-        for (x in 0 until px.width) for (y in 0 until px.height) {
-            val p = px[x, y]
-            if (abs(p.red - selection.red) < 0.02f && abs(p.green - selection.green) < 0.02f && abs(p.blue - selection.blue) < 0.02f) hits++
-        }
-        assertTrue("selected text shows in the selection colour: $hits pixels", hits > 50)
-    }
-
-    /** 印版's code block has a 1dp line border, a 3dp ink rule on the left, and tint surface fill (demo.html round 16). */
-    @Test fun platesCodeBlockHasAThinLineInTheTextColour() {
-        var colors: ClaudercColors? = null
-        val reply = ChatItem(1, ItemKind.ASSISTANT, text = "看这段：\n\n```go\nfunc backoff(n int) time.Duration {\n\treturn time.Second << n\n}\n```")
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                colors = Clauderc.colors
-                ChatScreen(baseState().copy(items = listOf(reply), hasMore = false), ChatActions())
-            }
-        }
-        compose.waitForIdle()
-        val c = colors!!
-        val image = compose.onRoot().captureToImage().toPixelMap()
-        val d = compose.density.density
-        val b = compose.onNodeWithTag("codeBlock").getBoundsInRoot()
-        val left = b.left.value * d
-        val top = b.top.value * d
-        val right = b.right.value * d
-        val middle = (b.top + b.bottom).value / 2 * d
-        val borderColor = c.line.compositeOver(c.surface)
-        fun near(what: String, want: androidx.compose.ui.graphics.Color, x: Float, y: Float) {
-            val p = image[x.toInt(), y.toInt()]
-            assertTrue("$what: $p, want $want", (abs(p.red - want.red) + abs(p.green - want.green) + abs(p.blue - want.blue)) / 3 < 0.03f)
-        }
-        near("the left 3dp bar", c.fg, left + 1.5f * d, middle)
-        near("the right 1dp line", borderColor, right - 0.5f * d, middle)
-        near("the top 1dp line", borderColor, (left + right) / 2, top + 0.5f * d)
-        near("the tint inside", c.surface, left + 6 * d, middle)
-    }
-
-    @Test fun repliesSpanTheContentColumnAndAlignNotesAcrossStyles() {
-        var style by mutableStateOf(UiStyle.Tile)
+    @Test fun repliesSpanTheContentColumnAndAlignNotes() {
         val items = listOf(
             ChatItem(1, ItemKind.INTERRUPTED),
             ChatItem(2, ItemKind.ASSISTANT, text = "短回复"),
         )
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 ChatScreen(baseState().copy(items = items, hasMore = false), ChatActions())
             }
         }
         val d = compose.density.density
-        for (ui in UiStyle.entries) {
-            style = ui
-            compose.waitForIdle()
-            val list = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot
-            val reply = compose.onNodeWithTag("reply", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertEquals("$ui reply fills content column", list.width - 32f * d, reply.width, 1.5f)
-            val replyText = compose.onNodeWithText("短回复", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val note = compose.onNodeWithText("已中断").fetchSemanticsNode().boundsInRoot
-            assertEquals("$ui grey note aligns with reply text", replyText.left, note.left, 1.5f)
-        }
+        compose.waitForIdle()
+        val list = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot
+        val reply = compose.onNodeWithTag("reply", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals("the reply fills the content column", list.width - 32f * d, reply.width, 1.5f)
+        val replyText = compose.onNodeWithText("短回复", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val note = compose.onNodeWithText("已中断").fetchSemanticsNode().boundsInRoot
+        assertEquals("the grey note aligns with reply text", replyText.left, note.left, 1.5f)
     }
 
     @Test fun wideFormulaFadesOnlyOnOverflowingSidesAndNotWhenNarrow() {
@@ -361,7 +307,7 @@ class ChatScreenTest {
         var bg = Color.Unspecified
         var fg = Color.Unspecified
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+            ClaudercTheme(darkTheme = false) {
                 bg = Clauderc.colors.bg
                 fg = Clauderc.colors.fg
                 ChatScreen(baseState().copy(items = listOf(ChatItem(1, ItemKind.ASSISTANT, text = text)), hasMore = false), ChatActions())
@@ -406,24 +352,6 @@ class ChatScreenTest {
         compose.onNode(hasText("0.412s", substring = true)).assertDoesNotExist()
         compose.onNodeWithText("go test ./internal/protocol/...").performClick()
         compose.onNode(hasText("0.412s", substring = true)).assertIsDisplayed()
-    }
-
-    /** Short of room in the bar, the model's name gives way and 「上下文 N%」 shows whole. */
-    @Test fun theContextShowsWholeBesideALongModelName() {
-        show(baseState().copy(
-            session = session("s-long", "chat-link-actions-latex", SessionState.Idle, "default", context = clauderc.app.protocol.SessionContext(84_000, 200_000)),
-            model = "deepseek-v4.1-flash[1M]", permissionMode = "auto",
-        ), style = UiStyle.Clear)
-        fun layout(text: String): androidx.compose.ui.text.TextLayoutResult {
-            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-            compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
-            return results.first()
-        }
-        // Whole on its one line: nothing left for a second line, nothing cut off its end.
-        for (text in listOf("上下文 42%", "自动模式")) layout(text).let {
-            assertFalse("「$text」 is cut", it.multiParagraph.didExceedMaxLines || it.isLineEllipsized(0) || it.getLineEnd(0, visibleEnd = true) < text.length)
-        }
-        assertTrue("the model's name gives way", layout("deepseek-v4.1-flash[1M]").isLineEllipsized(0))
     }
 
     /** Round 10: the task list folds to one row over the input, unfolds on a tap and leaves once cleared. */
@@ -819,14 +747,11 @@ class ChatScreenTest {
         assertEquals("", composerText())
     }
 
-    @Test fun inkModelSuggestionSavesTheRemainingTextBeforeOpening() = modelSuggestionSavesTheRemainingText(UiStyle.Ink)
-    @Test fun tileModelSuggestionSavesTheRemainingTextBeforeOpening() = modelSuggestionSavesTheRemainingText(UiStyle.Tile)
-
-    private fun modelSuggestionSavesTheRemainingText(style: UiStyle) {
+    @Test fun modelSuggestionSavesTheRemainingTextBeforeOpening() {
         var draft = ""
         var draftAtOpen: String? = null
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 ChatScreen(baseState(), ChatActions(onDraft = { draft = it }, onLoadModels = { draftAtOpen = draft }))
             }
         }
@@ -905,30 +830,21 @@ class ChatScreenTest {
     }
 
     @Test fun theModeBeingSwitchedShowsARingInsteadOfTheNewName() {
-        var style by mutableStateOf(UiStyle.Tile)
         var state by mutableStateOf(baseState().copy(permissionMode = "default", models = emptyList()))
-        compose.setContent { ClaudercTheme(darkTheme = false, style = style) { androidx.compose.runtime.key(style) { ChatScreen(state, ChatActions()) } } }
+        compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, ChatActions()) } }
         val ring = hasTestTag("busyRing")
-        for (s in UiStyle.entries) {
-            style = s
-            state = state.copy(permissionMode = "default", switchingMode = false)
-            compose.waitForIdle()
-            compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
-            state = state.copy(switchingMode = true)
-            compose.waitForIdle()
-            // 浮墨 and 印版 name the mode in the control panel only.
-            val inBar = if (s == UiStyle.Tile || s == UiStyle.Clear) 1 else 0
-            compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(inBar)
-            if (s != UiStyle.Tile) {
-                compose.onNodeWithTag(mapOf(UiStyle.Ink to "inkChatCtlPill", UiStyle.Clear to "clearChatCtl", UiStyle.Plate to "plateChatCtl").getValue(s)).performClick()
-                compose.waitForIdle()
-                compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(inBar + 1)
-            }
-            state = state.copy(permissionMode = "acceptEdits", switchingMode = false)
-            compose.waitForIdle()
-            compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
-            compose.onAllNodes(hasText(permissionModeLabel("acceptEdits")), useUnmergedTree = true).onFirst().assertExists()
-        }
+        compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
+        state = state.copy(switchingMode = true)
+        compose.waitForIdle()
+        // Only the control panel names the mode.
+        compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("inkChatCtlPill").performClick()
+        compose.waitForIdle()
+        compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(1)
+        state = state.copy(permissionMode = "acceptEdits", switchingMode = false)
+        compose.waitForIdle()
+        compose.onAllNodes(ring, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodes(hasText(permissionModeLabel("acceptEdits")), useUnmergedTree = true).onFirst().assertExists()
     }
 
     @Test fun inkSwitchingBrushTurnsInTheTextColor() {
@@ -936,7 +852,7 @@ class ChatScreenTest {
         val state = baseState().copy(switchingMode = true)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = Color.Magenta) { fg = Clauderc.colors.fg; ChatScreen(state, ChatActions()) }
+            ClaudercTheme(darkTheme = false, accent = Color.Magenta) { fg = Clauderc.colors.fg; ChatScreen(state, ChatActions()) }
         }
         compose.onNodeWithTag("inkChatCtlPill").performClick()
         compose.mainClock.advanceTimeBy(1000)
@@ -1010,7 +926,7 @@ class ChatScreenTest {
                 vm = page
                 activity.setContent {
                     val state by page.state.collectAsState()
-                    ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                    ClaudercTheme(darkTheme = false) {
                         ChatScreen(state, ChatActions(onLoadModels = page::loadModels, onSetMode = page::setPermissionMode))
                     }
                 }
@@ -1095,16 +1011,7 @@ class ChatScreenTest {
         assertEquals(1536 to 2048, ImageCompressor.targetSize(3000, 4000))
     }
 
-    @Test fun headerShowsModelAndModeAndSwitches() {
-        val modes = mutableListOf<String>()
-        show(baseState(), ChatActions(onSetMode = { modes += it }), style = UiStyle.Clear)
-        compose.onNodeWithText("Opus 5.5").assertIsDisplayed()
-        compose.onNodeWithText("默认询问").performClick()
-        compose.onNodeWithText("自动接受编辑").performClick()
-        assertEquals(listOf("acceptEdits"), modes)
-    }
-
-    @Test fun modelListFailureShowsTheComputerReasonAndLeavesModeAvailableInEveryStyle() {
+    @Test fun modelListFailureShowsTheComputerReasonAndLeavesModeAvailable() {
         val reason = "电脑上的输入框里有还没发出去的字，清空以后再切模型"
         val relay = FakeRelay().apply {
             respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac-mini"))))
@@ -1115,35 +1022,20 @@ class ChatScreenTest {
         val modes = mutableListOf<String>()
         val scope = CoroutineScope(Dispatchers.Unconfined + Job())
         val vm = ChatViewModel("m-1", "s-need", relay, Fleet(relay, scope), scope, background = Dispatchers.Unconfined)
-        var style by mutableStateOf(UiStyle.Ink)
         try {
             compose.setContent {
                 val state by vm.state.collectAsState()
-                androidx.compose.runtime.key(style) {
-                    ClaudercTheme(darkTheme = false, style = style) {
-                        ChatScreen(state, ChatActions(onLoadModels = vm::loadModels, onSetMode = { modes += it }))
-                    }
+                ClaudercTheme(darkTheme = false) {
+                    ChatScreen(state, ChatActions(onLoadModels = vm::loadModels, onSetMode = { modes += it }))
                 }
             }
             compose.waitUntil(5_000) { !vm.state.value.loading }
-            for (look in UiStyle.entries) {
-                compose.runOnIdle { style = look }
-                when (look) {
-                    UiStyle.Ink -> compose.onNodeWithTag("inkChatCtlPill").performClick()
-                    UiStyle.Plate -> compose.onNodeWithTag("plateChatCtl").performClick()
-                    UiStyle.Clear -> compose.onNodeWithTag("clearChatCtl").performClick()
-                    UiStyle.Tile -> compose.onNodeWithText("Opus 5.5").performClick()
-                }
-                compose.onNodeWithText(reason).assertIsDisplayed()
-                compose.onNodeWithContentDescription("加载中").assertDoesNotExist()
-                if (look == UiStyle.Tile) {
-                    compose.onNodeWithTag("tileScrim").performClick()
-                    compose.onNodeWithTag("chatModeButton").performClick()
-                }
-                compose.onNodeWithText("自动接受编辑").assertIsEnabled().performClick()
-            }
-            assertEquals(List(4) { "acceptEdits" }, modes)
-            assertEquals(4, relay.sent(Method.CHAT_MODELS).size)
+            compose.onNodeWithTag("inkChatCtlPill").performClick()
+            compose.onNodeWithText(reason).assertIsDisplayed()
+            compose.onNodeWithContentDescription("加载中").assertDoesNotExist()
+            compose.onNodeWithText("自动接受编辑").assertIsEnabled().performClick()
+            assertEquals(listOf("acceptEdits"), modes)
+            assertEquals(1, relay.sent(Method.CHAT_MODELS).size)
             assertTrue(relay.sent(Method.CHAT_SEND).isEmpty())
             assertTrue(relay.sent(Method.CHAT_SET_MODEL).isEmpty())
         } finally {
@@ -1172,7 +1064,6 @@ class ChatScreenTest {
                 onSetModel = { models += it.id },
                 onOpenGit = { openedGit += it },
             ),
-            style = UiStyle.Ink,
         )
         compose.waitForIdle()
         // Floating top bar: back orb + title·branch pill; the terminal and git are in the pill's panel.
@@ -1198,13 +1089,14 @@ class ChatScreenTest {
     }
 
     @Test fun offlinePageIsReadOnlyButStillScrolls() {
-        show(baseState().copy(online = false, offlineText = "已离线 · 最后在线 14:36"), style = UiStyle.Clear)
+        show(baseState().copy(online = false, offlineText = "已离线 · 最后在线 14:36"))
         compose.onNodeWithText("已离线 · 最后在线 14:36").assertIsDisplayed()
         compose.onNodeWithTag("composer").assertIsNotEnabled()
         compose.onNodeWithText("离线，不能发送").assertIsDisplayed()
-        compose.onNodeWithContentDescription("git").assertIsNotEnabled()
         compose.onNodeWithTag("chatList").performScrollToIndex(20)
         compose.onNodeWithText("第 80 条").assertIsDisplayed()
+        compose.onNodeWithTag("inkChatCtlPill").performClick()
+        for (row in listOf("查看 git 仓库", "打开终端视图", "Fork 新会话", "新建 Worktree 会话")) compose.onNodeWithText(row).assertIsNotEnabled()
     }
 
     // plans.md 3: the diff views of Edit, Write and Read.
@@ -1756,17 +1648,17 @@ class ChatScreenTest {
         assertTrue("formula text height $fallback px, code text height $reference px", fallback >= reference)
     }
 
-    @Test fun formulasTakeTheTextsColourInEveryStyle() {
-        var look by mutableStateOf(UiStyle.Clear to false)
+    @Test fun formulasTakeTheTextsColour() {
+        var dark by mutableStateOf(false)
         var fg = Color.Unspecified
         compose.setContent {
-            ClaudercTheme(darkTheme = look.second, style = look.first) {
+            ClaudercTheme(darkTheme = dark) {
                 fg = Clauderc.colors.fg
                 ChatScreen(baseState().copy(items = listOf(ChatItem(1, ItemKind.ASSISTANT, text = "\$\$\n\\blacksquare\\ \\mathbf{M}\n\$\$")), hasMore = false), ChatActions())
             }
         }
-        for (style in UiStyle.entries) for (dark in listOf(false, true)) {
-            compose.runOnUiThread { look = style to dark }
+        for (isDark in listOf(false, true)) {
+            compose.runOnUiThread { dark = isDark }
             compose.waitForIdle()
             val px = compose.onNodeWithTag("math", useUnmergedTree = true).captureToImage().toPixelMap()
             val back = px[0, 0]
@@ -1778,7 +1670,7 @@ class ChatScreenTest {
                 if (d > far) { far = d; ink = p }
             }
             val off = abs(ink.red - fg.red) + abs(ink.green - fg.green) + abs(ink.blue - fg.blue)
-            assertTrue("$style dark=$dark: formula ink $ink, text $fg", off < 0.06f)
+            assertTrue("dark=$isDark: formula ink $ink, text $fg", off < 0.06f)
         }
     }
 
@@ -1819,13 +1711,13 @@ class ChatScreenTest {
         val state = baseState().copy(hasMore = false)
         val tester = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
         tester.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+            ClaudercTheme(darkTheme = false) {
                 ChatScreen(state, ChatActions())
             }
         }
-        compose.onNodeWithContentDescription("git").performClick()
+        compose.onNodeWithTag("inkChatCtlPill").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Fork").performClick()
+        compose.onNodeWithText("Fork 新会话").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("forkInstruction").performTextInput("只改协议部分")
         compose.waitForIdle()
@@ -1925,93 +1817,6 @@ class ChatScreenTest {
         live.close()
     }
 
-    @Test fun answeringPendingShowsNextPendingBannerAndJumps() {
-        var state by mutableStateOf(
-            baseState().copy(
-                pending = Pending("t-1", PendingKind.PERMISSION, "Bash", buildJsonObject { put("command", "go test ./...") }),
-            ),
-        )
-        val next = clauderc.app.machines.PendingEntry(
-            machineId = "m-2",
-            machineName = "家里的 iMac",
-            session = session("s-next", "重构路由层", SessionState.Pending, "default"),
-        )
-        val jumped = mutableListOf<String>()
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
-                ChatScreen(
-                    state = state,
-                    actions = ChatActions(
-                        onAllow = { state = state.copy(pending = null) },
-                        onOpenNextPending = { jumped += "${it.machineId}:${it.session.id}" },
-                    ),
-                    waiting = listOf(next),
-                )
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("nextPendingBanner").assertDoesNotExist()
-        compose.onNodeWithText("允许").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("nextPendingBanner").assertIsDisplayed()
-        compose.onNodeWithText("重构路由层").assertIsDisplayed()
-        compose.onNodeWithTag("nextPendingBanner").performClick()
-        assertEquals(listOf("m-2:s-next"), jumped)
-    }
-
-    @Test fun platePendingPanelUsesDangerDenyAndSolidAllow() {
-        val pending = Pending("t-1", PendingKind.PERMISSION, "Bash", buildJsonObject { put("command", "go vet ./...") })
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                ChatScreen(baseState().copy(pending = pending), ChatActions())
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithText("拒绝").assertIsDisplayed()
-        compose.onNodeWithText("允许").assertIsDisplayed()
-    }
-
-    @Test fun plateChatShowsCtxRuleAndOpensControlSlipPanel() {
-        val switchedMode = mutableListOf<String>()
-        var openedTerm = 0
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                ChatScreen(
-                    baseState().copy(
-                        models = listOf(clauderc.app.protocol.ModelOption("sonnet", "Sonnet 4.6", current = true)),
-                        permissionMode = "default",
-                    ),
-                    ChatActions(
-                        onSetMode = { switchedMode += it },
-                        onOpenTerm = { openedTerm++ },
-                    ),
-                )
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("plateCtxRule").assertIsDisplayed()
-        compose.onNodeWithTag("plateAttachBtn").assertIsDisplayed()
-        compose.onNodeWithTag("plateChatCtl").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("plateChatCtlSlip").assertIsDisplayed()
-        compose.onNodeWithText("计划模式").performClick()
-        assertEquals(listOf("plan"), switchedMode)
-        compose.onNodeWithText("打开终端视图").performClick()
-        compose.waitUntil(2_000) { openedTerm == 1 }
-        assertEquals(1, openedTerm)
-    }
-
-    @Test fun tileChatShowsGroupedRightPillAndWhiteBottomTray() {
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
-                ChatScreen(baseState(), ChatActions())
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("tileChatPillGroup").assertIsDisplayed()
-        compose.onNodeWithTag("tileChatTray").assertIsDisplayed()
-    }
-
     @Test fun floatingPendingPanelStaysBelowTopBarAndKeepsSafeBottomInsetForOtherInput() {
         val longQuestion = Pending(
             toolUseId = "q-tall",
@@ -2027,9 +1832,8 @@ class ChatScreenTest {
                 ),
             ),
         )
-        var style by mutableStateOf(UiStyle.Ink)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 // Short 420dp viewport simulates the soft keyboard shrinking available height.
                 Box(Modifier.size(width = 360.dp, height = 420.dp)) {
                     ChatScreen(baseState().copy(pending = longQuestion), ChatActions())
@@ -2037,26 +1841,21 @@ class ChatScreenTest {
             }
         }
 
-        for (ui in listOf(UiStyle.Ink, UiStyle.Clear)) {
-            style = ui
-            compose.waitForIdle()
-            val topBar = compose.onNodeWithTag("chatTopBar").getBoundsInRoot()
-            val panelNodes = compose.onAllNodesWithTag("pendingPanel")
-            val panel = panelNodes[panelNodes.fetchSemanticsNodes().lastIndex].getBoundsInRoot()
-            assertTrue("$ui: pendingPanel top (${panel.top}) must stay at or below topBar bottom (${topBar.bottom})", panel.top >= topBar.bottom)
-            if (ui == UiStyle.Ink) {
-                val island = compose.onNodeWithTag("inkChatIsland").getBoundsInRoot()
-                assertTrue("Ink: inkChatIsland top (${island.top}) must stay at or below topBar bottom (${topBar.bottom})", island.top >= topBar.bottom)
-            }
+        compose.waitForIdle()
+        val topBar = compose.onNodeWithTag("chatTopBar").getBoundsInRoot()
+        val panelNodes = compose.onAllNodesWithTag("pendingPanel")
+        val panel = panelNodes[panelNodes.fetchSemanticsNodes().lastIndex].getBoundsInRoot()
+        assertTrue("pendingPanel top (${panel.top}) must stay at or below topBar bottom (${topBar.bottom})", panel.top >= topBar.bottom)
+        val island = compose.onNodeWithTag("inkChatIsland").getBoundsInRoot()
+        assertTrue("inkChatIsland top (${island.top}) must stay at or below topBar bottom (${topBar.bottom})", island.top >= topBar.bottom)
 
-            compose.onNodeWithText("其他").performScrollTo().performClick()
-            compose.waitForIdle()
-            val input = compose.onNode(hasSetTextAction()).performScrollTo().getBoundsInRoot()
-            val panelAfter = panelNodes[panelNodes.fetchSemanticsNodes().lastIndex].getBoundsInRoot()
-            assertTrue("$ui: pendingPanel stays below topBar after opening Other", panelAfter.top >= topBar.bottom)
-            val bottomGap = panelAfter.bottom - input.bottom
-            assertTrue("$ui: expected >= 13dp safe bottom inset under UnderlineField, got $bottomGap", bottomGap >= 13.dp)
-        }
+        compose.onNodeWithText("其他").performScrollTo().performClick()
+        compose.waitForIdle()
+        val input = compose.onNode(hasSetTextAction()).performScrollTo().getBoundsInRoot()
+        val panelAfter = panelNodes[panelNodes.fetchSemanticsNodes().lastIndex].getBoundsInRoot()
+        assertTrue("pendingPanel stays below topBar after opening Other", panelAfter.top >= topBar.bottom)
+        val bottomGap = panelAfter.bottom - input.bottom
+        assertTrue("expected >= 13dp safe bottom inset under UnderlineField, got $bottomGap", bottomGap >= 13.dp)
     }
 
     @Config(shadows = [ShadowMagnifier::class])
@@ -2124,40 +1923,30 @@ class ChatScreenTest {
         assertEquals("top chunk copies full Markdown", raw, clipboardText())
     }
 
-    @Test fun splitReplyChunksJoinSeamlesslyAcrossStyles() {
+    @Test fun splitReplyChunksJoinSeamlessly() {
         // Two 3_100-char paragraphs plus a short trailing paragraph put the chunk seam right inside the initial viewport.
         val chunk0 = "第一块开头：" + "测试第一块段落文字。".repeat(310)
         val chunk1 = "第二块开头：" + "测试中间块段落文字。".repeat(310) + "【中块尾】"
         val chunk2 = "第三块开头：接缝下方短段，方便在不裁剪的情况下直接验证像素连续。"
         val raw = "$chunk0\n\n$chunk1\n\n$chunk2"
-        var style by mutableStateOf(UiStyle.Tile)
         var dark by mutableStateOf(false)
         var colors: ClaudercColors? = null
         compose.setContent {
-            ClaudercTheme(darkTheme = dark, style = style) {
+            ClaudercTheme(darkTheme = dark) {
                 colors = Clauderc.colors
                 ChatScreen(baseState().copy(items = listOf(ChatItem(1, ItemKind.ASSISTANT, text = raw)), hasMore = false), ChatActions())
             }
         }
-        val cases = listOf(
-            UiStyle.Tile to false,
-            UiStyle.Tile to true,
-            UiStyle.Ink to false,
-            UiStyle.Ink to true,
-            UiStyle.Plate to false,
-            UiStyle.Clear to false,
-        )
         val d = compose.density.density
-        for ((ui, isDark) in cases) {
-            style = ui
+        for (isDark in listOf(false, true)) {
             dark = isDark
             compose.waitForIdle()
             val chunks = compose.onAllNodesWithTag("reply", useUnmergedTree = true).fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
-            assertTrue("$ui(dark=$isDark): at least 2 chunks visible around seam, got ${chunks.size}", chunks.size >= 2)
+            assertTrue("dark=$isDark: at least 2 chunks visible around seam, got ${chunks.size}", chunks.size >= 2)
             val upper = chunks[chunks.size - 2].boundsInRoot
             val lower = chunks.last().boundsInRoot
-            assertTrue("$ui(dark=$isDark): seam is strictly inside viewport: upper=$upper lower=$lower", upper.height > 20f && lower.height > 20f)
-            assertEquals("$ui(dark=$isDark): zero vertical gap at seam", upper.bottom, lower.top, 0.5f)
+            assertTrue("dark=$isDark: seam is strictly inside viewport: upper=$upper lower=$lower", upper.height > 20f && lower.height > 20f)
+            assertEquals("dark=$isDark: zero vertical gap at seam", upper.bottom, lower.top, 0.5f)
             val seamY = upper.bottom.toInt()
             val c = colors!!
             val px = compose.onRoot().captureToImage().toPixelMap()
@@ -2167,30 +1956,16 @@ class ChatScreenTest {
             fun assertPixel(what: String, want: Color, x: Int, y: Int) {
                 val p = px[x, y]
                 val diff = (abs(p.red - want.red) + abs(p.green - want.green) + abs(p.blue - want.blue)) / 3f
-                assertTrue("$ui(dark=$isDark) $what at ($x,$y): got $p, want $want", diff < 0.03f)
+                assertTrue("dark=$isDark $what at ($x,$y): got $p, want $want", diff < 0.03f)
             }
-            when (ui) {
-                UiStyle.Tile -> {
-                    for (dy in -3..3) assertPixel("continuous surface across seam", c.surface, marginX, seamY + dy)
-                    for (dy in 0..4) assertPixel("continuous surface at seam center", c.surface, midX, seamY + dy)
-                }
-                UiStyle.Ink -> {
-                    for (dy in -3..3) assertPixel("no horizontal border inside seam", c.card, marginX, seamY + dy)
-                    for (dy in 0..4) assertPixel("no horizontal border at seam center", c.card, midX, seamY + dy)
-                    val border = c.edge.compositeOver(c.card)
-                    val leftX = (upper.left + 0.5f * d).toInt()
-                    val rightX = (upper.right - 0.5f * d).toInt()
-                    for (dy in -3..3) {
-                        assertPixel("continuous left border", border, leftX, seamY + dy)
-                        assertPixel("continuous right border", border, rightX, seamY + dy)
-                    }
-                }
-                UiStyle.Plate -> {
-                    val leftX = (upper.left + 1.0f * d).toInt()
-                    val rail = c.line.compositeOver(c.bg)
-                    for (dy in -3..3) assertPixel("continuous left rule", rail, leftX, seamY + dy)
-                }
-                UiStyle.Clear -> Unit
+            for (dy in -3..3) assertPixel("no horizontal border inside seam", c.card, marginX, seamY + dy)
+            for (dy in 0..4) assertPixel("no horizontal border at seam center", c.card, midX, seamY + dy)
+            val border = c.edge.compositeOver(c.card)
+            val leftX = (upper.left + 0.5f * d).toInt()
+            val rightX = (upper.right - 0.5f * d).toInt()
+            for (dy in -3..3) {
+                assertPixel("continuous left border", border, leftX, seamY + dy)
+                assertPixel("continuous right border", border, rightX, seamY + dy)
             }
         }
     }
@@ -2209,61 +1984,20 @@ class ChatScreenTest {
         compose.onNodeWithText("已复制").assertIsDisplayed()
     }
 
-    @Test fun permissionModePickerOffersBypassAcrossAllStyles() {
-        assertEquals("什么都不再问", permissionModeHint(clauderc.app.protocol.PermissionMode.BYPASS))
+    @Test fun permissionModePickerOffersBypass() {
         assertTrue(clauderc.app.protocol.PermissionMode.BYPASS in clauderc.app.protocol.PermissionMode.switchable)
         val modes = mutableListOf<String>()
-        var style by mutableStateOf(UiStyle.Tile)
-        var mode by mutableStateOf(clauderc.app.protocol.PermissionMode.AUTO)
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                androidx.compose.runtime.key(style, mode) {
-                    ChatScreen(
-                        baseState().copy(
-                            permissionMode = mode,
-                            models = listOf(clauderc.app.protocol.ModelOption("claude-opus-5-5", "Opus 5.5", current = true)),
-                        ),
-                        ChatActions(onSetMode = { modes += it }),
-                    )
-                }
-            }
-        }
-        // Tile: mode sheet list shows hint and selects bypass.
-        compose.onNodeWithTag("chatModeButton").performClick()
-        compose.onNodeWithText("什么都不再问").assertIsDisplayed()
-        compose.onNodeWithText("跳过权限检查").performClick()
-        assertEquals(listOf(clauderc.app.protocol.PermissionMode.BYPASS), modes)
-
-        // Clear: both top-bar mode list and unified control drop offer bypass.
-        style = UiStyle.Clear
-        compose.waitForIdle()
-        compose.onNodeWithTag("chatModeButton").performClick()
-        compose.onNodeWithText("什么都不再问").assertIsDisplayed()
-        compose.onNodeWithText("跳过权限检查").performClick()
-        compose.onNodeWithTag("clearChatCtl").performClick()
-        compose.onNodeWithTag("clearChatCtlDrop").assertIsDisplayed()
-        compose.onNodeWithText("跳过权限检查").performClick()
-
-        // Ink & Plate: control panels offer bypass chip.
-        style = UiStyle.Ink
-        compose.waitForIdle()
+        show(
+            baseState().copy(
+                permissionMode = clauderc.app.protocol.PermissionMode.AUTO,
+                models = listOf(clauderc.app.protocol.ModelOption("claude-opus-5-5", "Opus 5.5", current = true)),
+            ),
+            ChatActions(onSetMode = { modes += it }),
+        )
         compose.onNodeWithTag("inkChatCtlPill").performClick()
         compose.onNodeWithTag("inkChatCtlPanel").assertIsDisplayed()
         compose.onNodeWithText("跳过权限检查").performClick()
-
-        style = UiStyle.Plate
-        compose.waitForIdle()
-        compose.onNodeWithTag("plateChatCtl").performClick()
-        compose.onNodeWithTag("plateChatCtlSlip").assertIsDisplayed()
-        compose.onNodeWithText("跳过权限检查").performClick()
-        assertEquals(List(5) { clauderc.app.protocol.PermissionMode.BYPASS }, modes)
-
-        // Unswitchable modes like dontAsk still render the disabled entry in the mode sheet.
-        style = UiStyle.Tile
-        mode = clauderc.app.protocol.PermissionMode.DONT_ASK
-        compose.waitForIdle()
-        compose.onNodeWithTag("chatModeButton").performClick()
-        compose.onNodeWithText("不能从手机切换到这个模式").assertIsDisplayed()
+        assertEquals(listOf(clauderc.app.protocol.PermissionMode.BYPASS), modes)
     }
 
     @Test fun emptyCodeBlockInSplitReplyStillRenders() {

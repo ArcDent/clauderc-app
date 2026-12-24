@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.data.AccentChoice
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.components.WaitDot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,15 +35,15 @@ class InkAccentTest {
 
     @Test fun theDefaultAccentIsClearEnoughOnBothPages() {
         for (dark in listOf(true, false)) {
-            val c = palette(UiStyle.Ink, dark)
+            val c = palette(dark)
             assertFalse("no ring, dark=$dark", c.ringedAccent)
             assertEquals("number, dark=$dark", Color.White, c.onAccent)
         }
     }
 
     @Test fun yellowTakesABlackNumberAndOnTheLightPageARing() {
-        val night = palette(UiStyle.Ink, dark = true, accent = yellow)
-        val day = palette(UiStyle.Ink, dark = false, accent = yellow)
+        val night = palette(dark = true, accent = yellow)
+        val day = palette(dark = false, accent = yellow)
         assertEquals(black, night.onAccent)
         assertEquals(black, day.onAccent)
         assertFalse(night.ringedAccent)
@@ -53,32 +52,30 @@ class InkAccentTest {
 
     @Test fun everyPickableAccentCarriesAReadableNumber() {
         for (choice in AccentChoice.entries) for (dark in listOf(true, false)) {
-            val c = palette(UiStyle.Ink, dark, choice.rgb?.let { Color(0xFF000000 or it) })
+            val c = palette(dark, choice.rgb?.let { Color(0xFF000000 or it) })
             assertTrue("$choice dark=$dark ${contrast(c.accent, c.onAccent)}", contrast(c.accent, c.onAccent) >= 3f)
         }
     }
 
     @Test fun onlyWaitingUsesTheAccent() {
         for (dark in listOf(true, false)) {
-            val c = palette(UiStyle.Ink, dark, accent = yellow)
-            assertEquals(c.fg, c.action)
+            val c = palette(dark, accent = yellow)
             assertEquals("text has two greys at most", c.fg2, c.fg3)
             assertTrue("the drawn grey is weaker than the read one", contrast(c.faint, c.bg) < contrast(c.fg2, c.bg))
             assertFalse(yellow in listOf(c.lane1, c.lane2, c.lane3))
-            assertEquals(yellow, palette(UiStyle.Tile, dark, accent = yellow).action)
         }
     }
 
     @Test fun theRingIsDrawnAroundTheDot() {
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = yellow) {
+            ClaudercTheme(darkTheme = false, accent = yellow) {
                 Box(Modifier.testTag("dot").background(Clauderc.colors.bg).size(16.dp), contentAlignment = Alignment.Center) { WaitDot() }
             }
         }
         val image = compose.onNodeWithTag("dot").captureToImage().asAndroidBitmap()
         val row = (0 until image.width).map { image.getPixel(it, image.height / 2) }
         assertEquals(yellow.toArgb(), row[image.width / 2])
-        val fg = InkLightColors.fg.toArgb()
+        val fg = LightColors.fg.toArgb()
         assertTrue("ring left and right of the fill", row.indexOf(fg) in 0 until row.indexOf(yellow.toArgb()) && row.lastIndexOf(fg) > row.lastIndexOf(yellow.toArgb()))
     }
 }

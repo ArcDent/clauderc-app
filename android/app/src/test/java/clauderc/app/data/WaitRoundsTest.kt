@@ -124,4 +124,18 @@ class WaitRoundsTest {
         wait("m-2/c")
         assertNull(chat.look())
     }
+
+    @Test fun whatIsSwipedAwayInOneChatIsGoneFromTheOthers() {
+        wait()
+        val chat = chat()
+        val other = NextUp(rounds, "m-1", "b")
+        wait("m-2/c")
+        assertEquals("m-2/c", chat.look())
+        assertEquals("m-2/c", other.look())
+        other.dismiss()
+        assertNull("the same wait", chat.look())
+        wait()
+        wait("m-2/c")
+        assertEquals("a new one", "m-2/c", chat.look())
+    }
 }

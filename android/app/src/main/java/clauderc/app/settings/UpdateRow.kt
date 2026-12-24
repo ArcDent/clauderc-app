@@ -19,7 +19,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.indication
@@ -57,13 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -87,13 +82,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.components.Spinner
-import clauderc.app.ui.components.glassPane
 import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.plateBox
-import clauderc.app.ui.components.plateHardShadow
-import clauderc.app.ui.components.plateStamp
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercColors
 import clauderc.app.ui.theme.MonoFamily
@@ -104,9 +94,7 @@ import clauderc.app.ui.theme.PressTone
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.listRowPress
-import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.pressShrink
-import dev.chrisbanes.haze.HazeState
 import kotlin.math.roundToInt
 
 private enum class UpdateSlot { Action, Progress, Verifying }
@@ -122,12 +110,9 @@ private fun stackedForFont() = LocalDensity.current.fontScale >= STACKED_FONT_SC
 
 /** The least height of one settings row (demo.html `.sitem`). */
 @Composable
-internal fun settingsRowMinHeight(): Dp = when (Clauderc.style) {
-    UiStyle.Tile, UiStyle.Clear, UiStyle.Ink -> 56.dp
-    UiStyle.Plate -> 54.dp
-}
+internal fun settingsRowMinHeight(): Dp = 56.dp
 
-/** The 「检查更新」 row directly below 「clauderc」 in all four styles (demo.html `.upd-wrap`). */
+/** The 「检查更新」 row directly below 「clauderc」 (demo.html `.upd-wrap`). */
 @Composable
 internal fun UpdateRow(
     state: UpdateState,
@@ -138,24 +123,9 @@ internal fun UpdateRow(
 ) {
     val c = Clauderc.colors
     val m = Clauderc.motion
-    val ui = Clauderc.style
     val animated = Motion.animationsEnabled()
-    val ease = if (ui == UiStyle.Plate) Motion.plateEasePress else m.easeEmph
+    val ease = m.easeEmph
 
-    val wrapModifier = if (ui == UiStyle.Plate) {
-        Modifier.fillMaxWidth().padding(horizontal = 18.dp).drawBehind {
-            val h = 1.dp.toPx()
-            drawRect(c.line, Offset(0f, size.height - h), Size(size.width, h))
-        }
-    } else {
-        Modifier.fillMaxWidth()
-    }
-    val rowPadding = when (ui) {
-        UiStyle.Tile -> Modifier.padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
-        UiStyle.Ink -> Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-        UiStyle.Clear -> Modifier.padding(start = 24.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)
-        UiStyle.Plate -> Modifier.padding(horizontal = 4.dp, vertical = 12.dp)
-    }
     val rowStateText = when (state.phase) {
         UpdatePhase.Checking -> "正在检查更新"
         UpdatePhase.Downloading -> "正在下载"
@@ -165,26 +135,24 @@ internal fun UpdateRow(
         UpdatePhase.Idle -> null
     }
 
-    Column(wrapModifier) {
+    Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .listRowPress(if (ui == UiStyle.Ink) PressRow.Panel else PressRow.Page, enabled = !state.isBusy, role = Role.Button, onClick = onCheck)
+                .listRowPress(PressRow.Panel, enabled = !state.isBusy, role = Role.Button, onClick = onCheck)
                 .heightIn(min = settingsRowMinHeight())
-                .then(rowPadding)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
                 .semantics { if (rowStateText != null) stateDescription = rowStateText }
                 .testTag("settingsUpdateRow"),
-            horizontalArrangement = Arrangement.spacedBy(if (ui == UiStyle.Plate) 12.dp else 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (ui != UiStyle.Plate) {
-                Icon(Symbols.SystemUpdate, contentDescription = null, tint = c.fg2, modifier = Modifier.size(if (ui == UiStyle.Ink) 20.dp else 21.dp))
-            }
+            Icon(Symbols.SystemUpdate, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
             Text(
                 "检查更新",
                 modifier = Modifier.weight(1f),
-                fontSize = when (ui) { UiStyle.Tile, UiStyle.Plate -> 15.sp; UiStyle.Ink -> 15.5.sp; UiStyle.Clear -> 16.sp },
-                fontWeight = when (ui) { UiStyle.Plate -> FontWeight.ExtraBold; UiStyle.Clear -> FontWeight.Normal; else -> FontWeight.Medium },
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
                 color = c.fg,
             )
             UpdateTailGlyph(state.phase, animated)
@@ -207,12 +175,7 @@ internal fun UpdateRow(
             exit = if (animated) shrinkVertically(tween(m.durM, easing = ease), shrinkTowards = Alignment.Top) + fadeOut(tween(m.durS, easing = ease)) else ExitTransition.None,
         ) {
             val stacked = stackedForFont()
-            val bodyPadding = when (ui) {
-                UiStyle.Tile -> Modifier.padding(start = if (stacked) 16.dp else 52.dp, end = if (stacked) 12.dp else 10.dp, top = 2.dp, bottom = 10.dp)
-                UiStyle.Ink -> Modifier.padding(start = if (stacked) 18.dp else 54.dp, end = if (stacked) 12.dp else 10.dp, top = 2.dp, bottom = 10.dp)
-                UiStyle.Clear -> Modifier.padding(start = if (stacked) 24.dp else 62.dp, end = if (stacked) 16.dp else 14.dp, top = 2.dp, bottom = 10.dp)
-                UiStyle.Plate -> Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 12.dp)
-            }
+            val bodyPadding = Modifier.padding(start = if (stacked) 18.dp else 54.dp, end = if (stacked) 12.dp else 10.dp, top = 2.dp, bottom = 10.dp)
             FlowRow(
                 Modifier.fillMaxWidth().then(bodyPadding),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -223,7 +186,7 @@ internal fun UpdateRow(
                     shownVersion,
                     fontFamily = MonoFamily,
                     fontSize = 14.sp,
-                    fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    fontWeight = FontWeight.SemiBold,
                     color = c.fg,
                     maxLines = 1,
                 )
@@ -253,7 +216,7 @@ internal fun UpdateRow(
                             UpdateSlot.Verifying -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Spinner(
                                     modifier = Modifier.semantics { hideFromAccessibility() },
-                                    size = 16.dp, color = if (ui == UiStyle.Plate) c.fg else c.fg2,
+                                    size = 16.dp, color = c.fg2,
                                 )
                                 Text("正在校验", fontSize = 13.sp, color = c.fg2)
                             }
@@ -269,8 +232,7 @@ internal fun UpdateRow(
 private fun UpdateTailGlyph(phase: UpdatePhase, animated: Boolean) {
     val c = Clauderc.colors
     val m = Clauderc.motion
-    val ui = Clauderc.style
-    val ease = if (ui == UiStyle.Plate) Motion.plateEasePress else m.easeEmph
+    val ease = m.easeEmph
     val showSpin = phase == UpdatePhase.Checking
     val showRefresh = phase == UpdatePhase.Available || phase == UpdatePhase.BadHash || phase == UpdatePhase.BadSig || phase == UpdatePhase.Interrupted
     val alphaSpec = if (animated) tween<Float>(m.durS, easing = ease) else snap()
@@ -290,7 +252,7 @@ private fun UpdateTailGlyph(phase: UpdatePhase, animated: Boolean) {
         }
         if (showSpin || spinAlpha > 0.01f) {
             Spinner(
-                size = 16.dp, color = if (ui == UiStyle.Plate) c.fg else c.fg2,
+                size = 16.dp, color = c.fg2,
                 modifier = Modifier.clearAndSetSemantics {}.graphicsLayer { alpha = spinAlpha; scaleX = spinScale; scaleY = spinScale },
             )
         }
@@ -306,15 +268,14 @@ private fun UpdateProgressSlot(
     onRetry: () -> Unit,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val clamped = progress.coerceIn(0f, 1f)
     val pct = (clamped * 100f).roundToInt().coerceIn(0, 100)
     val colorSpec = if (animated) tween<Color>(Clauderc.motion.durS) else snap()
-    val fillColor by animateColorAsState(if (interrupted) c.danger else primaryBg(ui, c), colorSpec, label = "updFillColor")
+    val fillColor by animateColorAsState(if (interrupted) c.danger else primaryBg(c), colorSpec, label = "updFillColor")
     val pctColor by animateColorAsState(if (interrupted) c.danger else c.fg2, colorSpec, label = "updPctColor")
-    val trackHeight = when (ui) { UiStyle.Clear -> 3.dp; UiStyle.Plate -> 6.dp; else -> 4.dp }
-    val trackShape = if (ui == UiStyle.Plate) RectangleShape else RoundedCornerShape(2.dp)
-    val trackBg = when (ui) { UiStyle.Tile -> c.surface; UiStyle.Ink, UiStyle.Clear -> c.surface2; UiStyle.Plate -> c.bg }
+    val trackHeight = 4.dp
+    val trackShape = RoundedCornerShape(2.dp)
+    val trackBg = c.surface2
 
     val stacked = stackedForFont()
     val track: @Composable (Modifier) -> Unit = { modifier ->
@@ -323,7 +284,6 @@ private fun UpdateProgressSlot(
                 .height(trackHeight)
                 .clip(trackShape)
                 .background(trackBg)
-                .then(if (ui == UiStyle.Plate) Modifier.border(1.5.dp, c.fg, RectangleShape) else Modifier)
                 .semantics { progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f) }
                 .testTag("updateProgress"),
         ) {
@@ -357,10 +317,9 @@ private fun UpdateProgressSlot(
 @Composable
 private fun UpdatePrimaryButton(label: String, compact: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
-    val bg = primaryBg(ui, c)
-    val surface = if (ui == UiStyle.Plate) Modifier.plateStamp(bg, c.bg, c.fg, source = press) else Modifier.clip(CircleShape).background(bg)
+    val bg = primaryBg(c)
+    val surface = Modifier.clip(CircleShape).background(bg)
 
     Box(
         modifier
@@ -370,19 +329,18 @@ private fun UpdatePrimaryButton(label: String, compact: Boolean, modifier: Modif
     ) {
         Box(
             Modifier
-                .then(if (ui == UiStyle.Plate) Modifier.padding(end = 4.dp, bottom = 4.dp) else Modifier)
-                .pressShrink(press, if (ui == UiStyle.Plate) PressKind.Stamp else PressKind.Button)
+                .pressShrink(press, PressKind.Button)
                 .then(surface)
-                .then(if (ui == UiStyle.Plate) Modifier else Modifier.indication(press, controlPress(PressKind.Button, PressTone.Primary, corner = 100.dp)))
+                .indication(press, controlPress(PressKind.Button, PressTone.Primary, corner = 100.dp))
                 .heightIn(min = if (compact) 30.dp else 34.dp)
                 .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 5.dp else 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 label,
-                color = primaryFg(ui, c),
+                color = primaryFg(c),
                 fontSize = if (compact) 12.5.sp else 13.sp,
-                fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+                fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )
         }
@@ -392,24 +350,10 @@ private fun UpdatePrimaryButton(label: String, compact: Boolean, modifier: Modif
 @Composable
 private fun UpdateCloseIconButton(label: String, filled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
-    val p = if (ui == UiStyle.Plate) pressProgress(press, PressKind.Icon).value else 0f
-    val restBg = when {
-        ui == UiStyle.Plate -> if (filled) c.bg else Color.Transparent
-        !filled -> Color.Transparent
-        ui == UiStyle.Ink -> c.surface2
-        else -> c.surface
-    }
-    val bg = if (ui == UiStyle.Plate) lerp(restBg, c.fg, p) else restBg
-    val baseFg = if (filled && ui == UiStyle.Plate) c.fg else if (filled) c.fg2 else c.fg3
-    val fg = if (ui == UiStyle.Plate) lerp(baseFg, c.bg, p) else baseFg
-    val hit = when (ui) {
-        UiStyle.Tile -> c.line
-        UiStyle.Ink -> lerp(c.surface2, c.fg, 0.14f)
-        UiStyle.Clear -> c.surface2
-        UiStyle.Plate -> Color.Unspecified
-    }
+    val restBg = if (!filled) Color.Transparent else c.surface2
+    val baseFg = if (filled) c.fg2 else c.fg3
+    val hit = lerp(c.surface2, c.fg, 0.14f)
 
     Box(
         modifier
@@ -422,13 +366,12 @@ private fun UpdateCloseIconButton(label: String, filled: Boolean, modifier: Modi
             Modifier
                 .pressShrink(press, PressKind.Icon)
                 .size(30.dp)
-                .clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape)
-                .background(bg)
-                .then(if (filled && ui == UiStyle.Plate) Modifier.border(1.5.dp, c.fg, RectangleShape) else Modifier)
-                .then(if (ui == UiStyle.Plate) Modifier else Modifier.indication(press, controlPress(PressKind.Icon, fill = hit, corner = 100.dp))),
+                .clip(CircleShape)
+                .background(restBg)
+                .indication(press, controlPress(PressKind.Icon, fill = hit, corner = 100.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Symbols.Close, contentDescription = null, tint = fg, modifier = Modifier.size(if (filled) 17.dp else 18.dp))
+            Icon(Symbols.Close, contentDescription = null, tint = baseFg, modifier = Modifier.size(if (filled) 17.dp else 18.dp))
         }
     }
 }
@@ -445,13 +388,11 @@ internal fun UpdateBannerOverlay(
     topBarHeight: Dp,
     bottomClearance: Dp,
     modifier: Modifier = Modifier,
-    haze: HazeState? = null,
 ) {
     val c = Clauderc.colors
     val m = Clauderc.motion
-    val ui = Clauderc.style
     val animated = Motion.animationsEnabled()
-    val ease = if (ui == UiStyle.Plate) Motion.plateEasePress else m.easeEmph
+    val ease = m.easeEmph
 
     var shown by remember { mutableStateOf<UpdateBanner?>(null) }
     banner?.let { shown = it }
@@ -468,7 +409,7 @@ internal fun UpdateBannerOverlay(
     }
 
     val extraPx = with(LocalDensity.current) { 18.dp.roundToPx() }
-    val hPad = if (ui == UiStyle.Plate) 18.dp else 14.dp
+    val hPad = 14.dp
     val stacked = stackedForFont()
 
     // The card slides out from under the bar, so only its top is clipped; its shadow spreads on the other sides.
@@ -483,12 +424,7 @@ internal fun UpdateBannerOverlay(
             exit = if (animated) slideOutVertically(tween(m.durS, easing = m.easeEmphIn)) { -it - extraPx } + fadeOut(tween(m.durS, easing = m.easeEmphIn)) else ExitTransition.None,
         ) {
             val current = shown ?: return@AnimatedVisibility
-            val surface = when (ui) {
-                UiStyle.Tile -> RoundedCornerShape(18.dp).let { s -> Modifier.shadow(6.dp, s).clip(s).background(c.card).border(1.dp, c.line, s) }
-                UiStyle.Ink -> Modifier.shadow(if (c.isDark) 0.dp else 8.dp, RoundedCornerShape(20.dp), ambientColor = c.scrim, spotColor = c.scrim).inkSurface(c.float, c.edge, 20.dp)
-                UiStyle.Clear -> RoundedCornerShape(18.dp).let { s -> Modifier.shadow(6.dp, s).clip(s).glassPane(haze).border(0.5.dp, c.edge, s) }
-                UiStyle.Plate -> Modifier.plateHardShadow(c.fg, 4.dp).plateBox(c.bg, c.fg, 2.dp)
-            }
+            val surface = Modifier.shadow(if (c.isDark) 0.dp else 8.dp, RoundedCornerShape(20.dp), ambientColor = c.scrim, spotColor = c.scrim).inkSurface(c.float, c.edge, 20.dp)
 
             val message: @Composable (Modifier) -> Unit = { modifier ->
                 Row(
@@ -532,11 +468,9 @@ internal fun UpdateBannerOverlay(
 @Composable
 private fun UpdateBannerActionButton(label: String, onClick: () -> Unit) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
-    val p = if (ui == UiStyle.Plate) pressProgress(press, PressKind.Plain).value else 0f
-    val fg = if (ui == UiStyle.Plate) lerp(c.fg, c.bg, p) else c.action
-    val hit = when (ui) { UiStyle.Tile, UiStyle.Clear -> c.surface; UiStyle.Ink -> c.surface2; UiStyle.Plate -> Color.Unspecified }
+    val fg = c.fg
+    val hit = c.surface2
 
     Box(
         Modifier
@@ -549,30 +483,16 @@ private fun UpdateBannerActionButton(label: String, onClick: () -> Unit) {
         Box(
             Modifier
                 .pressShrink(press, PressKind.Plain)
-                .clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape)
-                .then(
-                    if (ui == UiStyle.Plate) {
-                        Modifier.background(lerp(Color.Transparent, c.fg, p)).border(1.5.dp, c.fg, RectangleShape)
-                    } else {
-                        Modifier.indication(press, controlPress(PressKind.Plain, fill = hit, corner = 100.dp))
-                    },
-                )
+                .clip(CircleShape)
+                .indication(press, controlPress(PressKind.Plain, fill = hit, corner = 100.dp))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, color = fg, fontSize = if (ui == UiStyle.Ink) 14.sp else 12.5.sp, fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         }
     }
 }
 
-private fun primaryBg(ui: UiStyle, c: ClaudercColors): Color = when (ui) {
-    UiStyle.Ink -> c.inverse
-    UiStyle.Plate -> c.fg
-    UiStyle.Tile, UiStyle.Clear -> c.accent
-}
+private fun primaryBg(c: ClaudercColors): Color = c.inverse
 
-private fun primaryFg(ui: UiStyle, c: ClaudercColors): Color = when (ui) {
-    UiStyle.Ink -> c.onInverse
-    UiStyle.Plate -> c.bg
-    UiStyle.Tile, UiStyle.Clear -> c.onAccent
-}
+private fun primaryFg(c: ClaudercColors): Color = c.onInverse

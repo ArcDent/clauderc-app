@@ -19,10 +19,6 @@ import clauderc.app.ui.components.SpinKind
 import clauderc.app.ui.theme.LocalLoopClock
 import clauderc.app.ui.theme.LoopClock
 import org.junit.Assert.assertEquals
-import clauderc.app.ui.components.StatusGlyph
-import clauderc.app.ui.components.Glyph
-import clauderc.app.ui.components.CliGlyphs
-import clauderc.app.data.UiStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -55,7 +51,7 @@ class GlyphsTest {
     @Test fun spinnerKeepsTurningAtMostEveryOtherFrame() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+            ClaudercTheme(darkTheme = false) {
                 Box(Modifier.testTag("spin").size(48.dp).background(Color.White), contentAlignment = Alignment.Center) {
                     Spinner(size = 40.dp, color = Color.Black)
                 }
@@ -84,7 +80,7 @@ class GlyphsTest {
         compose.mainClock.autoAdvance = false
         lateinit var clock: LoopClock
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 clock = LocalLoopClock.current
                 Spinner(Modifier.testTag("dots"), size = 24.dp, color = Color.Black)
             }
@@ -113,7 +109,7 @@ class GlyphsTest {
         lateinit var clock: LoopClock
         var restart by mutableStateOf(false)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 clock = LocalLoopClock.current
                 key(restart) { Spinner(Modifier.testTag("dots"), size = 24.dp, color = Color.Black) }
             }
@@ -139,7 +135,7 @@ class GlyphsTest {
         compose.mainClock.autoAdvance = false
         var accent by mutableStateOf(Color.Blue)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = accent) {
+            ClaudercTheme(darkTheme = false, accent = accent) {
                 Spinner(Modifier.testTag("dots"), size = 24.dp, color = Color.Black)
             }
         }
@@ -173,7 +169,7 @@ class GlyphsTest {
     @Test fun onlyThe24DpMiddleDotHasAForegroundOutlineAroundItsAccentFill() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink, accent = Color.Magenta) {
+            ClaudercTheme(darkTheme = false, accent = Color.Magenta) {
                 // Magnify the 0.7-unit outline enough to sample its solid color.
                 CompositionLocalProvider(LocalDensity provides Density(4f)) {
                     Row {
@@ -197,7 +193,7 @@ class GlyphsTest {
     @Test fun fourteenDpUsesTheSameShapeWhenLowDensityRoundsItToElevenPixels() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 Row {
                     for ((tag, density) in listOf("rounded" to 0.75f, "exact" to 11f / 14f)) {
                         CompositionLocalProvider(LocalDensity provides Density(density)) {
@@ -215,48 +211,4 @@ class GlyphsTest {
         assertTrue("both should draw the 14dp midpoint at the same pixel scale", rounded.sameAs(exact))
     }
 
-    /** 印版's star steps through Claude Code's ten frames every 1.2s and comes back to the dot. */
-    @Test fun plateStarStepsLikeClaudeCode() {
-        val frames = (0 until 10).map { CliGlyphs.star(it * 120L + 60) }
-        assertEquals(listOf("·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"), frames)
-        assertEquals("·", CliGlyphs.star(1_200))
-        assertEquals("✢", CliGlyphs.star(1_200 + 120))
-    }
-
-    /** 印版's spinner turns the braille dots in ten steps of 80ms. */
-    @Test fun plateSpinnerTurnsBrailleDots() {
-        val frames = (0 until 10).map { CliGlyphs.braille(it * 80L) }
-        assertEquals(listOf("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"), frames)
-        assertEquals("⠋", CliGlyphs.braille(800))
-        assertEquals("⠋", CliGlyphs.braille(879))
-        assertEquals("⠙", CliGlyphs.braille(880))
-    }
-
-    /** 印版's 「等你」 dot is full for 61% of each 1.2s and faint for the rest. */
-    @Test fun plateNeedDotBlinks() {
-        assertEquals(1f, CliGlyphs.blink(0), 0f)
-        assertEquals(1f, CliGlyphs.blink(731), 0f)
-        assertEquals(0.25f, CliGlyphs.blink(732), 0f)
-        assertEquals(0.25f, CliGlyphs.blink(1_199), 0f)
-        assertEquals(1f, CliGlyphs.blink(1_200), 0f)
-    }
-
-    /** The star redraws its own canvas when the frame changes, and only then. */
-    @Test fun plateStarRedrawsOnItsSteps() {
-        compose.mainClock.autoAdvance = false
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                Box(Modifier.testTag("star").size(48.dp).background(Color.White), contentAlignment = Alignment.Center) { StatusGlyph(Glyph.Work) }
-            }
-        }
-        compose.mainClock.advanceTimeByFrame()
-        fun shot() = compose.onNodeWithTag("star").captureToImage().asAndroidBitmap()
-        val first = shot()
-        fun ink(b: android.graphics.Bitmap) = (0 until b.height).sumOf { y -> (0 until b.width).count { x -> b.getPixel(x, y) != android.graphics.Color.WHITE } }
-        assertTrue("the first frame draws something", ink(first) > 0)
-        // The loop clock steps about every 49ms here, so 250ms surely crosses the first 120ms step.
-        compose.mainClock.advanceTimeBy(250)
-        val next = shot()
-        assertFalse("the star did not change past its first 120ms step (${ink(first)} -> ${ink(next)} inked pixels)", first.sameAs(next))
-    }
 }

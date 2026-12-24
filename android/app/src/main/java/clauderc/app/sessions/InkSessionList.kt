@@ -1,6 +1,7 @@
 package clauderc.app.sessions
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,28 +22,32 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import clauderc.app.protocol.Session
 import clauderc.app.protocol.SessionState
@@ -59,6 +64,7 @@ import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.inkText
 import clauderc.app.ui.waitWord
+import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -75,9 +81,12 @@ private val SessionNode.waits get() = needsYou(session) || forks.any(::needsYou)
 /** The rows as they stand, each with what [sessions] now say about it; one that is gone altogether drops out. */
 internal fun holdActive(shown: List<ActiveRow>, sessions: List<Session>): List<ActiveRow> {
     val byId = sessions.associateBy { it.id }
+    var gap = false
     return shown.mapNotNull { row ->
+        gap = gap || row.gap
         val s = byId[row.node.session.id] ?: return@mapNotNull null
-        row.copy(node = row.node.copy(session = s, forks = row.node.forks.mapNotNull { byId[it.id] }))
+        val refreshed = row.node.copy(session = s, forks = row.node.forks.mapNotNull { byId[it.id] })
+        row.copy(node = refreshed, gap = gap).also { gap = false }
     }
 }
 
@@ -106,7 +115,7 @@ internal class ListTouch {
 internal fun rememberListTouch(list: LazyListState, rowOpen: Boolean): ListTouch {
     val touch = remember { ListTouch() }
     val now = touch.pressed || rowOpen || list.isScrollInProgress
-    LaunchedEffect(now) {
+    LaunchedEffect(now, touch.busy) {
         if (now) touch.busy = true else if (touch.busy) {
             delay(LIST_SETTLE_MS)
             touch.busy = false
@@ -115,9 +124,10 @@ internal fun rememberListTouch(list: LazyListState, rowOpen: Boolean): ListTouch
     return touch
 }
 
-internal fun Modifier.watchTouch(touch: ListTouch): Modifier = pointerInput(touch) {
+internal fun Modifier.watchTouch(touch: ListTouch, folds: ListFolds): Modifier = pointerInput(touch, folds) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        folds.stopScroll()
         touch.pressed = true
         touch.busy = true
         try {
@@ -140,17 +150,23 @@ private class Held<T : Any>(var value: T? = null)
 
 /**
  * A column whose children slide to their new places when [moveKey] changes: a new order, a row that starts
- * waiting and takes a second line, the gap after the waiting ones, all in the same 240ms. A child that got
+ * waiting, the gap after the waiting ones, all in the same 240ms. A child that got
  * taller opens downwards meanwhile and a new one fades in. Any other change of height, such as a group
  * folding, has its own animation and is followed as it is. Children carry a layoutId.
  */
 @Composable
-internal fun SlidingColumn(moveKey: Any, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val animated = Motion.animationsEnabled()
+internal fun SlidingColumn(
+    moveKey: Any,
+    modifier: Modifier = Modifier,
+    animated: Boolean = Motion.animationsEnabled(),
+    fold: FoldState? = null,
+    content: @Composable () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val slide = remember { Slide() }
     Layout(content, modifier) { parts, constraints ->
         val rows = parts.map { it.measure(constraints.copy(minHeight = 0)) }
+        fold?.firstCard = rows.firstOrNull()?.height ?: 0
         val ids = parts.map { checkNotNull(it.layoutId) { "a sliding row needs a layoutId" } }
         var y = 0
         val spots = LinkedHashMap<Any, Spot>()
@@ -160,7 +176,7 @@ internal fun SlidingColumn(moveKey: Any, modifier: Modifier = Modifier, content:
             rows.forEachIndexed { i, row ->
                 val spot = spots.getValue(ids[i])
                 val from = slide.from[ids[i]]
-                row.placeWithLayer(0, spot.y) {
+                row.placeWithLayer(0, spot.y, zIndex = if (slide.moving && from != null) abs(from.dy) else 0f) {
                     val p = slide.progress
                     if (p < 1f && slide.moving) {
                         val left = 1f - Motion.inkEase.transform(p)
@@ -197,6 +213,11 @@ private class Slide {
 
     /** Takes the new places and, when [next] is another key, returns the slide to run from where the rows are now. */
     fun place(next: Any, places: Map<Any, Spot>, animated: Boolean): (suspend () -> Unit)? {
+        if (!animated && moving) {
+            job?.cancel()
+            progress = 1f
+            moving = false
+        }
         val start = key != null && key != next && animated && spots.isNotEmpty()
         if (start) {
             val left = if (moving) 1f - Motion.inkEase.transform(progress) else 0f
@@ -229,14 +250,44 @@ private class BottomCut(private val hidden: Float) : Shape {
         Outline.Rectangle(Rect(0f, 0f, size.width, (size.height - hidden).coerceAtLeast(0f)))
 }
 
+internal fun DrawScope.segmentPath(top: Dp, bottom: Dp): Path {
+    val a = CornerRadius(top.toPx())
+    val b = CornerRadius(bottom.toPx())
+    return Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, a, a, b, b)) }
+}
+
+/** Read the animated insets in measure, not when composing a row. */
+internal fun Modifier.rowInsets(top: () -> Dp, bottom: () -> Dp) = layout { child, constraints ->
+    val y = top().roundToPx()
+    val padding = y + bottom().roundToPx()
+    val row = child.measure(constraints.offset(vertical = -padding))
+    layout(row.width, row.height + padding) { row.place(0, y) }
+}
+
+internal class Segment(val top: () -> Float, val bottom: () -> Float, val gap: () -> Float) {
+    fun before() = 14.dp - 2.dp * top()
+    fun after() = 14.dp - 2.dp * bottom()
+}
+
+@Composable
+internal fun segment(first: Boolean, last: Boolean, separated: Boolean, animated: Boolean): Segment {
+    @Composable fun edge(value: Float): () -> Float {
+        if (!animated) return { value }
+        val state = animateFloatAsState(value, InkMotion.enter(), label = "segment")
+        return { state.value }
+    }
+    val sp = Clauderc.spacing
+    val gap = if (separated) sp.sp5 else if (first) 0.dp else sp.sp1
+    return Segment(edge(if (first) 1f else 0f), edge(if (last) 1f else 0f), edge(gap.value))
+}
+
 /** From this much of the context window on, a row says how full it is. */
 internal const val CONTEXT_SHOWN_FROM = 50
 
 /**
- * 浮墨's two lines of a session (demo.html .row-text): its name with one time at the end, the minutes the
- * cache has left or else how long ago it last did something; then 「目录 · 状态 · 那句话」, on two lines when
- * it waits for the user. Short of room, the cache first shrinks to its ring or the time goes, then the name
- * is cut.
+ * A session's two lines (demo.html .row-text): the directory, the name and one time at the end, the minutes
+ * the cache has left or else how long ago it last did something; then what it says, how full its context is
+ * and its state. Each line is cut to stay one line, only the state is always whole.
  */
 @Composable
 internal fun InkRowText(
@@ -246,35 +297,29 @@ internal fun InkRowText(
     draft: String?,
     stopping: Boolean,
     cacheClock: CacheClock,
-    /** Width of the text column, for the share the directory may take of it. */
-    width: Dp = rowTextWidth(),
 ) {
     val c = Clauderc.colors
     val waits = needsYou(s) && !stopping
     val cache = s.cache?.takeIf { s.state != SessionState.Working && !stopping }
     val counting = cache != null && !cacheFace(cache, cacheClock, forBar = false).expired
+    val line = inkText(14.sp, 22.sp, c.fg2)
     RowHeading(squeezeTo = if (counting) CacheRingWidth else 0.dp) {
+        Text(dir.orEmpty(), Modifier.testTag("rowDir"), style = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             display(s),
+            Modifier.testTag("rowName"),
             style = inkText(17.sp, 24.sp, if (s.state == SessionState.Stopped) c.fg2 else c.fg, FontWeight.Medium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (cache != null) CacheRowBadge(cache = cache, clock = cacheClock, inline = true)
+            if (cache != null) CacheRowBadge(cache = cache, clock = cacheClock)
             if (!counting) RowTime(s)
         }
     }
-    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val line = inkText(14.sp, 22.sp, c.fg2)
-        val measurer = rememberTextMeasurer()
-        val shortDir = dir?.takeIf { it.isNotEmpty() }?.let { d ->
-            val max = with(LocalDensity.current) { (width / 4).toPx() }
-            remember(d, max, measurer) { shorten(d, max, measurer, line) }
-        }
+    Row(Modifier.padding(top = 4.dp).testTag("rowSub:${s.id}"), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             buildAnnotatedString {
-                if (shortDir != null) append("$shortDir · ")
                 if (draft != null && !stopping) {
                     withStyle(SpanStyle(color = c.danger)) { append("草稿：") }
                     append(draft)
@@ -283,22 +328,24 @@ internal fun InkRowText(
                 if (branch != null) {
                     if (s.worktree != null) appendInlineContent(WorktreeMark, "worktree")
                     withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = 13.sp)) { append(branch) }
-                    append(" · ")
                 }
-                when {
-                    stopping -> append("正在停止")
-                    waits -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.fg)) { append(waitWord(s)) }
-                    else -> append(sessionStateText(s))
-                }
-                if (!stopping) s.detail?.takeIf { it.isNotBlank() }?.let { append(" · ${it.trim()}") }
+                val said = s.detail?.trim().takeIf { !stopping && !it.isNullOrEmpty() } ?: return@buildAnnotatedString
+                if (branch != null) append(" · ")
+                append(said)
             },
-            Modifier.weight(1f).testTag("rowSub:${s.id}"),
+            Modifier.weight(1f),
             style = line,
-            maxLines = if (waits && draft == null) 2 else 1,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             inlineContent = worktreeMark,
         )
         contextPercent(s.context)?.takeIf { it >= CONTEXT_SHOWN_FROM }?.let { Text("$it%", style = line.copy(fontSize = 13.sp, fontFeatureSettings = "tnum"), maxLines = 1) }
+        Text(
+            if (stopping) "正在停止" else if (waits) waitWord(s) else sessionStateText(s),
+            Modifier.testTag("rowState"),
+            style = if (waits) line.copy(color = c.fg, fontWeight = FontWeight.SemiBold) else line,
+            maxLines = 1,
+        )
     }
 }
 
@@ -315,36 +362,32 @@ private fun RowTime(s: Session) {
 /** The 8dp before the cache ring and the ring itself. */
 private val CacheRingWidth = 21.dp
 
-/** What is left of the screen for a row's text: 24dp at both sides, the status dot and the 10dp after it. */
-@Composable
-private fun rowTextWidth(): Dp = LocalConfiguration.current.screenWidthDp.dp - 68.dp
+/** The share of the line a directory may take from a name that needs the room. */
+private const val DIR_SHARE = 0.3f
 
-/** A name and what stands at its end; when both do not fit the end gives way to [squeezeTo] first. */
+internal val SessionMid = HorizontalAlignmentLine(::maxOf)
+
+/** A directory, a name and what stands at its end; when they do not fit the end gives way to [squeezeTo] first. */
 @Composable
 private fun RowHeading(squeezeTo: Dp, content: @Composable () -> Unit) {
-    Layout(content) { (name, end), constraints ->
+    Layout(content) { (dir, name, end), constraints ->
         val max = constraints.maxWidth
-        val loose = Constraints(maxWidth = max)
-        val fits = name.maxIntrinsicWidth(Constraints.Infinity) + end.maxIntrinsicWidth(Constraints.Infinity) <= max
-        val tail = if (fits) end.measure(loose) else squeezeTo.roundToPx().takeIf { it > 0 }?.let { end.measure(Constraints(maxWidth = it)) }
-        val title = name.measure(Constraints(maxWidth = (max - (tail?.width ?: 0)).coerceAtLeast(0)))
+        fun Measurable.wants() = maxIntrinsicWidth(Constraints.Infinity)
+        val wantDir = dir.wants()
+        val gap = if (wantDir > 0) 8.dp.roundToPx() else 0
+        val least = minOf(wantDir, (max * DIR_SHARE).toInt())
+        val fits = least + gap + name.wants() + end.wants() <= max
+        val tail = if (fits) end.measure(Constraints(maxWidth = max)) else squeezeTo.roundToPx().takeIf { it > 0 }?.let { end.measure(Constraints(maxWidth = it)) }
+        val room = (max - gap - (tail?.width ?: 0)).coerceAtLeast(0)
+        // A short name leaves the rest to the directory.
+        val place = dir.measure(Constraints(maxWidth = maxOf(least, room - name.wants())))
+        val title = name.measure(Constraints(maxWidth = (room - place.width).coerceAtLeast(0)))
         val h = maxOf(title.height, tail?.height ?: 0)
-        layout(max, h) {
-            title.placeRelative(0, (h - title.height) / 2)
+        layout(max, h, mapOf(SessionMid to h / 2)) {
+            val y = (h - title.height) / 2
+            place.placeRelative(0, y + title[FirstBaseline] - place[FirstBaseline])
+            title.placeRelative(place.width + gap, y)
             tail?.placeRelative(max - tail.width, (h - tail.height) / 2)
         }
     }
-}
-
-/** [text] cut with 「…」 to at most [max] px. */
-private fun shorten(text: String, max: Float, measurer: TextMeasurer, style: TextStyle): String {
-    fun width(t: String) = measurer.measure(t, style, maxLines = 1, softWrap = false).size.width
-    if (width(text) <= max) return text
-    var fits = 1
-    var over = text.length
-    while (over - fits > 1) {
-        val mid = (fits + over) / 2
-        if (width(text.take(mid) + "…") <= max) fits = mid else over = mid
-    }
-    return text.take(fits) + "…"
 }

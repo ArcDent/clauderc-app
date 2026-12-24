@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import clauderc.app.data.UiStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -60,7 +59,7 @@ import kotlinx.coroutines.flow.collectLatest
  */
 object Motion {
     /**
-     * The timings every look started from. 浮墨 has its own ([InkMotion]), but its cache ring, forks, copy tick
+     * The timings the app started from. Most of it has moved to [InkMotion]; the cache ring, forks, copy tick
      * and picture viewer were settled on these and keep them.
      */
     val base = ClaudercMotion()
@@ -70,11 +69,10 @@ object Motion {
     fun <T> exit(): FiniteAnimationSpec<T> = tween(t.durS, easing = t.easeEmphIn)
     fun <T> fade(): FiniteAnimationSpec<T> = tween(t.durS)
 
-    /** 浮墨's signature curves (demo.html --goo / --ease / --ease-in / --grow-*). */
+    /** 浮墨's signature curves (demo.html --goo / --ease / --ease-in). */
     val inkGoo: Easing = CubicBezierEasing(0.34f, 1.24f, 0.64f, 1f)
     val inkEase: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val inkEaseIn: Easing = CubicBezierEasing(0.55f, 0f, 0.85f, 0.35f)
-    val inkGrowEase: Easing = CubicBezierEasing(0.35f, 0f, 0.15f, 1f)
     const val INK_MORPH_OPEN_MS = 380
     const val INK_MORPH_CLOSE_MS = 200
     const val INK_MORPH_RESIZE_MS = 240
@@ -82,20 +80,17 @@ object Motion {
     const val INK_MORPH_BODY_DELAY_MS = 60
     const val INK_MORPH_BODY_MS = 160
     const val INK_SWAP_IN_MS = 280
+    const val INK_SWAP_OUT_MS = 90
+    const val INK_SWAP_QUICK_MS = 210
+    const val INK_SWAP_QUICK_TOUCH_MS = 90
+    const val INK_SWAP_DRAWER_LAG_MS = 40
+    const val INK_SWAP_DRAWER_MS = 240
     /** The ring that leaves the orb once when another session starts waiting. */
     const val INK_ORB_RING_MS = 480
 
     /** 浮墨's brush stroke moving to another tab, and its drawer opening or closing. */
     const val INK_BRUSH_MS = 300
     const val INK_DRAWER_MS = 340
-    const val INK_GROW_MS = 440
-    const val INK_GROW_FROM = 0.94f
-    val INK_GROW_EDGE: Dp = 28.dp
-    val INK_GROW_RIM: Dp = 110.dp
-    /** The whole page growing from a tap in the drawer takes longer: it also slides back to full size meanwhile. */
-    val inkGrowPageEase: Easing = CubicBezierEasing(0.4f, 0f, 0.4f, 1f)
-    const val INK_GROW_PAGE_MS = 760
-    const val INK_GROW_PAGE_FROM = 0.9f
 
     internal fun animationsEnabled(context: Context, durationScale: Float = 1f): Boolean {
         if (durationScale <= 0f) return false
@@ -111,12 +106,6 @@ object Motion {
         val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
         return animationsEnabled(LocalContext.current, scale)
     }
-
-    /** 印版's crisp letterpress easing & slip/pulse timings (demo.html --ease-press). */
-    val plateEasePress: Easing = CubicBezierEasing(0.18f, 0.92f, 0.26f, 1f)
-    const val PLATE_SLIP_OPEN_MS = 440
-    const val PLATE_SLIP_CLOSE_MS = 220
-    const val PLATE_DANGER_PULSE_MS = 1800
 
     /**
      * Small parts over the composer and the snackbar: fade, move [px] into place and take their room. One
@@ -152,9 +141,6 @@ object Motion {
         else -> 5f - 15f * (p - 2 / 3f)
     }
 
-    /** Panels and sheets come up from the bottom edge. */
-    val panelIn: EnterTransition = slideInVertically(enter()) { it }
-    val panelOut: ExitTransition = slideOutVertically(exit()) { it }
 
     // Pages. Back keeps the leaving page on top (NavHost lowers the target on pop), so it slides off to the right.
     val pushIn: EnterTransition = slideInHorizontally(enter()) { it }
@@ -167,10 +153,6 @@ object Motion {
     fun gestureIn(easing: Easing): EnterTransition = slideInHorizontally(tween(t.durM, easing = easing)) { -it / 4 }
     fun gestureOut(easing: Easing): ExitTransition = slideOutHorizontally(tween(t.durM, easing = easing)) { it }
 
-    /** Top-level tabs: [dir] is +1 toward the right-hand tab. */
-    fun tabIn(px: Int, dir: Int): EnterTransition = slideInHorizontally(enter()) { px * dir } + fadeIn(enter())
-    fun tabOut(px: Int, dir: Int): ExitTransition = slideOutHorizontally(exit()) { -px * dir / 2 } + fadeOut(exit())
-
     /** The tool row chevron and the group fold arrow turn like the mockup's transform transition. */
     fun <T> turn(): FiniteAnimationSpec<T> = tween(t.durS, easing = t.easeEmph)
 
@@ -181,13 +163,6 @@ object Motion {
     fun rowIn(i: Int, millis: Float): Float = t.easeEmph.transform(((millis - minOf(i, 12) * 16) / t.durM).coerceIn(0f, 1f))
     val rowsInMillis: Int get() = t.durM + 12 * 16
 
-    /**
-     * The nav bar's indicator keeps pace with the tab swap: the edge on the side of travel leads,
-     * the other follows 70ms later, so it stretches a little and settles without bouncing.
-     */
-    fun <T> navLead(): FiniteAnimationSpec<T> = enter()
-    fun <T> navTrail(): FiniteAnimationSpec<T> = tween(t.durM, delayMillis = 70, easing = t.easeEmph)
-
     /** 浮墨's three home pages do not slide sideways: the new one rises 12dp into place as the old one fades. */
     fun inkTabIn(px: Int): EnterTransition =
         slideInVertically(tween(InkMotion.durM, easing = inkEase)) { px } + fadeIn(tween(InkMotion.durM, easing = inkEase))
@@ -197,32 +172,19 @@ object Motion {
     val inkBarIn: EnterTransition = slideInVertically(enter()) { it * 7 / 5 }
     val inkBarOut: ExitTransition = slideOutVertically(enter()) { it * 7 / 5 }
 
-    /** The nav bar drops 140% of its height away on deeper pages and springs back onto the top-level ones. */
-    val navBarIn: EnterTransition = slideInVertically(tween(t.durL, easing = t.easeSpring)) { it * 7 / 5 }
-    val navBarOut: ExitTransition = slideOutVertically(exit()) { it * 7 / 5 }
-
     private val pressEase = CubicBezierEasing(0.2f, 0.9f, 0.25f, 1f)
-    private val clearPressEase = CubicBezierEasing(0.25f, 1f, 0.5f, 1f)
-    private val clearPressSpring = CubicBezierEasing(0.34f, 1.3f, 0.64f, 1f)
 
     fun linkPress(pressed: Boolean): FiniteAnimationSpec<Float> = tween(if (pressed) 70 else 150, easing = pressEase)
 
-    fun press(style: UiStyle, kind: PressKind, pressed: Boolean, transform: Boolean = false, sweep: Boolean = false): FiniteAnimationSpec<Float> {
-        val row = kind == PressKind.Still
+    fun press(kind: PressKind, pressed: Boolean, transform: Boolean = false): FiniteAnimationSpec<Float> {
         return when {
-            style == UiStyle.Plate -> tween(if (pressed) 110 else if (sweep) 260 else 150, easing = plateEasePress)
             kind == PressKind.DarkIcon -> tween(if (pressed) 70 else 150, easing = pressEase)
-            style == UiStyle.Tile -> tween(if (pressed) { if (row) 60 else 70 } else 160, easing = pressEase)
-            style == UiStyle.Ink -> tween(if (pressed) 80 else 180, easing = if (!pressed && transform) inkGoo else inkEase)
-            else -> if (pressed) tween(if (row) 80 else 100, easing = clearPressEase)
-                else if (transform) tween(280, easing = clearPressSpring)
-                else tween(150, easing = clearPressEase)
+            else -> tween(if (pressed) 80 else 180, easing = if (!pressed && transform) inkGoo else inkEase)
         }
     }
 
     // Loops: one turn of the spinner and one pulse of the pending beacon, both read off [LoopClock].
     const val SPIN_MILLIS = 900
-    const val BEACON_MILLIS = 2400
     /** The scan line crosses the viewfinder in 3.6s each way. */
     val scanLine: InfiniteRepeatableSpec<Float> = infiniteRepeatable(tween(3600, easing = FastOutSlowInEasing), RepeatMode.Reverse)
 }

@@ -33,10 +33,8 @@ object Symbols {
     val CloudOff by lazy { symbol("cloud_off", SymbolPaths.cloudOff) }
     val Computer by lazy { symbol("computer", SymbolPaths.computer) }
     val ContentCopy by lazy { symbol("content_copy", SymbolPaths.contentCopy) }
-    val History by lazy { symbol("history", SymbolPaths.history) }
-    /** history at weight 400, as the rewind button of 清玻 and 贴纸 draws it. */
+    /** history at weight 400, as the rewind button draws it. */
     val HistoryRegular by lazy { symbol("history_regular", SymbolPaths.historyRegular) }
-    val Contrast by lazy { symbol("contrast", SymbolPaths.contrast) }
     val Delete by lazy { symbol("delete", SymbolPaths.delete) }
     val Description by lazy { symbol("description", SymbolPaths.description) }
     val Dns by lazy { symbol("dns", SymbolPaths.dns) }
@@ -56,8 +54,8 @@ object Symbols {
     val KeyboardReturn by lazy { symbol("keyboard_return", SymbolPaths.keyboardReturn) }
     val Mail by lazy { symbol("mail", SymbolPaths.mail) }
     val MoreVert by lazy { symbol("more_vert", SymbolPaths.moreVert) }
+    val Notifications by lazy { symbol("notifications", SymbolPaths.notifications) }
     val OpenInBrowser by lazy { symbol("open_in_browser", SymbolPaths.openInBrowser) }
-    val Palette by lazy { symbol("palette", SymbolPaths.palette) }
     val PhotoCamera by lazy { symbol("photo_camera", SymbolPaths.photoCamera) }
     val PowerSettingsNew by lazy { symbol("power_settings_new", SymbolPaths.powerSettingsNew) }
     val QrCodeScanner by lazy {

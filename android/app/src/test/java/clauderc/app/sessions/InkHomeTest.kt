@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -44,7 +46,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.ChatRoute
 import clauderc.app.ClaudercNavHost
 import clauderc.app.HomeRoute
-import clauderc.app.data.UiStyle
 import clauderc.app.machines.InkHubSheet
 import clauderc.app.machines.InkStatusPanel
 import clauderc.app.machines.PendingEntry
@@ -96,7 +97,7 @@ class InkHomeTest {
     private fun home(tab: InkListTab = InkListTab.Active, state: () -> SessionsUiState) {
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = true) {
                     SessionsScreen(state(), {}, {}, {}, { _, _ -> }, {}, {}, initialInkTab = tab)
                 }
             }
@@ -124,12 +125,47 @@ class InkHomeTest {
         compose.onNodeWithText("50%", useUnmergedTree = true).assertIsDisplayed()
         assertEquals("49% is not worth a word", 1, compose.onAllNodesWithText("%", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        val one = bounds("rowSub:cached").height
-        assertEquals("who waits may take two lines", one * 2, bounds("rowSub:wait").height)
-        // A plain row is 74dp: 12 + 24 + 4 + 22 + 12. The first after the waiting ones stands 12dp off.
-        assertEquals(74f, bounds("activeRow:plain").height.value, 1f)
-        assertEquals(12f, (top("activeRow:cached") - bounds("activeRow:wait").bottom).value, 1f)
-        assertEquals(0f, (top("activeRow:plain") - bounds("activeRow:cached").bottom).value, 1f)
+        // The single waiting row has two outer edges. The other two have a 14dp inner edge each.
+        assertEquals(74f, bounds("sessionCard:wait").height.value, 1f)
+        for (id in listOf("cached", "plain")) assertEquals(76f, bounds("sessionCard:$id").height.value, 1f)
+        assertEquals(20f, (top("sessionCard:cached") - bounds("sessionCard:wait").bottom).value, 1f)
+        assertEquals(4f, (top("sessionCard:plain") - bounds("sessionCard:cached").bottom).value, 1f)
+    }
+
+    @Test fun theDirectoryLeadsTheNameAndTheStateEndsTheSecondLine() {
+        val long = "要不要把 internal/protocol 下面的样例全部重新生成一遍，并且顺手把旧的那几份删掉？这会动到两端的测试"
+        val name = "把整个中转服务器的重连逻辑重写一遍再补上测试并整理文档"
+        home {
+            ui(
+                live("long", name, SessionState.Pending, percent = 90, detail = long, dir = "a-very-long-directory-name-that-never-fits-on-a-phone"),
+                live("draft", "短名", detail = long, dir = "notes").cached(40),
+            ).copy(drafts = mapOf("draft" to long))
+        }
+        fun part(id: String, tag: String) = compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag("sessionRow:$id")), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        for (id in listOf("long", "draft")) {
+            val dir = part(id, "rowDir")
+            val title = part(id, "rowName")
+            val state = part(id, "rowState")
+            val card = bounds("sessionCard:$id")
+            assertTrue("$id: the directory first", dir.right < title.left && dir.width > 20.dp)
+            assertTrue("$id: on the name's line", dir.top >= title.top && dir.bottom <= title.bottom + 1.dp)
+            assertEquals("$id: the state at the end", card.right.value - 14f, state.right.value, 1f)
+            assertEquals("$id: two lines", 74f, card.height.value, 1f)
+        }
+        assertTrue("the name keeps most of the line: ${part("long", "rowName").width}", part("long", "rowName").width >= 96.dp)
+        val word = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNode(hasTestTag("rowState") and hasAnyAncestor(hasTestTag("sessionRow:long")), useUnmergedTree = true)
+            .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(word)
+        assertEquals("待确认", word.single().layoutInput.text.text)
+        assertTrue("the state is whole", !word.single().isLineEllipsized(0) && word.single().getLineRight(0) <= word.single().size.width + 1f)
+        compose.onNodeWithText("90%", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("草稿：", substring = true, useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun theAllPageLeavesTheDirectoryToItsHeading() {
+        home(InkListTab.All) { ui(live("a", "甲", dir = "one"), live("b", "乙", dir = "one")) }
+        compose.onAllNodes(hasTestTag("rowDir") and hasText("one"), useUnmergedTree = true).assertCountEquals(0)
+        assertEquals(4f, (top("sessionCard:b") - bounds("sessionCard:a").bottom).value, 1f)
     }
 
     @Test fun shortOfRoomTheTimeGoesFirstAndThenTheNameIsCut() {
@@ -216,7 +252,9 @@ class InkHomeTest {
         }
         val count = bounds("dirCount:/Users/me/github/$dir")
         compose.onNodeWithText("1 个等你", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("2 个", useUnmergedTree = true).assertIsDisplayed()
+        val hidden = bounds("dirCount:/Users/me/github/notes")
+        assertEquals("the hidden total keeps its position", count.right, hidden.right)
+        assertTrue(hidden.width > 0.dp)
         assertTrue("the count is whole: $count", count.right <= 360.dp && count.width > 50.dp)
         val name = compose.onNodeWithText(dir, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val branch = compose.onNodeWithText("feature/", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -248,6 +286,19 @@ class InkHomeTest {
         assertEquals(emptyList<Session>(), searchSessions(found, "zzz", dir))
     }
 
+    /** Like the list itself: a chat of a machine that is away would only load for ever. */
+    @Test fun aHitOfAnOfflineMachineDoesNotOpen() {
+        var online by mutableStateOf(false)
+        val opened = mutableListOf<String>()
+        compose.setContent { ClaudercTheme(darkTheme = true) { SearchHits(found, emptyList(), "周报", online, { opened += it.id }) } }
+        compose.onNodeWithTag("searchHit:s3").performClick()
+        assertEquals(emptyList<String>(), opened)
+        online = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("searchHit:s3").performClick()
+        assertEquals(listOf("s3"), opened)
+    }
+
     @Test fun theDrawerTurnsIntoTheSearchAndBackGoesStepByStep() {
         var open by mutableStateOf(true)
         val opened = mutableListOf<String>()
@@ -263,9 +314,9 @@ class InkHomeTest {
         fun back() { compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
         compose.setContent {
             view = androidx.compose.ui.platform.LocalView.current
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 InkPushDrawerHost(
-                    open, machine("m-1", "工作室 Mac mini"), dirs, 20, null, { _, _ -> }, {}, { open = false },
+                    open, machine("m-1", "工作室 Mac mini"), dirs, 20, null, {}, {}, { open = false },
                     sessions = found, onOpenSession = { opened += it.id },
                 ) { Box(Modifier.fillMaxSize().background(Color.Red)) }
             }
@@ -327,7 +378,7 @@ class InkHomeTest {
         assertEquals("from nobody to somebody it only fades in", 0, count.number.roll)
 
         var waiting by mutableIntStateOf(0)
-        compose.setContent { ClaudercTheme(darkTheme = true, style = UiStyle.Ink) { InkOrb(waiting) {} } }
+        compose.setContent { ClaudercTheme(darkTheme = true) { InkOrb(waiting) {} } }
         compose.onNodeWithContentDescription("换目标机").assertIsDisplayed()
         compose.mainClock.autoAdvance = false
         for (n in listOf(2, 3, 1, 0)) {
@@ -354,7 +405,7 @@ class InkHomeTest {
         val picked = mutableListOf<String>()
         var shown by mutableStateOf(true)
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 if (shown) InkHubSheet(pending, machines, "m-1", { shown = false }, {}, { picked += it.id }, {})
             }
         }
@@ -378,7 +429,7 @@ class InkHomeTest {
     @Test fun thePillPanelIsAboutTheCurrentMachineOnly() {
         val usage = UsageResponse(true, UsageWindow(37.0), UsageWindow(64.0), account = Account("u", "me@example.com", "Max 5x"))
         var m by mutableStateOf(machines[0])
-        compose.setContent { ClaudercTheme(darkTheme = true, style = UiStyle.Ink) { InkStatusPanel(m, usage, 2, null, {}, onManageProfiles = {}) } }
+        compose.setContent { ClaudercTheme(darkTheme = true) { InkStatusPanel(m, usage, 2, null, {}, onManageProfiles = {}) } }
         compose.onNodeWithText("37%").assertIsDisplayed()
         compose.onNodeWithText("me@example.com").assertIsDisplayed()
         compose.onNodeWithText("每周重置时预热").assertIsDisplayed()
@@ -396,7 +447,7 @@ class InkHomeTest {
     /** Home with its panel open and a chat page that reports its edge, on the app's own page transitions. */
     private fun panelOverPages() {
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 CompositionLocalProvider(LocalPushEdge provides androidx.compose.runtime.remember { PushEdge() }) {
                     nav = rememberNavController()
                     var hub by androidx.compose.runtime.remember { mutableStateOf(true) }

@@ -31,7 +31,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -48,7 +47,6 @@ import clauderc.app.ChatRoute
 import clauderc.app.ClaudercNavHost
 import clauderc.app.TermRoute
 import clauderc.app.data.Fleet
-import clauderc.app.data.UiStyle
 import clauderc.app.navigateFrom
 import clauderc.app.protocol.CacheTtl
 import clauderc.app.protocol.ChatKeepAliveRequest
@@ -58,12 +56,10 @@ import clauderc.app.protocol.ErrorCode
 import clauderc.app.protocol.KeepAlive
 import clauderc.app.protocol.KeepAliveAttempt
 import clauderc.app.protocol.KeepAliveMode
-import clauderc.app.protocol.KeepAliveSkip
 import clauderc.app.protocol.MachinesListResponse
 import clauderc.app.protocol.Method
 import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionCache
-import clauderc.app.protocol.SessionContext
 import clauderc.app.protocol.SessionList
 import clauderc.app.protocol.SessionState
 import clauderc.app.sessions.InkListTab
@@ -131,7 +127,7 @@ class KeepAliveScreenTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { nowMillis }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                ClaudercTheme(darkTheme = false) {
                     if (!showChat) {
                         SessionsScreen(
                             state = SessionsUiState(machine("m-1", "Mac mini"), groupSessions(list, emptyMap())),
@@ -194,7 +190,7 @@ class KeepAliveScreenTest {
 
     @Test fun chatWithoutCacheHidesTopBarButton() {
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+            ClaudercTheme(darkTheme = false) {
                 ChatScreen(
                     state = ChatUiState(session = session("s-none", "无缓存", SessionState.Idle, "default"), loading = false, cache = null),
                     actions = ChatActions(),
@@ -208,7 +204,7 @@ class KeepAliveScreenTest {
         val now = Instant.parse("2026-12-08T10:00:00Z")
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+                ClaudercTheme(darkTheme = false) {
                     ChatScreen(
                         state = ChatUiState(
                             session = session("s-5m", "退避说明", SessionState.Idle, "default"),
@@ -233,7 +229,7 @@ class KeepAliveScreenTest {
 
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                ClaudercTheme(darkTheme = false) {
                     ChatScreen(
                         state = ChatUiState(
                             session = session("s-1h", "工具视图重写", SessionState.Idle, "default"),
@@ -306,7 +302,7 @@ class KeepAliveScreenTest {
         var cache by mutableStateOf(SessionCache(now.plusSeconds(46 * 60), CacheTtl.OneHour))
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+                ClaudercTheme(darkTheme = false) {
                     ChatScreen(
                         state = ChatUiState(
                             session = session("s-1h", "工具视图重写", SessionState.Idle, "default"),
@@ -344,7 +340,7 @@ class KeepAliveScreenTest {
                 LocalLifecycleOwner provides owner,
                 LocalCacheNow provides { nowMillis },
             ) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                ClaudercTheme(darkTheme = false) {
                     ChatScreen(
                         state = ChatUiState(
                             session = session("s-lc", "生命周期", SessionState.Idle, "default"),
@@ -387,7 +383,7 @@ class KeepAliveScreenTest {
         var cache by mutableStateOf(SessionCache(now.plusSeconds(46 * 60), CacheTtl.OneHour))
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                ClaudercTheme(darkTheme = false) {
                     ChatScreen(
                         state = ChatUiState(
                             session = session("s-1h", "工具视图重写", SessionState.Idle, "default"),
@@ -428,7 +424,7 @@ class KeepAliveScreenTest {
     @Test fun inkChatControlPanelTitleMatchesSheetHead() {
         var headline = 0.sp
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 headline = Clauderc.fontSizes.headline
                 ChatScreen(
                     state = ChatUiState(
@@ -447,120 +443,6 @@ class KeepAliveScreenTest {
         val layout = textLayout(compose.onNode(hasText("工具视图重写") and hasAnyAncestor(hasTestTag("inkChatCtlPanel")), useUnmergedTree = true))
         assertEquals(headline, layout.layoutInput.style.fontSize)
         assertEquals(FontWeight.SemiBold, layout.layoutInput.style.fontWeight)
-    }
-
-    @Test fun plateExpiredBarCountdownFillsSolidOnlyWhenWarning() {
-        val now = Instant.parse("2026-12-08T10:00:00Z")
-        var cache by mutableStateOf(SessionCache(now.minusSeconds(60), CacheTtl.OneHour))
-        var fg = Color.Unspecified
-        var bg = Color.Unspecified
-        compose.setContent {
-            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                    fg = Clauderc.colors.fg
-                    bg = Clauderc.colors.bg
-                    ChatScreen(
-                        state = ChatUiState(
-                            session = session("s-plate", "印版测试", SessionState.Idle, "default"),
-                            loading = false,
-                            cache = cache,
-                        ),
-                        actions = ChatActions(),
-                    )
-                }
-            }
-        }
-
-        fun centerPixel(): Color {
-            compose.waitForIdle()
-            val px = compose.onNodeWithTag("chatCacheButton").captureToImage().toPixelMap()
-            return px[px.width / 2, px.height / 2]
-        }
-
-        // Expired with keep-alive off -> warn is true -> solid ink square fills the center.
-        assertEquals("expired warn fills solid ink", fg, centerPixel())
-
-        // Expired with keep-alive on and last skipped -> warn is true -> still solid ink.
-        compose.runOnUiThread {
-            cache = SessionCache(
-                now.minusSeconds(60),
-                CacheTtl.OneHour,
-                keepAlive = KeepAlive(KeepAliveMode.Always, 5, last = KeepAliveAttempt(now.minusSeconds(120), KeepAliveSkip.Input)),
-            )
-        }
-        assertEquals("expired skipped warn fills solid ink", fg, centerPixel())
-
-        // Expired with keep-alive on and no skip -> warn is false -> hollow dashed square.
-        compose.runOnUiThread {
-            cache = SessionCache(
-                now.minusSeconds(60),
-                CacheTtl.OneHour,
-                keepAlive = KeepAlive(KeepAliveMode.Always, 5, last = KeepAliveAttempt(now.minusSeconds(120))),
-            )
-        }
-        assertEquals("expired keep-alive ok stays hollow", bg, centerPixel())
-    }
-
-    @Test fun sessionRowWithoutCountdownPlacesContextAndTimeOnSecondLine() {
-        val list = SessionList(
-            sessions = listOf(
-                session("s-plain", "无倒计时会话", SessionState.Idle, "default", minutesAgo = 5, context = SessionContext(370_000, 1_000_000)),
-            ),
-            profiles = sampleProfiles,
-        )
-        var style by mutableStateOf(UiStyle.Tile)
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                SessionsScreen(
-                    state = SessionsUiState(machine("m-1", "工作室 Mac mini"), groupSessions(list, emptyMap())),
-                    onRefresh = {}, onOpenChat = {}, onCreate = {}, onRename = { _, _ -> }, onStop = {}, onRemove = {},
-                    initialInkTab = InkListTab.All,
-                )
-            }
-        }
-        for (look in UiStyle.entries - UiStyle.Ink) {
-            compose.runOnUiThread { style = look }
-            compose.waitForIdle()
-            val title = compose.onNodeWithText("无倒计时会话", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val state = compose.onNodeWithText("空闲", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val meta = compose.onNode(hasText("上下文 37% · ", substring = true), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertTrue("$look: meta sits below title (${meta.top} vs ${title.bottom})", meta.top >= title.bottom)
-            assertTrue(
-                "$look: meta aligns with state line (${meta.center.y} vs ${state.center.y} / ${title.center.y})",
-                abs(meta.center.y - state.center.y) < abs(meta.center.y - title.center.y),
-            )
-            assertTrue("$look: meta sits right of state (${meta.left} vs ${state.right})", meta.left >= state.right)
-        }
-    }
-
-    @Test fun tileAndClearTopBarSubtitleKeepsTwelveDpSpacingWithCountdown() {
-        val now = Instant.parse("2026-12-08T10:00:00Z")
-        var style by mutableStateOf(UiStyle.Tile)
-        compose.setContent {
-            CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = false, style = style) {
-                    ChatScreen(
-                        state = ChatUiState(
-                            session = session("s-bar", "顶栏间距", SessionState.Idle, "default", context = SessionContext(420_000, 1_000_000)),
-                            loading = false,
-                            model = "claude-opus-5-5",
-                            permissionMode = "default",
-                            cache = SessionCache(now.plusSeconds(46 * 60), CacheTtl.OneHour),
-                        ),
-                        actions = ChatActions(),
-                    )
-                }
-            }
-        }
-        val expectedPx = with(compose.density) { 12.dp.toPx() }
-        for (look in listOf(UiStyle.Tile, UiStyle.Clear)) {
-            compose.runOnUiThread { style = look }
-            compose.waitForIdle()
-            val mode = compose.onNodeWithTag("chatModeButton", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val ctx = compose.onNodeWithText("上下文 42%", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val gap = ctx.left - mode.right
-            assertTrue("$look: expected ~12dp (${expectedPx}px) gap, got ${gap}px", abs(gap - expectedPx) <= 2f)
-        }
     }
 
     @Test fun stoppingFromSessionsHidesChatTopBarCountdownUntilStopFinishes() {
@@ -588,7 +470,7 @@ class KeepAliveScreenTest {
             compose.setContent {
                 val state by chatVm.state.collectAsState()
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                    ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                    ClaudercTheme(darkTheme = false) {
                         ChatScreen(state = state, actions = ChatActions())
                     }
                 }
@@ -628,7 +510,7 @@ class KeepAliveScreenTest {
             var createdVm: ChatViewModel? = null
             compose.setContent {
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                    ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                    ClaudercTheme(darkTheme = false) {
                         val nav = rememberNavController()
                         AppNoticeHost(nav, remember { notices.receiveAsFlow() }) {
                             ClaudercNavHost(nav, startDestination = ChatRoute("m-1", "s-need")) {
@@ -673,7 +555,9 @@ class KeepAliveScreenTest {
             compose.waitForIdle()
 
             // Immediately navigate to terminal so ChatRoute stays paused on the back stack.
-            compose.onNodeWithContentDescription("打开终端").performClick()
+            compose.onNodeWithTag("inkChatCtlPill").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("打开终端视图").performClick()
             compose.waitForIdle()
             compose.onNodeWithText("终端页").assertIsDisplayed()
 
@@ -713,7 +597,7 @@ class KeepAliveScreenTest {
             compose.setContent {
                 val state by vm.state.collectAsState()
                 CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                    ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                    ClaudercTheme(darkTheme = false) {
                         ChatScreen(
                             state = state,
                             actions = ChatActions(onKeepAlive = vm::setKeepAlive, onStepKeepAliveLead = vm::stepKeepAliveLead),
@@ -749,7 +633,7 @@ class KeepAliveScreenTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { base + compose.mainClock.currentTime }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                ClaudercTheme(darkTheme = false) {
                     ChatScreen(
                         state = ChatUiState(
                             session = session("s-exact", "整分倒计时", SessionState.Idle, "default"),
@@ -806,7 +690,7 @@ class KeepAliveScreenTest {
         var cache by mutableStateOf(workingCache)
         compose.setContent {
             CompositionLocalProvider(LocalCacheNow provides { now.toEpochMilli() }) {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
+                ClaudercTheme(darkTheme = false) {
                     if (!showChat) {
                         SessionsScreen(
                             state = SessionsUiState(machine("m-1", "Mac mini"), groupSessions(list, emptyMap())),
@@ -881,8 +765,6 @@ class KeepAliveScreenTest {
         val now = Instant.parse("2026-12-08T10:00:00Z")
         val clock = CacheClock(now.toEpochMilli(), now.toEpochMilli())
         val cache = SessionCache(now.plusSeconds(60 * 60), CacheTtl.OneHour)
-        var style by mutableStateOf(UiStyle.Ink)
-        var dark by mutableStateOf(true)
         var working by mutableStateOf(true)
         var version by mutableStateOf(0)
         var fg = Color.Unspecified
@@ -891,7 +773,7 @@ class KeepAliveScreenTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(scale)) {
                 key(version) {
-                    ClaudercTheme(darkTheme = dark, style = style) {
+                    ClaudercTheme(darkTheme = true) {
                         fg = Clauderc.colors.fg
                         CacheBarButton(cache = cache, clock = clock, onClick = {}, working = working)
                     }
@@ -950,26 +832,6 @@ class KeepAliveScreenTest {
             val staticFirst = shot()
             compose.mainClock.advanceTimeBy(400)
             assertTrue("reduced motion should not animate the working ring", staticFirst.sameAs(shot()))
-
-            // Non-Ink styles do not draw the spinning arc even with animations on.
-            Settings.Global.putFloat(resolver, setting, 1f)
-            compose.runOnUiThread {
-                style = UiStyle.Tile
-                dark = false
-                working = true
-                version++
-            }
-            compose.mainClock.autoAdvance = true
-            compose.waitForIdle()
-            compose.mainClock.autoAdvance = false
-            val tileFirst = shot()
-            compose.mainClock.advanceTimeBy(400)
-            val tileSecond = shot()
-            assertEquals(120, tileFirst.width)
-            assertTrue(
-                "Tile working ring should stay static (${tileFirst.width}x${tileFirst.height} vs ${tileSecond.width}x${tileSecond.height})",
-                tileFirst.sameAs(tileSecond),
-            )
         } finally {
             Settings.Global.putFloat(resolver, setting, previous)
         }
@@ -982,8 +844,6 @@ class KeepAliveScreenTest {
         val now = Instant.parse("2026-12-08T10:00:00Z")
         val clock = CacheClock(now.toEpochMilli(), now.toEpochMilli())
         val cache = SessionCache(now.plusSeconds(60 * 60), CacheTtl.OneHour, keepAlive = KeepAlive(KeepAliveMode.Always, 5))
-        var style by mutableStateOf(UiStyle.Ink)
-        var dark by mutableStateOf(true)
         var working by mutableStateOf(true)
         var version by mutableStateOf(0)
         var fg = Color.Unspecified
@@ -992,7 +852,7 @@ class KeepAliveScreenTest {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(scale)) {
                 key(version) {
-                    ClaudercTheme(darkTheme = dark, style = style) {
+                    ClaudercTheme(darkTheme = true) {
                         fg = Clauderc.colors.fg
                         CacheBarButton(cache = cache, clock = clock, onClick = {}, working = working)
                     }
@@ -1065,19 +925,6 @@ class KeepAliveScreenTest {
             compose.mainClock.advanceTimeByFrame()
             compose.mainClock.advanceTimeBy(100)
             assertTrue("reduced motion should keep the arrowhead at 12 o'clock", gap(arrowAt(), 0.0) < 8.0)
-
-            // Other styles do not spin, so the arrowhead stays at 12 o'clock.
-            Settings.Global.putFloat(resolver, setting, 1f)
-            compose.runOnUiThread {
-                style = UiStyle.Tile
-                dark = false
-                version++
-            }
-            compose.mainClock.autoAdvance = true
-            compose.waitForIdle()
-            compose.mainClock.autoAdvance = false
-            compose.mainClock.advanceTimeBy(600)
-            assertTrue("Tile working ring should keep the arrowhead at 12 o'clock", gap(arrowAt(), 0.0) < 8.0)
         } finally {
             Settings.Global.putFloat(resolver, setting, previous)
         }

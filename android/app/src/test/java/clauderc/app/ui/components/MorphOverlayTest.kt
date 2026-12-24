@@ -35,7 +35,6 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.ClaudercTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,44 +53,32 @@ class MorphOverlayTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w390dp-h844dp")
-    fun allSheetStylesKeepTheirPanelsAboveTheKeyboard() {
-        var style by mutableStateOf(UiStyle.Ink)
+    fun sheetsKeepTheirPanelAboveTheKeyboard() {
         lateinit var dialogView: View
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                androidx.compose.runtime.key(style) {
-                    ClaudercSheet(onDismiss = {}, fromTop = true) {
-                        val view = LocalView.current
-                        SideEffect { dialogView = view }
-                        Box(Modifier.size(width = 250.dp, height = 670.dp))
-                    }
+            ClaudercTheme(darkTheme = false) {
+                ClaudercSheet(onDismiss = {}, fromTop = true) {
+                    val view = LocalView.current
+                    SideEffect { dialogView = view }
+                    Box(Modifier.size(width = 250.dp, height = 670.dp))
                 }
             }
         }
 
-        for (look in UiStyle.entries) {
-            compose.runOnUiThread { style = look }
-            compose.waitForIdle()
-            val (panelTag, scrimTag) = when (look) {
-                UiStyle.Ink -> "morphPanel" to "morphScrim"
-                UiStyle.Tile -> "tileSheet" to "tileScrim"
-                UiStyle.Clear -> "clearDrop" to "clearScrim"
-                UiStyle.Plate -> "plateSlip" to "plateScrim"
-            }
-            val panel = compose.onNodeWithTag(panelTag)
-            val scrim = compose.onNodeWithTag(scrimTag).fetchSemanticsNode().boundsInRoot
-            val keyboard = (scrim.height * 0.6f).toInt()
-            val keyboardTop = scrim.bottom - keyboard
-            assertTrue(panel.fetchSemanticsNode().boundsInRoot.bottom > keyboardTop)
-            compose.runOnUiThread {
-                val type = WindowInsetsCompat.Type.ime()
-                ViewCompat.dispatchApplyWindowInsets(dialogView, WindowInsetsCompat.Builder()
-                    .setInsets(type, Insets.of(0, 0, 0, keyboard)).setVisible(type, true).build())
-            }
-            panel.assertIsDisplayed()
-            val after = panel.fetchSemanticsNode().boundsInRoot
-            assertTrue("$look panel bottom ${after.bottom} must be above keyboard $keyboardTop", after.bottom <= keyboardTop + 1f)
+        compose.waitForIdle()
+        val panel = compose.onNodeWithTag("morphPanel")
+        val scrim = compose.onNodeWithTag("morphScrim").fetchSemanticsNode().boundsInRoot
+        val keyboard = (scrim.height * 0.6f).toInt()
+        val keyboardTop = scrim.bottom - keyboard
+        assertTrue(panel.fetchSemanticsNode().boundsInRoot.bottom > keyboardTop)
+        compose.runOnUiThread {
+            val type = WindowInsetsCompat.Type.ime()
+            ViewCompat.dispatchApplyWindowInsets(dialogView, WindowInsetsCompat.Builder()
+                .setInsets(type, Insets.of(0, 0, 0, keyboard)).setVisible(type, true).build())
         }
+        panel.assertIsDisplayed()
+        val after = panel.fetchSemanticsNode().boundsInRoot
+        assertTrue("panel bottom ${after.bottom} must be above keyboard $keyboardTop", after.bottom <= keyboardTop + 1f)
     }
 
     @Test fun morphCapturesAnchorExpandsAndClosesWithFollowUp() {
@@ -99,7 +86,7 @@ class MorphOverlayTest {
         var captured: Rect? = null
         var followed = false
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 val anchor = rememberAnchorBox()
                 Box(Modifier.fillMaxSize()) {
                     Box(
@@ -145,7 +132,7 @@ class MorphOverlayTest {
         var open by mutableStateOf(true)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 if (open) {
                     MorphOverlay(onDismiss = { open = false }) {
                         val close = LocalMorphClose.current
@@ -174,7 +161,7 @@ class MorphOverlayTest {
         var showSheet by mutableStateOf(true)
         var showDialog by mutableStateOf(false)
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 if (showSheet) {
                     ClaudercSheet(onDismiss = { showSheet = false }, fromTop = true) {
                         SheetHead("浮墨顶落浮层")
@@ -205,7 +192,7 @@ class MorphOverlayTest {
         var outer by mutableStateOf(true)
         var inner by mutableStateOf(false)
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 if (outer) {
                     MorphOverlay(onDismiss = { outer = false }, tag = "outerMorph") {
                         Text("提交详情")
@@ -239,7 +226,7 @@ class MorphOverlayTest {
         var loaded by mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 MorphOverlay(onDismiss = {}, tag = "asyncMorph") {
                     if (!loaded) {
                         Box(Modifier.size(width = 200.dp, height = 60.dp)) { Text("加载中") }

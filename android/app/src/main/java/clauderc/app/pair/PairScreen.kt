@@ -4,15 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,11 +16,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,11 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -82,73 +69,6 @@ import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import kotlinx.coroutines.delay
 
 /** The scan page from the mockup: black, a 240dp viewfinder, and a sheet for every failure. */
-@Composable
-fun PairScreen(
-    state: PairUiState,
-    onScanned: (String) -> Unit,
-    onRescan: () -> Unit,
-    onBack: () -> Unit = {},
-    scanner: @Composable (Modifier, (String) -> Unit) -> Unit = { m, cb -> QrScanner(m, cb) },
-) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    // The camera opens once the page has slid in: opening it during the slide made the page stutter.
-    var cameraReady by remember { mutableStateOf(false) }
-    val cameraDelay = Motion.base.durM.toLong()
-    LaunchedEffect(Unit) {
-        delay(cameraDelay)
-        cameraReady = true
-    }
-    Box(Modifier.fillMaxSize().background(c.camera)) {
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().padding(start = sp.page, end = sp.page, top = sp.sp8, bottom = sp.sp6),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                "扫描配对二维码",
-                modifier = Modifier.padding(top = sp.sp4),
-                color = c.onCamera,
-                fontSize = Clauderc.fontSizes.headline,
-                fontWeight = FontWeight.Light,
-                letterSpacing = (-0.01).em,
-            )
-            Viewfinder(Modifier.padding(top = sp.sp6 + sp.sp6), scanning = state is PairUiState.Scanning) { m ->
-                if (cameraReady && (state is PairUiState.Scanning || state is PairUiState.Pairing)) scanner(m, onScanned)
-            }
-            Row(
-                Modifier.padding(top = sp.sp6 + sp.sp6).alpha(0.5f),
-                horizontalArrangement = Arrangement.spacedBy(sp.sp2),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                when (state) {
-                    PairUiState.Pairing, PairUiState.Paired, is PairUiState.Known -> {
-                        Spinner(size = 12.dp, color = c.onCamera)
-                        Text("正在配对", color = c.onCamera, fontSize = Clauderc.fontSizes.caption)
-                    }
-                    PairUiState.Scanning -> Text("二维码 5 分钟内有效，只能用一次", color = c.onCamera, fontSize = Clauderc.fontSizes.caption)
-                    else -> Unit
-                }
-            }
-        }
-        SymbolButton(
-            Symbols.ArrowBack,
-            "返回",
-            onClick = onBack,
-            modifier = Modifier.statusBarsPadding().padding(start = sp.sp1, top = sp.sp1),
-            tint = c.onCamera,
-            darkPressAlpha = 0.22f,
-        )
-        AnimatedVisibility(
-            visible = state.failed,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = Motion.panelIn,
-            exit = Motion.panelOut,
-        ) {
-            FailureSheet(state, onRescan)
-        }
-    }
-}
-
 /**
  * 浮墨's morphing floating QR scanner card (demo.html `A.openPair` for Ink):
  * blooms directly out of the tapped scan orb / settings row and hosts the real ZXing camera viewfinder
@@ -205,7 +125,7 @@ fun PairMorphPanel(
                     .background(c.camera),
                 contentAlignment = Alignment.Center,
             ) {
-                Viewfinder(Modifier, scanning = state is PairUiState.Scanning, boxSize = 220.dp) { m ->
+                Viewfinder(Modifier, scanning = state is PairUiState.Scanning) { m ->
                     if (cameraReady && (state is PairUiState.Scanning || state is PairUiState.Pairing)) {
                         scanner(m) { if (!closing()) onScanned(it) }
                     }
@@ -277,49 +197,17 @@ private fun failureCopy(state: PairUiState): Pair<String, List<String>> = when (
     else -> "" to emptyList()
 }
 
-@Composable
-private fun FailureSheet(state: PairUiState, onRescan: () -> Unit) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val (title, body) = failureCopy(state)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = Clauderc.radii.lg, topEnd = Clauderc.radii.lg))
-            .background(c.sheet)
-            .navigationBarsPadding()
-            .padding(sp.page),
-        verticalArrangement = Arrangement.spacedBy(sp.sp3),
-    ) {
-        Text(title, color = c.fg, fontSize = Clauderc.fontSizes.headline)
-        Text(
-            failureBody(body),
-            color = c.fg2,
-            fontSize = Clauderc.fontSizes.label,
-            lineHeight = 1.65.em,
-        )
-        PillButton(
-            "重新扫描",
-            onClick = onRescan,
-            style = PillStyle.Ink,
-            modifier = Modifier.fillMaxWidth().padding(top = sp.sp3),
-        )
-    }
-}
-
 /** .vf: four 28dp corner brackets and a scan line moving down 220dp and back, 3.6s each way. */
 @Composable
 private fun Viewfinder(
     modifier: Modifier,
     scanning: Boolean,
-    boxSize: androidx.compose.ui.unit.Dp = 240.dp,
     preview: @Composable (Modifier) -> Unit,
 ) {
     val c = Clauderc.colors
     val t = rememberInfiniteTransition(label = "scan")
-    val travel = (boxSize.value - 20f).coerceAtLeast(120f)
-    val y by t.animateFloat(0f, travel, Motion.scanLine, label = "y")
-    Box(modifier.size(boxSize).testTag("viewfinder")) {
+    val y by t.animateFloat(0f, 200f, Motion.scanLine, label = "y")
+    Box(modifier.size(220.dp).testTag("viewfinder")) {
         preview(Modifier.fillMaxSize().padding(6.dp).clip(RoundedCornerShape(10.dp)))
         Canvas(Modifier.fillMaxSize()) {
             val arm = 28.dp.toPx()

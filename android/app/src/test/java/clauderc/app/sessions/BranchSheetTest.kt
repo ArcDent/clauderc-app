@@ -206,8 +206,9 @@ class BranchSheetTest {
     @Test fun titleShowsTheBranchAndTheSheetNarrowsTheRows() {
         show()
         // clauderc-app's own sessions are all on dev, so its rows name no branch; relay-svc's are on two.
-        assertTrue(!has("dev · "))
-        assertTrue(has("fix-reconnect · 工作中") && has("main · 待确认"))
+        fun row(branch: String, state: String) = hasText(branch, substring = true) and hasText(state)
+        assertTrue(listOf("工作中", "空闲", "待确认", "已停止").none { has(row("dev", it)) })
+        assertTrue(has(row("fix-reconnect", "工作中")) && has(row("main", "待确认")))
 
         compose.onNode(branchButton("dev")).performClick()
         compose.onNodeWithText("clauderc-app 的分支").assertIsDisplayed()

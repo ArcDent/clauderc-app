@@ -9,21 +9,31 @@ import clauderc.app.protocol.MachinesListResponse
 import clauderc.app.protocol.Method
 import clauderc.app.protocol.ProtocolJson
 import clauderc.app.protocol.SessionList
+import clauderc.app.protocol.SessionsSubscribeRequest
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Machines and their session lists, shared by every screen. While connected it
  * keeps a sessions.subscribe open on each online machine, so the machine list
  * can show counts and the nav bar can mark pending sessions.
+ *
+ * With [background] it asks to hear only of sessions that start or stop waiting for the user, and since
+ * nobody is there to pull the list down, it keeps trying when the machines or one of them did not answer.
  */
-class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
+class Fleet(private val relay: Relay, private val scope: CoroutineScope, private val background: Boolean = false) {
     private val _machines = MutableStateFlow<List<Machine>?>(null)
     /** Null until the first machines.list answer arrives. */
     val machines: StateFlow<List<Machine>?> = _machines.asStateFlow()
@@ -41,6 +51,13 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
 
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val lock = Any()
+    private val loading = Mutex()
+
+    /** For a background fleet: the next try at a machine list that failed. Guarded by [lock]. */
+    private var retry: Job? = null
+
+    /** For a background fleet: by machine, that its sessions are to be asked for (again). Guarded by [lock]. */
+    private val asked = HashMap<String, Channel<Unit>>()
 
     /** Highest SessionList.rev applied per machine; reset when a machine reconnects. Guarded by [lock]. */
     private val sessionRevs = HashMap<String, Long>()
@@ -55,7 +72,7 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
     init {
         // A relay (re)connected, one was added or removed, or the user tapped retry: list the machines again.
         // The collector runs loadMachines one at a time.
-        scope.launch { merge(relay.changes, reloads).collect { loadMachines() } }
+        scope.launch { merge(relay.changes, reloads).collect { reload() } }
         scope.launch { relay.events.collect(::onEvent) }
     }
 
@@ -64,7 +81,20 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
         reloads.tryEmit(Unit)
     }
 
-    private suspend fun loadMachines() {
+    /** Reads the machines and then subscribes to each that is online; false when a relay did not answer. One at a time. */
+    suspend fun reload(): Boolean {
+        val ok = loading.withLock { loadMachines() }
+        if (background) synchronized(lock) {
+            retry?.cancel()
+            retry = if (ok) null else scope.launch {
+                delay(RETRY_MILLIS)
+                retryMachines()
+            }
+        }
+        return ok
+    }
+
+    private suspend fun loadMachines(): Boolean {
         _machinesFailed.value = false
         synchronized(lock) { arrived = mutableListOf() }
         val list = runCatching {
@@ -75,7 +105,7 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
             arrived = null
             if (list == null) {
                 if (_machines.value == null) _machinesFailed.value = true
-                return
+                return false
             }
             _machinesFailed.value = false
             val prevById = _machines.value.orEmpty().associateBy { it.id }
@@ -87,7 +117,25 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
             _sessions.update { cur -> cur.filterKeys { it in known } }
             merged
         }
-        machines.filter { it.online }.forEach { m -> scope.launch { refresh(m.id) } }
+        machines.filter { it.online }.forEach(::subscribe)
+        return !relay.missed
+    }
+
+    private fun subscribe(m: Machine) {
+        if (!background) {
+            scope.launch { refresh(m.id) }
+            return
+        }
+        synchronized(lock) {
+            asked.getOrPut(m.id) { Channel<Unit>(Channel.CONFLATED).also { scope.launch { keepSubscribed(m.id, it) } } }
+        }.trySend(Unit)
+    }
+
+    /** One request at a time, never given up halfway: the answer has what is not sent again. Asked meanwhile, it asks once more. */
+    private suspend fun keepSubscribed(machineId: String, asked: Channel<Unit>) {
+        for (ask in asked) while (!refresh(machineId) && machine(machineId)?.online == true) {
+            withTimeoutOrNull(RETRY_MILLIS) { asked.receive() }
+        }
     }
 
     private fun resetSessionRevLocked(m: Machine, prev: Machine?) {
@@ -110,7 +158,7 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
                     resetSessionRevLocked(m, prev)
                 }
                 // A machine that comes back lost its subscriptions together with its connection.
-                if (m.online) scope.launch { refresh(m.id) }
+                if (m.online) subscribe(m)
             }
             Method.SESSIONS_CHANGED -> {
                 val machine = env.machine ?: return
@@ -123,7 +171,7 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
     /** Subscribes (again) and replaces the cached list; false when the request failed. */
     suspend fun refresh(machineId: String): Boolean {
         val list = runCatching {
-            relay.call(Method.SESSIONS_SUBSCRIBE, machineId, Empty(), Empty.serializer(), SessionList.serializer())
+            relay.call(Method.SESSIONS_SUBSCRIBE, machineId, SessionsSubscribeRequest(background.takeIf { it }), SessionsSubscribeRequest.serializer(), SessionList.serializer())
         }.getOrNull() ?: return false
         synchronized(lock) {
             val known = _machines.value
@@ -158,6 +206,9 @@ class Fleet(private val relay: Relay, private val scope: CoroutineScope) {
         }
     }
 }
+
+/** How long a background [Fleet] waits before it asks a machine again. */
+private const val RETRY_MILLIS = 30_000L
 
 /** This list with [m] in place of the machine with its id, or added at the end. */
 internal fun List<Machine>.updated(m: Machine): List<Machine> =

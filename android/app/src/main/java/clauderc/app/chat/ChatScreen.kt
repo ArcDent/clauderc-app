@@ -2,8 +2,6 @@ package clauderc.app.chat
 
 import clauderc.app.ui.components.smallPressButton
 import clauderc.app.ui.components.smallButtonTint
-import clauderc.app.ui.components.topHighlight
-import clauderc.app.ui.components.LocalGlassSource
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
 import clauderc.app.ui.components.InkPageBar
@@ -11,14 +9,8 @@ import clauderc.app.ui.components.InkTitlePill
 import clauderc.app.ui.components.inkPillSurface
 import clauderc.app.ui.needsReply
 import clauderc.app.ui.theme.InkMotion
-import dev.chrisbanes.haze.rememberHazeState
-import dev.chrisbanes.haze.hazeSource
-import clauderc.app.ui.components.glassPane
 import clauderc.app.ui.theme.page
-import clauderc.app.data.UiStyle
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.snap
@@ -82,21 +74,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
-import clauderc.app.ui.components.ClearDropPanel
-import clauderc.app.ui.components.PlateSlipPanel
-import clauderc.app.ui.components.TileBottomSheet
-import clauderc.app.ui.components.PlateSweep
-import clauderc.app.ui.components.plateHardShadow
-import clauderc.app.ui.components.plateSweepFill
-import clauderc.app.ui.components.topLine
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -123,6 +106,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
@@ -166,7 +150,6 @@ import clauderc.app.protocol.Command
 import clauderc.app.protocol.ItemKind
 import clauderc.app.protocol.KeepAliveMode
 import clauderc.app.protocol.ModelOption
-import clauderc.app.protocol.Pending
 import clauderc.app.protocol.PermissionMode
 import clauderc.app.protocol.SessionState
 import clauderc.app.protocol.Subagent
@@ -176,9 +159,6 @@ import clauderc.app.protocol.ToolResult
 import clauderc.app.sessions.display
 import clauderc.app.ui.baseName
 import clauderc.app.ui.contextPercent
-import clauderc.app.ui.components.AppBar
-import clauderc.app.ui.components.BarSubButton
-import clauderc.app.ui.components.BarTitle
 import clauderc.app.ui.components.BusyRing
 import clauderc.app.ui.components.CacheBarButton
 import clauderc.app.ui.components.ClaudercSheet
@@ -189,14 +169,11 @@ import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.MorphOverlay
 import clauderc.app.ui.components.PageSpinner
-import clauderc.app.ui.components.PopMenu
-import clauderc.app.ui.components.PopMenuItem
 import clauderc.app.ui.components.SwapIn
 import clauderc.app.ui.components.Switch
 import clauderc.app.ui.components.UnderlineField
 import clauderc.app.ui.components.captureAnchor
-import clauderc.app.ui.components.inkMorphClose
-import clauderc.app.ui.components.inkMorphConfirm
+import clauderc.app.ui.components.LocalMorphConfirm
 import clauderc.app.ui.components.rememberAnchorBox
 import clauderc.app.ui.components.rememberCacheClock
 import clauderc.app.ui.components.rememberLoadReveal
@@ -210,7 +187,6 @@ import clauderc.app.ui.components.LocalSnack
 import clauderc.app.ui.components.SpinKind
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
-import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.TextTone
 import clauderc.app.ui.theme.Clauderc
@@ -222,14 +198,10 @@ import clauderc.app.ui.theme.PressRow
 import clauderc.app.ui.theme.Lift
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
-import clauderc.app.ui.theme.PressIndication
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.pressShrink
 import clauderc.app.ui.components.inkSurface
 import clauderc.app.machines.PendingEntry
-import clauderc.app.ui.components.plateBox
-import clauderc.app.ui.components.plateStamp
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.stillLayer
 import com.hrm.latex.renderer.measure.rememberLatexMeasurer
@@ -311,7 +283,7 @@ fun ChatScreen(
     /** The other sessions that wait for the user, the next one first, and how often each has started to. */
     waiting: List<PendingEntry> = emptyList(),
     rounds: Map<String, Int> = emptyMap(),
-    /** 浮墨's 「下一个」; the other looks offer the first of [waiting] once this chat's own request is answered. */
+    /** The 「下一个」 bar. */
     next: NextUp? = null,
     createdWorktree: String? = null,
     onWorktreeClosed: suspend (String) -> Unit = {},
@@ -354,205 +326,31 @@ fun ChatScreen(
     val haptic = LocalHapticFeedback.current
     val title = state.session?.let(::display) ?: "会话"
 
-    // 清玻 floats frosted glass over messages; 浮墨 floats its 3-piece top bar & 30dp bottom island over messages;
-    // 素卡 and 印版 stack the bar and dock above/below the messages.
-    val ui = Clauderc.style
-    val floating = ui == UiStyle.Clear || ui == UiStyle.Ink
-    val glass = if (ui == UiStyle.Clear) rememberHazeState() else null
-    val gitButton: @Composable (Boolean) -> Unit = { small ->
-        var gitMenu by remember { mutableStateOf(false) }
-        val canAct = state.online && state.session != null
-        Box {
-            SymbolButton(Symbols.AccountTree, "git", onClick = { gitMenu = true }, enabled = canAct, small = small)
-            PopMenu(gitMenu && canAct, onDismiss = { gitMenu = false }) {
-                PopMenuItem("Fork", Symbols.CallSplit, onClick = { gitMenu = false; sheet = ChatSheet.Fork }, enabled = canAct, first = true)
-                PopMenuItem("Worktree", Symbols.AltRoute, onClick = { gitMenu = false; actions.onClearWorktreeError(); sheet = ChatSheet.Worktree }, enabled = canAct)
-                PopMenuItem("看 git", Symbols.AccountTree, onClick = { gitMenu = false; state.session?.cwd?.let(actions.onOpenGit) }, enabled = canAct)
-            }
-        }
-    }
-    val subtitle: @Composable RowScope.() -> Unit = {
-        // Short of room, the model's name gives way: the mode and the context show whole.
-        BarSubButton(
-            modelLabel(state.model).ifEmpty { "模型" }, onClick = openModels, enabled = state.online,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        BarSubButton(permissionModeLabel(state.permissionMode), onClick = { sheet = ChatSheet.Mode }, enabled = state.online, busy = state.switchingMode, modifier = Modifier.testTag("chatModeButton"))
-        contextPercent(state.session?.context)?.let {
-            Text("上下文 $it%", fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1)
-        }
-    }
     val bar: @Composable () -> Unit = {
-        if (ui == UiStyle.Ink) {
-            val pillAnchor = rememberAnchorBox()
-            val branch = state.session?.branch?.takeIf { it.isNotBlank() }
-            InkPageBar(
-                actions.onBack,
-                end = barCache?.let { cache -> { CacheBarButton(cache = cache, clock = cacheClock, onClick = onTapCache, working = working) } },
-            ) {
-                val pillPress = remember { MutableInteractionSource() }
-                InkTitlePill(
-                    title, branch, arrow = true,
-                    modifier = Modifier
-                        .captureAnchor(pillAnchor)
-                        .pressShrink(pillPress, PressKind.Title)
-                        .inkPillSurface()
-                        .clickable(pillPress, controlPress(PressKind.Title, corner = 100.dp), role = Role.Button, onClickLabel = "会话控制") {
-                            ctlAnchor = pillAnchor.rect
-                            actions.onLoadModels()
-                            sheet = ChatSheet.Control
-                        }
-                        .testTag("inkChatCtlPill"),
-                )
-            }
-        } else if (ui == UiStyle.Plate) {
-            val dirName = state.session?.cwd?.let(::baseName).orEmpty()
-            val branch = state.session?.branch?.takeIf { it.isNotBlank() }
-            val ctxPct = contextPercent(state.session?.context)
-            val meta = listOfNotNull(
-                dirName.takeIf { it.isNotEmpty() },
-                branch,
-                ctxPct?.let { "上下文 $it%" },
-            ).joinToString(" · ").ifEmpty {
-                listOfNotNull(
-                    modelLabel(state.model).takeIf { it.isNotEmpty() },
-                    permissionModeLabel(state.permissionMode).takeIf { it.isNotEmpty() },
-                ).joinToString(" · ")
-            }
-            val targetFill = (ctxPct?.div(100f) ?: 1f).coerceIn(0f, 1f)
-            val ctxRuleFill = remember { Animatable(0f) }
-            LaunchedEffect(targetFill) {
-                ctxRuleFill.animateTo(targetFill, tween(700, delayMillis = 140, easing = Motion.plateEasePress))
-            }
-            Column(Modifier.fillMaxWidth().background(c.bg).statusBarsPadding()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .padding(start = 2.dp, end = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SymbolButton(Symbols.ArrowBack, "返回", onClick = actions.onBack)
-                    val ctlPress = remember { MutableInteractionSource() }
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clickable(ctlPress, PressIndication(row = PressRow.Title), role = Role.Button, onClickLabel = "会话控制") {
-                                actions.onLoadModels()
-                                sheet = ChatSheet.Control
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                            .testTag("plateChatCtl"),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                title,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = c.fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg2, modifier = Modifier.size(18.dp))
-                        }
-                        if (meta.isNotEmpty()) {
-                            Text(
-                                meta,
-                                fontFamily = MonoFamily,
-                                fontSize = 11.5.sp,
-                                color = c.fg2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+        val pillAnchor = rememberAnchorBox()
+        val branch = state.session?.branch?.takeIf { it.isNotBlank() }
+        InkPageBar(
+            actions.onBack,
+            end = barCache?.let { cache -> { CacheBarButton(cache = cache, clock = cacheClock, onClick = onTapCache, working = working) } },
+        ) {
+            val pillPress = remember { MutableInteractionSource() }
+            InkTitlePill(
+                title, branch, arrow = true,
+                modifier = Modifier
+                    .captureAnchor(pillAnchor)
+                    .pressShrink(pillPress, PressKind.Title)
+                    .inkPillSurface()
+                    .clickable(pillPress, controlPress(PressKind.Title, corner = 100.dp), role = Role.Button, onClickLabel = "会话控制") {
+                        ctlAnchor = pillAnchor.rect
+                        actions.onLoadModels()
+                        sheet = ChatSheet.Control
                     }
-                    if (barCache != null) {
-                        CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, working = working)
-                    }
-                    SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped)
-                    gitButton(false)
-                }
-                // 印版 ctxrule: solid-ink context progress bar along the bottom edge of the chat top bar (demo.html .ctxrule).
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .background(c.line)
-                        .drawBehind {
-                            val w = size.width * ctxRuleFill.value.coerceIn(0f, 1f)
-                            if (w > 0f) drawRect(c.fg, Offset.Zero, Size(w, size.height))
-                        }
-                        .testTag("plateCtxRule"),
-                )
-            }
-        } else {
-            AppBar(
-                navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = actions.onBack) },
-                title = {
-                    if (ui == UiStyle.Clear) {
-                        Column(Modifier.weight(1f).padding(start = sp.sp1), verticalArrangement = Arrangement.Center) {
-                            Row(
-                                Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .listRowPress(PressRow.Title, onClickLabel = "会话控制") {
-                                        actions.onLoadModels()
-                                        sheet = ChatSheet.Control
-                                    }
-                                    .testTag("clearChatCtl"),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    title,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(16.dp))
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(sp.sp3), verticalAlignment = Alignment.CenterVertically, content = subtitle)
-                        }
-                    } else {
-                        BarTitle(title, subtitle = subtitle)
-                    }
-                },
-                actions = {
-                    if (ui == UiStyle.Tile) {
-                        // 素卡 grouped right white pill (.pillgroup): Cache + Terminal + Git together.
-                        Row(
-                            Modifier
-                                .tileSurface(c.card, 999.dp)
-                                .padding(horizontal = if (barCache != null) 2.dp else 4.dp)
-                                .testTag("tileChatPillGroup"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (barCache != null) {
-                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = true, working = working)
-                            }
-                            SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = true)
-                            gitButton(true)
-                        }
-                    } else {
-                        val compact = barCache != null
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (barCache != null) {
-                                CacheBarButton(cache = barCache, clock = cacheClock, onClick = onTapCache, small = compact, working = working)
-                            }
-                            SymbolButton(Symbols.Terminal, "打开终端", onClick = actions.onOpenTerm, enabled = state.online && state.state != SessionState.Stopped, small = compact)
-                            gitButton(compact)
-                        }
-                    }
-                },
+                    .testTag("inkChatCtlPill"),
             )
         }
         Lift(visible = !state.online, fromTop = true) {
             Row(
-                Modifier.fillMaxWidth().background(if (Clauderc.look.cards) c.card else c.surface).padding(horizontal = sp.page, vertical = sp.sp3).testTag("offlineLine"),
+                Modifier.fillMaxWidth().background(c.surface).padding(horizontal = sp.page, vertical = sp.sp3).testTag("offlineLine"),
                 horizontalArrangement = Arrangement.spacedBy(sp.sp3),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -587,22 +385,7 @@ fun ChatScreen(
             actions.onRestored(r.id)
         }
     }
-    // Track answering a pending request in this chat so we can offer a one-tap jump to the next pending session.
-    var sawPending by rememberSaveable(state.session?.id) { mutableStateOf(false) }
-    var showNextPrompt by rememberSaveable(state.session?.id) { mutableStateOf(false) }
-    LaunchedEffect(state.pending) {
-        if (state.pending != null) {
-            sawPending = true
-            showNextPrompt = false
-        } else if (sawPending) {
-            showNextPrompt = true
-        }
-    }
-    val nextPending = waiting.firstOrNull()
-    var lastNext by remember { mutableStateOf<PendingEntry?>(null) }
-    if (nextPending != null) lastNext = nextPending
-
-    val latest = if (ui == UiStyle.Ink) rememberLazyListState().let { list -> remember(list) { ToLatest(list) } } else null
+    val latest = rememberLazyListState().let { list -> remember(list) { ToLatest(list) } }
     if (next != null) {
         remember(next) { next.returned() }
         val keyboard = keyboardUp()
@@ -616,120 +399,60 @@ fun ChatScreen(
         Column(
             Modifier
                 .fillMaxWidth()
-                .then(
-                    if (ui == UiStyle.Ink) {
-                        Modifier.background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to c.bg))
-                    } else {
-                        Modifier
-                    },
-                ),
+                .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to c.bg)),
         ) {
-            if (latest != null) InkHints(next, latest, next?.machineId) { actions.onOpenNextPending(it) }
-            else Lift(visible = showNextPrompt && state.pending == null && nextPending != null) {
-                lastNext?.let { next ->
-                    NextPendingBanner(
-                        entry = next,
-                        onOpen = {
-                            showNextPrompt = false
-                            actions.onOpenNextPending(next)
-                        },
-                        onDismiss = { showNextPrompt = false },
-                    )
-                }
-            }
-            if (ui == UiStyle.Ink || ui == UiStyle.Tile) {
-                InkChatIsland(
-                    state = state,
-                    actions = actions,
-                    input = input,
-                    onAttach = { rect -> attachAnchor = rect; sheet = ChatSheet.Attach },
-                    onModels = openModels,
-                    onAllow = { id -> haptic.tap(); actions.onAllow(id) },
-                    onDeny = { id -> haptic.tap(); actions.onDeny(id) },
-                    onAnswer = { id, ans -> actions.onAnswer(id, ans) },
-                )
-            } else {
-                // The panel is drawn whole from the first frame and comes up from the bottom edge over the fading
-                // composer and the messages, while the room it takes grows to its height and the messages move up
-                // with it. Closing is the reverse, the panel staying on top as it goes back down.
-                AnimatedContent(
-                    targetState = state.pending,
-                    contentAlignment = Alignment.BottomStart,
-                    contentKey = { it?.toolUseId },
-                    transitionSpec = { pendingTransition() },
-                    label = "panel",
-                ) { pending ->
-                    if (pending != null) {
-                        Box(Modifier.navigationBarsPadding().testTag("pendingPanel")) {
-                            PendingPanel(
-                                pending,
-                                enabled = state.online,
-                                onAllow = { haptic.tap(); actions.onAllow(pending.toolUseId) },
-                                onDeny = { haptic.tap(); actions.onDeny(pending.toolUseId) },
-                                onAnswer = { actions.onAnswer(pending.toolUseId, it) },
-                            )
-                        }
-                    } else {
-                        Composer(state, actions, input, onAttach = { sheet = ChatSheet.Attach }, onModels = openModels)
-                    }
-                }
-            }
+            InkHints(next, latest, next?.machineId) { actions.onOpenNextPending(it) }
+            InkChatIsland(
+                state = state,
+                actions = actions,
+                input = input,
+                onAttach = { rect -> attachAnchor = rect; sheet = ChatSheet.Attach },
+                onModels = openModels,
+                onAllow = { id -> haptic.tap(); actions.onAllow(id) },
+                onDeny = { id -> haptic.tap(); actions.onDeny(id) },
+                onAnswer = { id, ans -> actions.onAnswer(id, ans) },
+            )
         }
     }
     val initialLoading = state.loading && state.items.isEmpty()
     val loadReveal = rememberLoadReveal(loading = initialLoading, ready = !initialLoading)
     CompositionLocalProvider(LocalThumbSpots provides thumbSpots) {
     Box(Modifier.fillMaxSize().page()) {
-        if (floating) {
-            var barHeight by remember { mutableIntStateOf(0) }
-            var dockHeight by remember { mutableIntStateOf(0) }
-            val density = LocalDensity.current
-            Box(Modifier.fillMaxSize().imePadding()) {
-                Box(Modifier.fillMaxSize().then(behindViewer)) {
-                    if (initialLoading) {
-                        Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() }, bottom = with(density) { dockHeight.toDp() }), contentAlignment = Alignment.Center) {
-                            PageSpinner()
-                        }
-                    } else {
-                        MessageList(
-                            state, actions, openImage,
-                            Modifier.fillMaxSize().then(if (glass != null) Modifier.hazeSource(glass) else Modifier),
-                            padTop = with(density) { barHeight.toDp() },
-                            padBottom = with(density) { dockHeight.toDp() },
-                            snack = snack,
-                            onRewind = { rewindPanel = RewindPanel(it.seq) },
-                            reveal = loadReveal,
-                            latest = latest,
-                        )
+        var barHeight by remember { mutableIntStateOf(0) }
+        var dockHeight by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+        Box(Modifier.fillMaxSize().imePadding()) {
+            Box(Modifier.fillMaxSize().then(behindViewer)) {
+                if (initialLoading) {
+                    Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() }, bottom = with(density) { dockHeight.toDp() }), contentAlignment = Alignment.Center) {
+                        PageSpinner()
                     }
-                    Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() })) {
-                        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().onSizeChanged { dockHeight = it.height }) {
-                            CompositionLocalProvider(LocalGlassSource provides glass) { dock() }
-                        }
+                } else {
+                    MessageList(
+                        state, actions, openImage,
+                        Modifier.fillMaxSize(),
+                        padTop = with(density) { barHeight.toDp() },
+                        padBottom = with(density) { dockHeight.toDp() },
+                        snack = snack,
+                        onRewind = { rewindPanel = RewindPanel(it.seq) },
+                        reveal = loadReveal,
+                        latest = latest,
+                    )
+                }
+                Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() })) {
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().onSizeChanged { dockHeight = it.height }) {
+                        dock()
                     }
                 }
-                Column(
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .then(behindViewer)
-                        .onSizeChanged { barHeight = it.height }
-                        .then(if (ui == UiStyle.Clear) Modifier.glassPane(glass, rimTop = false) else Modifier)
-                        .testTag("chatTopBar"),
-                ) { bar() }
             }
-        } else {
-            Column(Modifier.fillMaxSize().imePadding().then(behindViewer)) {
-                bar()
-                Column(Modifier.weight(1f).fillMaxWidth()) {
-                    if (initialLoading) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { PageSpinner() }
-                    } else {
-                        MessageList(state, actions, openImage, Modifier.weight(1f), snack = snack, onRewind = { rewindPanel = RewindPanel(it.seq) }, reveal = loadReveal)
-                    }
-                    dock()
-                }
-            }
+            Column(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .then(behindViewer)
+                    .onSizeChanged { barHeight = it.height }
+                    .testTag("chatTopBar"),
+            ) { bar() }
         }
         viewing?.let { v -> ChatImageViewer(v, state, actions, onSelected = viewerSelection::select, onClosed = viewerSelection::close) }
         // Drawn after the viewer, so a snackbar shows over it; KeepAliveSheet hosts the snack inside its own dialog.
@@ -751,7 +474,7 @@ fun ChatScreen(
     }
     when (sheet) {
         ChatSheet.Attach -> ClaudercSheet(onDismiss = { sheet = null }, anchor = attachAnchor) {
-            val close = inkMorphClose()
+            val close = LocalMorphClose.current
             SheetHead("添加图片", "单张不超过 10 MB，压缩后合计不超过 ${ChatLimits.MAX_IMAGES_TOTAL_BYTES shr 20} MB")
             MenuItem(
                 "拍照",
@@ -764,45 +487,21 @@ fun ChatScreen(
                 icon = Symbols.Image,
             )
         }
-        ChatSheet.Control -> when (ui) {
-            UiStyle.Plate -> PlateChatControlSlip(
-                title = title,
-                state = state,
-                onDismiss = { sheet = null },
-                onSetModel = actions.onSetModel,
-                onSetMode = actions.onSetMode,
-                onOpenGit = { state.session?.cwd?.let(actions.onOpenGit) },
-                onOpenTerm = actions.onOpenTerm,
-                onFork = { sheet = ChatSheet.Fork },
-                onWorktree = { actions.onClearWorktreeError(); sheet = ChatSheet.Worktree },
-            )
-            UiStyle.Clear -> ClearChatControlDrop(
-                title = title,
-                state = state,
-                onDismiss = { sheet = null },
-                onSetModel = actions.onSetModel,
-                onSetMode = actions.onSetMode,
-                onOpenGit = { state.session?.cwd?.let(actions.onOpenGit) },
-                onOpenTerm = actions.onOpenTerm,
-                onFork = { sheet = ChatSheet.Fork },
-                onWorktree = { actions.onClearWorktreeError(); sheet = ChatSheet.Worktree },
-            )
-            else -> InkChatControlPanel(
-                title = title,
-                state = state,
-                anchor = ctlAnchor,
-                onDismiss = { sheet = null },
-                onSetModel = actions.onSetModel,
-                onSetMode = actions.onSetMode,
-                onOpenGit = { state.session?.cwd?.let(actions.onOpenGit) },
-                onOpenTerm = actions.onOpenTerm,
-                onFork = { sheet = ChatSheet.Fork },
-                onWorktree = { actions.onClearWorktreeError(); sheet = ChatSheet.Worktree },
-            )
-        }
-        ChatSheet.Model -> ClaudercSheet(onDismiss = { sheet = null }, anchor = ctlAnchor, fromTop = ui == UiStyle.Ink) {
-            val close = inkMorphClose()
-            val confirm = inkMorphConfirm()
+        ChatSheet.Control -> InkChatControlPanel(
+            title = title,
+            state = state,
+            anchor = ctlAnchor,
+            onDismiss = { sheet = null },
+            onSetModel = actions.onSetModel,
+            onSetMode = actions.onSetMode,
+            onOpenGit = { state.session?.cwd?.let(actions.onOpenGit) },
+            onOpenTerm = actions.onOpenTerm,
+            onFork = { sheet = ChatSheet.Fork },
+            onWorktree = { actions.onClearWorktreeError(); sheet = ChatSheet.Worktree },
+        )
+        ChatSheet.Model -> ClaudercSheet(onDismiss = { sheet = null }, anchor = ctlAnchor, fromTop = true) {
+            val close = LocalMorphClose.current
+            val confirm = LocalMorphConfirm.current
             SheetHead("模型")
             val models = state.models
             when {
@@ -893,53 +592,11 @@ fun ChatScreen(
     }
 }
 
-/**
- * 清玻's unified chat control top-falling frosted glass panel (demo.html `A.openChatCtl` in `.drop.glass`).
- */
-@Composable
-private fun ClearChatControlDrop(
-    title: String,
-    state: ChatUiState,
-    onDismiss: () -> Unit,
-    onSetModel: (ModelOption) -> Unit,
-    onSetMode: (String) -> Unit,
-    onOpenGit: () -> Unit,
-    onOpenTerm: () -> Unit,
-    onFork: () -> Unit,
-    onWorktree: () -> Unit,
-) {
-    val c = Clauderc.colors
-    val dirName = state.session?.cwd?.let(::baseName).orEmpty()
-    val branch = state.session?.branch?.takeIf { it.isNotBlank() }
-    val ctxPct = contextPercent(state.session?.context)
-    val meta = listOfNotNull(
-        dirName.takeIf { it.isNotEmpty() },
-        branch,
-        ctxPct?.let { "上下文 $it%" },
-    ).joinToString(" · ")
-    val canAct = state.online && state.session != null
-    val canTerm = state.online && state.state != SessionState.Stopped
-
-    ClearDropPanel(onDismiss = onDismiss, tag = "clearChatCtlDrop") {
-        val close = LocalMorphClose.current
-        fun dismissThen(action: () -> Unit) {
-            if (close != null) close(action) else { onDismiss(); action() }
-        }
-        SheetHead(title, meta.ifEmpty { null })
-        ChatControlOptions(state, 24.dp, onSetModel, onSetMode)
-        HorizontalDivider(Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 4.dp), thickness = 1.dp, color = c.line)
-        MenuItem("查看 git 仓库", onClick = { dismissThen(onOpenGit) }, icon = Symbols.AccountTree, supporting = dirName.ifEmpty { null }, enabled = canAct)
-        MenuItem("打开终端视图", onClick = { dismissThen(onOpenTerm) }, icon = Symbols.Terminal, supporting = "实时 TUI", enabled = canTerm)
-        MenuItem("Fork 新会话", onClick = { dismissThen(onFork) }, icon = Symbols.CallSplit, supporting = "从当前上下文分叉", enabled = canAct)
-        MenuItem("新建 Worktree 会话", onClick = { dismissThen(onWorktree) }, icon = Symbols.AltRoute, supporting = "独立分支隔离改动", enabled = canAct)
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChatControlOptions(state: ChatUiState, padding: Dp, onSetModel: (ModelOption) -> Unit, onSetMode: (String) -> Unit) {
+private fun ChatControlOptions(state: ChatUiState, onSetModel: (ModelOption) -> Unit, onSetMode: (String) -> Unit) {
     val c = Clauderc.colors
-    Column(Modifier.padding(horizontal = padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("模型", fontSize = 12.5.sp, color = c.fg3, fontWeight = FontWeight.Medium)
         val models = state.models
         when {
@@ -977,129 +634,6 @@ private fun ChatControlOptions(state: ChatUiState, padding: Dp, onSetModel: (Mod
                     onClick = { if (mode != current) onSetMode(mode) },
                 )
             }
-        }
-    }
-}
-
-/**
- * 印版's unified chat control slip (demo.html `A.openChatCtl` in `.slip`):
- * opens as a left-printing letterpress slip with crisp square ink model chips, permission mode
- * chips, and 4 quick actions.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PlateChatControlSlip(
-    title: String,
-    state: ChatUiState,
-    onDismiss: () -> Unit,
-    onSetModel: (ModelOption) -> Unit,
-    onSetMode: (String) -> Unit,
-    onOpenGit: () -> Unit,
-    onOpenTerm: () -> Unit,
-    onFork: () -> Unit,
-    onWorktree: () -> Unit,
-) {
-    val c = Clauderc.colors
-    val dirName = state.session?.cwd?.let(::baseName).orEmpty()
-    val branch = state.session?.branch?.takeIf { it.isNotBlank() }
-    val ctxPct = contextPercent(state.session?.context)
-    val meta = listOfNotNull(
-        dirName.takeIf { it.isNotEmpty() },
-        branch,
-        ctxPct?.let { "上下文 $it%" },
-    ).joinToString(" · ")
-    val canAct = state.online && state.session != null
-    val canTerm = state.online && state.state != SessionState.Stopped
-
-    PlateSlipPanel(onDismiss = onDismiss, tag = "plateChatCtlSlip") {
-        val close = LocalMorphClose.current
-        fun dismissThen(action: () -> Unit) {
-            if (close != null) close(action) else { onDismiss(); action() }
-        }
-        SheetHead(title, meta.ifEmpty { null })
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("模型", fontFamily = MonoFamily, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = c.fg2)
-            val models = state.models
-            when {
-                models == null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val fallback = modelLabel(state.model)
-                    if (fallback.isNotEmpty()) {
-                        PlateCtlChip(fallback, selected = true, enabled = false, onClick = {})
-                    }
-                    Spinner(size = 14.dp, color = c.fg3, kind = SpinKind.Burst)
-                }
-                state.modelsError != null -> Text(state.modelsError, fontSize = 13.sp, color = c.fg2)
-                else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    models.forEach { m ->
-                        PlateCtlChip(
-                            label = m.label.ifEmpty { m.id },
-                            selected = m.current,
-                            enabled = state.online,
-                            onClick = { if (!m.current) onSetModel(m) },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.size(2.dp))
-            Text("权限模式", fontFamily = MonoFamily, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = c.fg2)
-            val current = state.permissionMode
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (current.isNotEmpty() && current !in PermissionMode.switchable) {
-                    PlateCtlChip(permissionModeLabel(current), selected = true, enabled = false, busy = state.switchingMode, onClick = {})
-                }
-                PermissionMode.switchable.forEach { mode ->
-                    PlateCtlChip(
-                        label = permissionModeLabel(mode),
-                        selected = mode == current,
-                        enabled = state.online,
-                        danger = mode == PermissionMode.BYPASS,
-                        busy = mode == current && state.switchingMode,
-                        onClick = { if (mode != current) onSetMode(mode) },
-                    )
-                }
-            }
-        }
-        HorizontalDivider(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), thickness = 1.5.dp, color = c.fg)
-        MenuItem("查看 git 仓库", onClick = { dismissThen(onOpenGit) }, icon = Symbols.AccountTree, supporting = dirName.ifEmpty { null }, enabled = canAct)
-        MenuItem("打开终端视图", onClick = { dismissThen(onOpenTerm) }, icon = Symbols.Terminal, supporting = "实时 TUI", enabled = canTerm)
-        MenuItem("Fork 新会话", onClick = { dismissThen(onFork) }, icon = Symbols.CallSplit, supporting = "从当前上下文分叉", enabled = canAct)
-        MenuItem("新建 Worktree 会话", onClick = { dismissThen(onWorktree) }, icon = Symbols.AltRoute, supporting = "独立分支隔离改动", enabled = canAct)
-    }
-}
-
-@Composable
-private fun PlateCtlChip(label: String, selected: Boolean, enabled: Boolean, danger: Boolean = false, busy: Boolean = false, onClick: () -> Unit) {
-    val c = Clauderc.colors
-    val press = remember { MutableInteractionSource() }
-    val sweep = if (selected) 0f else pressProgress(press, PressKind.Chip, sweep = true).value
-    val ink = if (danger) c.danger else c.fg
-    val onInk = if (danger && !c.isDark) Color.White else c.bg
-    val fg = when {
-        selected -> onInk
-        !enabled -> c.fg3
-        else -> lerp(ink, onInk, sweep)
-    }
-    Box(
-        Modifier
-            .pressShrink(press, if (selected) PressKind.Stamp else PressKind.Chip)
-            .then(if (selected) Modifier.plateStamp(ink, c.bg, ink, press, enabled) else Modifier.background(c.bg, RectangleShape))
-            .plateSweepFill(sweep, ink, if (danger) PlateSweep.RightToLeft else PlateSweep.LeftToRight)
-            .border(1.5.dp, if (enabled || selected) ink else c.fg3, RectangleShape)
-            .clickable(press, indication = null, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                label,
-                modifier = Modifier.busyName(busy),
-                fontFamily = MonoFamily,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = fg,
-                maxLines = 1,
-            )
-            BusyRing(busy, 16.dp, 6.dp, fg)
         }
     }
 }
@@ -1145,7 +679,7 @@ private fun InkChatControlPanel(
                     Text(meta, fontSize = 13.sp, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            ChatControlOptions(state, 22.dp, onSetModel, onSetMode)
+            ChatControlOptions(state, onSetModel, onSetMode)
             HorizontalDivider(Modifier.padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 6.dp), thickness = 1.dp, color = c.edge)
             Text("快捷操作", modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 4.dp), fontSize = 13.sp, color = c.fg3)
             InkCtlActionRow(Symbols.AccountTree, "查看 git 仓库", dirName, enabled = canAct) { dismissThen(onOpenGit) }
@@ -1197,7 +731,7 @@ private fun InkCtlChip(label: String, selected: Boolean, enabled: Boolean, dange
                 color = fg,
                 maxLines = 1,
             )
-            BusyRing(busy, 16.dp, 6.dp, if (Clauderc.style == UiStyle.Ink && !danger) c.action else fg)
+            BusyRing(busy, 16.dp, 6.dp, if (!danger) c.fg else fg)
         }
     }
 }
@@ -1254,8 +788,6 @@ private fun InkChatIsland(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
-    val tile = ui == UiStyle.Tile
     val haptic = LocalHapticFeedback.current
     val field by input
     val text = field.text
@@ -1264,7 +796,7 @@ private fun InkChatIsland(
     val hits = filterCommands(state.commands, word)
     val enabled = state.online
     val attachAnchor = rememberAnchorBox()
-    val divColor = if (tile) c.line else c.edge
+    val divColor = c.edge
 
     Column(
         Modifier
@@ -1281,31 +813,19 @@ private fun InkChatIsland(
             }
         }
 
-        val trayRadius = if (tile) 28.dp else 30.dp
+        val trayRadius = 30.dp
         Column(
             Modifier
                 .fillMaxWidth()
-                .then(
-                    if (tile) {
-                        Modifier
-                            .shadow(if (c.isDark) 0.dp else 8.dp, RoundedCornerShape(trayRadius), ambientColor = c.scrim, spotColor = c.scrim)
-                            .tileSurface(c.card, trayRadius)
-                    } else {
-                        Modifier
-                            .shadow(if (c.isDark) 0.dp else 10.dp, RoundedCornerShape(trayRadius), ambientColor = c.scrim, spotColor = c.scrim)
-                            .inkSurface(c.float, c.edge, trayRadius)
-                    },
-                )
-                .then(
-                    // 浮墨's island keeps its bottom edge and changes its height once, whatever is swapped in it.
-                    if (tile) Modifier.animateContentSize(tween(260, easing = Motion.inkEase))
-                    else Modifier.animateContentSize(tween(InkMotion.durS, easing = Motion.inkEase), Alignment.BottomStart),
-                )
-                .testTag(if (tile) "tileChatTray" else "inkChatIsland"),
+                .shadow(if (c.isDark) 0.dp else 10.dp, RoundedCornerShape(trayRadius), ambientColor = c.scrim, spotColor = c.scrim)
+                .inkSurface(c.float, c.edge, trayRadius)
+                // 浮墨's island keeps its bottom edge and changes its height once, whatever is swapped in it.
+                .animateContentSize(tween(InkMotion.durS, easing = Motion.inkEase), Alignment.BottomStart)
+                .testTag("inkChatIsland"),
         ) {
             var hasAbove = false
             if (state.tasks.isNotEmpty()) {
-                TaskBar(state.tasks, inIsland = true)
+                TaskBar(state.tasks)
                 hasAbove = true
             }
             if (state.state == SessionState.Working) {
@@ -1320,7 +840,7 @@ private fun InkChatIsland(
             }
             state.limit?.let { l ->
                 if (hasAbove) HorizontalDivider(thickness = 1.dp, color = divColor)
-                LimitRow(l, state.resumeText, enabled, actions.onResumeText, actions.onAutoResume, inIsland = true)
+                LimitRow(l, state.resumeText, enabled, actions.onResumeText, actions.onAutoResume)
                 hasAbove = true
             }
             if (hasAbove) HorizontalDivider(thickness = 1.dp, color = divColor)
@@ -1330,8 +850,7 @@ private fun InkChatIsland(
                 contentAlignment = Alignment.BottomStart,
                 contentKey = { it?.toolUseId },
                 transitionSpec = {
-                    if (tile) pendingTransition()
-                    else fadeIn(tween(InkMotion.durFade, easing = Motion.inkEase)).togetherWith(fadeOut(tween(InkMotion.durFade, easing = Motion.inkEaseIn)))
+                    fadeIn(tween(InkMotion.durFade, easing = Motion.inkEase)).togetherWith(fadeOut(tween(InkMotion.durFade, easing = Motion.inkEaseIn)))
                         .using(SizeTransform(clip = false) { _, _ -> snap() })
                 },
                 label = "inkIslandPanel",
@@ -1339,16 +858,20 @@ private fun InkChatIsland(
                 if (pending != null) {
                     // On 浮墨 a request fades in right where the last one, or the send button, was: a tap meant
                     // for those must not answer it.
-                    val armed = remember { Animatable(if (tile) 1f else 0f) }
-                    LaunchedEffect(Unit) { armed.animateTo(1f, tween(PANEL_ARM_MS)) }
-                    fun ifArmed(act: () -> Unit) { if (armed.value == 1f) act() }
+                    // By the time of the frames: with the system's animations off an animation would be over at once.
+                    var armed by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        val shown = withFrameNanos { it }
+                        while (withFrameNanos { it } - shown < PANEL_ARM_MS * 1_000_000) Unit
+                        armed = true
+                    }
+                    fun ifArmed(act: () -> Unit) { if (armed) act() }
                     PendingPanel(
                         pending = pending,
                         enabled = enabled,
                         onAllow = { ifArmed { onAllow(pending.toolUseId) } },
                         onDeny = { ifArmed { onDeny(pending.toolUseId) } },
                         onAnswer = { ifArmed { onAnswer(pending.toolUseId, it) } },
-                        inIsland = true,
                     )
                 } else {
                     Column(Modifier.fillMaxWidth()) {
@@ -1389,16 +912,8 @@ private fun InkChatIsland(
                             ComposerField(input, state, actions.onDraft)
                             val canSend = enabled && !state.sending && !state.rewinding && (text.isNotBlank() || state.attachments.isNotEmpty())
                             val sendPress = remember { MutableInteractionSource() }
-                            val sendFill = when {
-                                !canSend -> c.surface2
-                                tile -> c.accent
-                                else -> c.inverse
-                            }
-                            val sendFg = when {
-                                !canSend -> c.fg3
-                                tile -> c.onAccent
-                                else -> c.onInverse
-                            }
+                            val sendFill = if (!canSend) c.surface2 else c.inverse
+                            val sendFg = if (!canSend) c.fg3 else c.onInverse
                             Box(
                                 Modifier
                                     .pressShrink(sendPress, PressKind.Send)
@@ -1419,14 +934,8 @@ private fun InkChatIsland(
     }
 }
 
-private fun AnimatedContentTransitionScope<Pending?>.pendingTransition(): ContentTransform {
-    val room = SizeTransform(clip = false) { _, _ -> Motion.enter() }
-    return if (targetState != null) (Motion.panelIn + fadeIn(Motion.enter())).togetherWith(fadeOut(Motion.exit())).using(room)
-    else (fadeIn(Motion.enter()) togetherWith Motion.panelOut + fadeOut(Motion.exit())).using(room).apply { targetContentZIndex = -1f }
-}
-
 /** How long a new request shows before its buttons answer. */
-private const val PANEL_ARM_MS = 300
+private const val PANEL_ARM_MS = 300L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1512,7 +1021,7 @@ private fun RowScope.ComposerField(input: MutableState<TextFieldValue>, state: C
         enabled = state.online,
         modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 12.dp).testTag("composer"),
         textStyle = TextStyle(color = c.fg, fontSize = Clauderc.fontSizes.body, lineHeight = 1.4.em),
-        cursorBrush = SolidColor(c.action),
+        cursorBrush = SolidColor(c.fg),
         maxLines = 5,
         decorationBox = { inner ->
             Box {
@@ -1825,7 +1334,7 @@ internal fun MessageList(
     // The snackbar is where a copied link says so.
     CompositionLocalProvider(LocalChatScroll provides scroll, LocalSnack provides snack, LocalRewind provides rewind) {
     LazyColumn(
-        // Bars floating over the list (清玻) take [padTop] and [padBottom] off what counts as in view.
+        // Bars floating over the list take [padTop] and [padBottom] off what counts as in view.
         modifier
             .fillMaxWidth()
             .stillLayer(list)
@@ -1905,7 +1414,7 @@ internal fun MessageList(
                             .padding(top = sp.sp1, bottom = sp.sp2),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("加载更早消息失败，点此重试", fontSize = Clauderc.fontSizes.caption, color = smallButtonTint(morePress, c.fg3))
+                        Text("加载更早消息失败，点此重试", fontSize = Clauderc.fontSizes.caption, color = smallButtonTint(c.fg3))
                     }
                 } else {
                     Box(Modifier.fillMaxWidth().padding(top = sp.sp1, bottom = sp.sp2), contentAlignment = Alignment.Center) {
@@ -1938,7 +1447,7 @@ private class ReadingSpot(private var at: Pair<Any, Float>? = null) {
 
 /** Space over a message: 浮墨 sets a new [turn] of the user's off from what came before it. */
 @Composable
-private fun messageGap(turn: Boolean): Dp = if (turn && Clauderc.style == UiStyle.Ink) 24.dp else Clauderc.spacing.sp2
+private fun messageGap(turn: Boolean): Dp = if (turn) 24.dp else Clauderc.spacing.sp2
 
 private sealed interface ChatEntry {
     val key: Any
@@ -2366,30 +1875,23 @@ private fun ChatItemView(item: ChatItem, working: Boolean, tools: ToolOutputs) {
 }
 
 /** Where the text of a reply starts inside the message column; grey lines align with it. */
-private fun replyTextStart(style: UiStyle): Dp = when (style) {
-    UiStyle.Clear -> 0.dp
-    UiStyle.Plate, UiStyle.Tile -> 14.dp
-    UiStyle.Ink -> 16.dp
-}
+private fun replyTextStart(): Dp = 16.dp
 
 /** Horizontal inset of a tool or subagent row inside the message column (demo.html .tline / .tool-h). */
-private fun toolRowHorizontal(style: UiStyle): Dp = when (style) {
-    UiStyle.Tile -> 14.dp
-    UiStyle.Clear, UiStyle.Plate, UiStyle.Ink -> 0.dp
-}
+private fun toolRowHorizontal(): Dp = 0.dp
 
 @Composable
-private fun toolRowText() = if (Clauderc.style == UiStyle.Ink) 14.sp else 13.sp
+private fun toolRowText() = 14.sp
 
 @Composable
 private fun Modifier.toolRowSize(): Modifier =
-    heightIn(min = if (Clauderc.style == UiStyle.Ink) 40.dp else 0.dp).padding(horizontal = toolRowHorizontal(Clauderc.style), vertical = 6.dp)
+    heightIn(min = 40.dp).padding(horizontal = toolRowHorizontal(), vertical = 6.dp)
 
 /** A short grey line in the message flow, like Claude Code's 「Interrupted」, its left edge lined up with Claude's text. */
 @Composable
 private fun Note(text: String, spinner: Boolean = false) {
     val sp = Clauderc.spacing
-    val side = replyTextStart(Clauderc.style)
+    val side = replyTextStart()
     Row(Modifier.fillMaxWidth().padding(start = side, end = side, top = sp.sp2, bottom = sp.sp2), verticalAlignment = Alignment.CenterVertically) {
         if (spinner) Spinner(size = 12.dp, color = Clauderc.colors.fg3)
         Text(text, Modifier.padding(start = if (spinner) sp.sp2 else 0.dp), fontSize = Clauderc.fontSizes.caption, color = Clauderc.colors.fg3)
@@ -2404,7 +1906,7 @@ private fun Note(text: String, spinner: Boolean = false) {
 private fun PeerNote(title: String, body: String) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val side = replyTextStart(Clauderc.style)
+    val side = replyTextStart()
     Column(Modifier.fillMaxWidth().padding(horizontal = side, vertical = sp.sp2), verticalArrangement = Arrangement.spacedBy(sp.sp1)) {
         Text(title, fontSize = Clauderc.fontSizes.caption, color = c.fg3)
         Text(body, color = c.fg2, fontSize = 15.sp, lineHeight = 1.55.em)
@@ -2454,7 +1956,7 @@ private fun AssistantChunk(entry: ChatEntry.ReplyChunk) {
 @Composable
 private fun UserBubble(item: ChatItem, onOpen: OpenImage) {
     val images = item.images.orEmpty()
-    val radiusPx = with(LocalDensity.current) { (if (Clauderc.style == UiStyle.Plate) 0.dp else 16.dp).toPx() }
+    val radiusPx = with(LocalDensity.current) { (16.dp).toPx() }
     // The whole row slides left to lay bare the rewind button (ChatRewind.kt).
     RewindRow(item) { slid ->
         UserBubbleLayout(item.text.orEmpty(), images.size, faded = false, queued = item.queued == true, modifier = slid) { i ->
@@ -2483,14 +1985,8 @@ private fun OutgoingBubble(out: Outgoing) {
 @Composable
 private fun UserBubbleLayout(text: String, pictures: Int, faded: Boolean, queued: Boolean = false, modifier: Modifier = Modifier, picture: @Composable (Int) -> Unit) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
-    val userFg = when (ui) {
-        UiStyle.Tile -> c.onAccent
-        UiStyle.Ink -> c.fg
-        UiStyle.Plate, UiStyle.Clear -> c.bg
-    }
-    val ink = ui == UiStyle.Ink
-    Box(modifier.fillMaxWidth().padding(top = if (ink) 0.dp else Clauderc.spacing.sp2).alpha(if (faded) 0.5f else 1f), contentAlignment = Alignment.CenterEnd) {
+    val userFg = c.fg
+    Box(modifier.fillMaxWidth().padding(top = 0.dp).alpha(if (faded) 0.5f else 1f), contentAlignment = Alignment.CenterEnd) {
         Column(Modifier.fillMaxWidth(0.82f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (pictures > 0) {
                 Row(if (text.isEmpty()) Modifier.rewindBand() else Modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(pictures) { picture(it) } }
@@ -2500,7 +1996,7 @@ private fun UserBubbleLayout(text: String, pictures: Int, faded: Boolean, queued
                 BubbleSelection(enabled = true, mine = true) {
                     RunsText(
                         runs, Int.MAX_VALUE, userFg,
-                        Modifier.rewindBand().testTag("userBubble").bubble(mine = true).padding(horizontal = 16.dp, vertical = if (ink) 12.dp else 10.dp),
+                        Modifier.rewindBand().testTag("userBubble").bubble(mine = true).padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -2514,35 +2010,19 @@ private fun UserBubbleLayout(text: String, pictures: Int, faded: Boolean, queued
 @Composable
 private fun Modifier.bubble(mine: Boolean, first: Boolean = true, last: Boolean = true): Modifier {
     val c = Clauderc.colors
-    return when (Clauderc.style) {
-        UiStyle.Clear -> if (mine) clip(RoundedCornerShape(22.dp)).background(c.fg) else this
-        UiStyle.Plate -> if (mine) {
-            background(c.fg)
-        } else {
-            drawBehind { drawRect(c.line, size = Size(2.dp.toPx(), size.height)) }.padding(start = 2.dp)
-        }
-        UiStyle.Tile -> if (mine) {
-            clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)).background(c.accent)
-        } else {
-            val top = if (first) 16.dp else 0.dp
-            val bottom = if (last) 16.dp else 0.dp
-            val shape = if (first || last) RoundedCornerShape(top, top, bottom, bottom) else RectangleShape
-            clip(shape).background(c.surface)
-        }
-        UiStyle.Ink -> if (mine) {
-            val shape = RoundedCornerShape(22.dp, 22.dp, 8.dp, 22.dp)
-            shadow(if (c.isDark) 0.dp else 6.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).clip(shape).background(c.float).border(1.dp, c.edge, shape)
-        } else if (first && last) {
-            val shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 8.dp)
-            clip(shape).background(c.card).border(1.dp, c.edge, shape)
-        } else {
-            // Split replies round only their outer top/bottom edges and leave touching seams open.
-            val top = if (first) 22.dp else 0.dp
-            val bottomEnd = if (last) 22.dp else 0.dp
-            val bottomStart = if (last) 8.dp else 0.dp
-            val shape = if (first || last) RoundedCornerShape(top, top, bottomEnd, bottomStart) else RectangleShape
-            clip(shape).background(c.card).inkChunkBorder(c.edge, first, last)
-        }
+    return if (mine) {
+        val shape = RoundedCornerShape(22.dp, 22.dp, 8.dp, 22.dp)
+        shadow(if (c.isDark) 0.dp else 6.dp, shape, ambientColor = c.scrim, spotColor = c.scrim).clip(shape).background(c.float).border(1.dp, c.edge, shape)
+    } else if (first && last) {
+        val shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 8.dp)
+        clip(shape).background(c.card).border(1.dp, c.edge, shape)
+    } else {
+        // Split replies round only their outer top/bottom edges and leave touching seams open.
+        val top = if (first) 22.dp else 0.dp
+        val bottomEnd = if (last) 22.dp else 0.dp
+        val bottomStart = if (last) 8.dp else 0.dp
+        val shape = if (first || last) RoundedCornerShape(top, top, bottomEnd, bottomStart) else RectangleShape
+        clip(shape).background(c.card).inkChunkBorder(c.edge, first, last)
     }
 }
 
@@ -2602,9 +2082,8 @@ private fun Modifier.inkChunkBorder(color: Color, first: Boolean, last: Boolean)
 /** A 96dp picture, a blank tile while it decodes; [onOpen], when set, opens it from where it sits on screen. */
 @Composable
 private fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, onOpen: ((Rect?) -> Unit)? = null) {
-    val ui = Clauderc.style
     val c = Clauderc.colors
-    val corner = if (ui == UiStyle.Plate) 0.dp else 16.dp
+    val corner = 16.dp
     val cornerPx = with(LocalDensity.current) { corner.toPx() }
     val thumbSpots = LocalThumbSpots.current
     val spotSlot = remember { ThumbSpots.Slot() }
@@ -2617,8 +2096,8 @@ private fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, onOpen: ((R
     }
     val press = remember { MutableInteractionSource() }
     val kind = PressKind.Attachment
-    val hit = if (onOpen != null && ui != UiStyle.Tile) pressProgress(press, kind).value else 0f
-    val fill = if (ui == UiStyle.Plate) lerp(c.bg, c.fg, 0.14f) else c.surface2
+    val hit = if (onOpen != null) pressProgress(press, kind).value else 0f
+    val fill = c.surface2
     val open = if (onOpen == null) Modifier else Modifier
         .onPlaced { spotSlot.coords = it }
         .clickable(press, null, role = Role.Button, onClickLabel = "查看图片") { onOpen(spotSlot.coords?.takeIf { it.isAttached }?.boundsInRoot()) }
@@ -2671,12 +2150,7 @@ private fun AssistantBubble(
             }
         }
     }
-    val pad = when (Clauderc.style) {
-        UiStyle.Tile -> PaddingValues(start = 14.dp, end = 14.dp, top = if (first) 12.dp else 0.dp, bottom = if (last) 12.dp else 0.dp)
-        UiStyle.Ink -> PaddingValues(start = 16.dp, end = 16.dp, top = if (first) 12.dp else 0.dp, bottom = if (last) 12.dp else 0.dp)
-        UiStyle.Clear -> PaddingValues(0.dp)
-        UiStyle.Plate -> PaddingValues(start = 12.dp)
-    }
+    val pad = PaddingValues(start = 16.dp, end = 16.dp, top = if (first) 12.dp else 0.dp, bottom = if (last) 12.dp else 0.dp)
     // While it types out, nothing in it can be selected.
     BubbleSelection(enabled = selectable, mine = false, copyAll = fullText) {
         ReplyBlocks(
@@ -2845,7 +2319,6 @@ private fun ToolGroupRow(items: List<ChatItem>, working: Boolean, outputs: ToolO
     val scope = rememberCoroutineScope()
     val scroll = LocalChatScroll.current
     val turn by animateFloatAsState(if (fold.expanded) 90f else 0f, Motion.turn(), label = "chevron")
-    val plate = Clauderc.style == UiStyle.Plate
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -2859,8 +2332,8 @@ private fun ToolGroupRow(items: List<ChatItem>, working: Boolean, outputs: ToolO
             Text(
                 remember(tools, c.fg, c.danger) { groupSummary(tools, c.fg, c.danger) },
                 Modifier.weight(1f),
-                fontSize = if (plate) 12.sp else toolRowText(),
-                fontFamily = if (plate) MonoFamily else null,
+                fontSize = toolRowText(),
+                fontFamily = null,
                 lineHeight = 1.5.em,
                 color = c.fg2,
                 maxLines = 1,
@@ -2980,343 +2453,6 @@ private fun FoldText(text: AnnotatedString, fetching: Boolean = false) {
     }
 }
 
-/**
- * Post-answer banner floating above the composer when another online session is still waiting for confirmation
- * (demo.html showNextBar / .next-slot): lets the user hop across pending approvals in one tap.
- */
-@Composable
-private fun NextPendingBanner(
-    entry: PendingEntry,
-    onOpen: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val ui = Clauderc.style
-    val press = remember { MutableInteractionSource() }
-    val hit by pressProgress(press, PressKind.Pending)
-    val arrowShift = if (ui == UiStyle.Plate) 6.dp * hit else 0.dp
-    val surface = when (ui) {
-        UiStyle.Ink -> Modifier.inkSurface(c.float, c.edge, 22.dp)
-        UiStyle.Tile -> Modifier.tileSurface(c.card, 20.dp)
-        UiStyle.Clear -> Modifier.clip(RoundedCornerShape(22.dp)).glassPane(LocalGlassSource.current)
-        UiStyle.Plate -> Modifier.plateHardShadow(c.fg, 3.dp, hit).plateBox(c.bg, c.fg, 2.dp)
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (ui == UiStyle.Plate) 18.dp else sp.sp3, vertical = sp.sp1)
-            .pressShrink(press, PressKind.Pending)
-            .then(surface)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(PressKind.Pending, corner = 22.dp), role = Role.Button, onClick = onOpen)
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
-            .testTag("nextPendingBanner"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StatusGlyph(Glyph.Need)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                "下一个待确认 · ${entry.machineName}",
-                fontSize = 11.5.sp,
-                fontFamily = if (ui == UiStyle.Plate) MonoFamily else null,
-                color = c.fg3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                display(entry.session),
-                fontSize = 14.sp,
-                fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
-                color = c.fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        val tagBg = when (ui) {
-            UiStyle.Ink -> c.inverse
-            UiStyle.Plate -> c.fg
-            else -> c.accent
-        }
-        val tagFg = when (ui) {
-            UiStyle.Ink -> c.onInverse
-            UiStyle.Plate -> c.bg
-            else -> c.onAccent
-        }
-        Row(
-            Modifier
-                .clip(if (ui == UiStyle.Plate) RectangleShape else CircleShape)
-                .background(tagBg)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "下一个",
-                fontSize = 12.5.sp,
-                fontFamily = if (ui == UiStyle.Plate) MonoFamily else null,
-                fontWeight = FontWeight.Bold,
-                color = tagFg,
-            )
-            if (ui == UiStyle.Plate) {
-                Text(
-                    "→",
-                    fontSize = 12.5.sp,
-                    fontFamily = MonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = tagFg,
-                    modifier = Modifier.offset(x = arrowShift),
-                )
-            }
-        }
-        SymbolButton(Symbols.Close, "关闭提示", onClick = onDismiss, small = true, tint = c.faint)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Composer(state: ChatUiState, actions: ChatActions, input: MutableState<TextFieldValue>, onAttach: () -> Unit, onModels: () -> Unit) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val haptic = LocalHapticFeedback.current
-    val ui = Clauderc.style
-    val wrap = if (ui == UiStyle.Plate) c.bg else Color.Transparent
-    var field by input
-    val text = field.text
-    ClearFocusOnKeyboardHide()
-    val word = if (field.selection.collapsed) slashWord(text, field.selection.end) else null
-    val hits = filterCommands(state.commands, word)
-    val enabled = state.online
-    // The blocks over the input rise whole over the messages as their room opens, so each brings the gap
-    // under it into that room and paints the page behind it, out over the side padding too.
-    val plate = ui == UiStyle.Plate
-    val sidePad = if (plate) 18.dp else sp.sp3
-    val block = if (plate) Modifier.coverBehind(wrap, sidePad) else Modifier.coverBehind(wrap, sp.sp3).padding(bottom = sp.sp2)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(wrap)
-            .then(if (plate) Modifier.topLine(c.fg, 2.dp) else Modifier)
-            .navigationBarsPadding()
-            .padding(start = sidePad, end = sidePad, top = if (plate) 2.dp else sp.sp2, bottom = if (plate) 14.dp else sp.sp3),
-    ) {
-        // Keep the last matches while the popup leaves.
-        var shown by remember { mutableStateOf(emptyList<Command>() to "") }
-        if (hits != null && word != null) shown = hits to word.query
-        // The popup floats over the messages with its bottom just over the input area: it takes no room.
-        val overlap = with(LocalDensity.current) { (sp.sp2 - 2.dp).roundToPx() }
-        Lift(visible = hits != null && enabled, modifier = Modifier.floatAbove(overlap)) {
-            SlashPopup(shown.first, query = shown.second) { cmd ->
-                selectCommand(cmd, word, text, input, actions, haptic, onModels)
-            }
-        }
-        // Round 10: the task list sits over the status line. Keep the last list while the bar leaves.
-        var tasks by remember { mutableStateOf(state.tasks) }
-        if (state.tasks.isNotEmpty()) tasks = state.tasks
-        Lift(visible = state.tasks.isNotEmpty()) {
-            Column(block) {
-                TaskBar(tasks, inIsland = plate)
-                if (plate) HorizontalDivider(thickness = 1.dp, color = c.line)
-            }
-        }
-        Lift(visible = state.state == SessionState.Working) {
-            Column(block) {
-                WorkingRow(state.workingSinceMillis, enabled, actions.onInterrupt, state.activity, inIsland = plate)
-                if (plate) HorizontalDivider(thickness = 1.dp, color = c.line)
-            }
-        }
-        // Where 「工作中」 sits: the session waits on something only the terminal can show. Not while the
-        // agent rewinds: the panel it has open is what reads as a dialog.
-        Lift(visible = state.unknownDialog && state.pending == null && !state.rewinding) {
-            Column(block) {
-                BlockedRow(enabled, actions.onOpenTerm)
-                if (plate) HorizontalDivider(thickness = 1.dp, color = c.line)
-            }
-        }
-        // Keep the last limit while the row leaves.
-        var limit by remember { mutableStateOf(state.limit) }
-        state.limit?.let { limit = it }
-        Lift(visible = state.limit != null) {
-            limit?.let { l ->
-                Column(block) {
-                    LimitRow(l, state.resumeText, enabled, actions.onResumeText, actions.onAutoResume, inIsland = plate)
-                    if (plate) HorizontalDivider(thickness = 1.dp, color = c.line)
-                }
-            }
-        }
-        Lift(visible = state.attachments.isNotEmpty()) {
-            // The pictures scroll; the size used stays at the end, however many there are.
-            AttachmentStrip(state, actions, block.fillMaxWidth().padding(horizontal = sp.sp1)) {
-                val press = remember { MutableInteractionSource() }
-                val tileShape = RoundedCornerShape(if (plate) 0.dp else 12.dp)
-                Box(
-                    Modifier
-                        .pressShrink(press, PressKind.Attach)
-                        .size(60.dp)
-                        .clip(tileShape)
-                        .background(c.surface)
-                        .then(if (plate) Modifier.border(1.dp, c.fg, tileShape) else Modifier)
-                        .clickable(press, controlPress(PressKind.Attach), role = Role.Button, onClickLabel = "再添加图片", onClick = onAttach),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Symbols.Add, contentDescription = "再添加图片", tint = c.fg2) }
-            }
-        }
-        var shownError by remember { mutableStateOf("") }
-        state.attachError?.let { shownError = it }
-        Lift(visible = state.attachError != null) {
-            Text(shownError, block.fillMaxWidth().padding(horizontal = sp.sp2), fontSize = Clauderc.fontSizes.caption, color = c.danger, lineHeight = 1.5.em)
-        }
-        if (plate) {
-            // 印版 input row (demo.html .input): bottom-sweeping 90°-spinning + button, animated underline field, and double-stamp Send button with upward arrow nudge.
-            var focused by remember { mutableStateOf(false) }
-            val focusRule by animateFloatAsState(
-                targetValue = if (focused) 1f else 0f,
-                animationSpec = tween(420, easing = Motion.plateEasePress),
-                label = "plateInputFocusRule",
-            )
-            val attachPress = remember { MutableInteractionSource() }
-            val attachSweep by pressProgress(attachPress, PressKind.Attach, sweep = true)
-            val attachRot = 90f * pressProgress(attachPress, PressKind.Attach).value
-            val attachTint = if (enabled) lerp(c.fg, c.bg, attachSweep) else c.fg3
-            val canSend = enabled && !state.sending && !state.rewinding && (text.isNotBlank() || state.attachments.isNotEmpty())
-            val sendPress = remember { MutableInteractionSource() }
-            val arrowLift = (-4).dp * pressProgress(sendPress, PressKind.Send).value
-            val sendFill = if (canSend) c.fg else c.surface2
-            val sendFg = if (canSend) c.bg else c.fg3
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 4.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Box(
-                    Modifier
-                        .pressShrink(attachPress, PressKind.Attach)
-                        .size(36.dp)
-                        .background(c.bg, RectangleShape)
-                        .plateSweepFill(attachSweep, c.fg, PlateSweep.BottomToTop)
-                        .border(1.5.dp, if (enabled) c.fg else c.fg3, RectangleShape)
-                        .clickable(attachPress, indication = null, enabled = enabled, role = Role.Button, onClick = onAttach)
-                        .semantics { contentDescription = "添加图片" }
-                        .testTag("plateAttachBtn"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Symbols.Add,
-                        contentDescription = null,
-                        tint = attachTint,
-                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = attachRot },
-                    )
-                }
-                BasicTextField(
-                    value = field,
-                    onValueChange = {
-                        if (it.text != field.text) actions.onDraft(it.text)
-                        field = it
-                    },
-                    enabled = enabled,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 36.dp)
-                        .onFocusChanged { focused = it.isFocused }
-                        .drawBehind {
-                            val baseH = 1.5.dp.toPx()
-                            drawRect(c.fg, Offset(0f, size.height - baseH), Size(size.width, baseH))
-                            if (focusRule > 0.005f) {
-                                val thickH = 3.dp.toPx()
-                                val w = size.width * focusRule
-                                drawRect(c.fg, Offset((size.width - w) / 2f, size.height - thickH), Size(w, thickH))
-                            }
-                        }
-                        .padding(vertical = 8.dp)
-                        .testTag("composer"),
-                    textStyle = TextStyle(color = c.fg, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.4.em),
-                    cursorBrush = SolidColor(c.fg),
-                    maxLines = 5,
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (text.isEmpty()) {
-                                Text(
-                                    composerHint(state),
-                                    color = c.fg3,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Normal,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
-                Box(
-                    Modifier
-                        .pressShrink(sendPress, PressKind.Send)
-                        .size(36.dp)
-                        .plateStamp(sendFill, c.bg, c.fg, source = sendPress, enabled = canSend)
-                        .clickable(sendPress, null, enabled = canSend, role = Role.Button, onClickLabel = "发送") {
-                            sendInput(text, input, state.commands, actions, haptic, onModels)
-                        }
-                        .semantics { contentDescription = "发送" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Symbols.ArrowUpward,
-                        contentDescription = null,
-                        tint = sendFg,
-                        modifier = Modifier.size(20.dp).offset(y = arrowLift),
-                    )
-                }
-            }
-        } else {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .glassPane(LocalGlassSource.current)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(sp.sp1),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                val attachPress = remember { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .pressShrink(attachPress, PressKind.Attach)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable(attachPress, controlPress(PressKind.Attach, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onAttach),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Symbols.Image, contentDescription = "添加图片", tint = if (enabled) c.fg2 else c.faint) }
-                ComposerField(input, state, actions.onDraft)
-                val canSend = enabled && !state.sending && !state.rewinding && (text.isNotBlank() || state.attachments.isNotEmpty())
-                val sendPress = remember { MutableInteractionSource() }
-                val sendFill = if (canSend) c.fg else c.surface2
-                val sendFg = if (canSend) c.bg else c.fg3
-                Box(
-                    Modifier
-                        .pressShrink(sendPress, PressKind.Send)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(sendFill)
-                        .then(if (canSend) Modifier.topHighlight(Color.White.copy(alpha = 0.22f)) else Modifier)
-                        .clickable(sendPress, controlPress(PressKind.Send, PressTone.Primary, corner = 100.dp), enabled = canSend, role = Role.Button, onClickLabel = "发送") {
-                            sendInput(text, input, state.commands, actions, haptic, onModels)
-                        }
-                        .semantics { contentDescription = "发送" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Symbols.ArrowUpward, contentDescription = null, tint = sendFg, modifier = Modifier.size(22.dp))
-                }
-            }
-        }
-    }
-}
-
-/** Paints [color] behind a block that rises over the messages, out over [sides] of padding on either side. */
-private fun Modifier.coverBehind(color: Color, sides: Dp) = drawBehind {
-    val s = sides.toPx()
-    drawRect(color, topLeft = Offset(-s, 0f), size = Size(size.width + 2 * s, size.height))
-}
-
 /** Takes no room: the content sits over the top edge, its bottom [overlap] pixels below it. */
 private fun Modifier.floatAbove(overlap: Int) = layout { measurable, constraints ->
     val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
@@ -3335,12 +2471,7 @@ internal fun WorkingRow(sinceMillis: Long?, enabled: Boolean, onInterrupt: (() -
     val pill = if (inIsland) {
         Modifier.heightIn(min = 44.dp).padding(start = 18.dp, end = 8.dp)
     } else {
-        when (Clauderc.style) {
-            UiStyle.Clear -> Modifier.heightIn(min = 40.dp).clip(CircleShape).glassPane(LocalGlassSource.current).padding(start = sp.sp4, end = sp.sp1)
-            UiStyle.Tile -> Modifier.heightIn(min = 40.dp).tileSurface(c.float, 999.dp).padding(start = sp.sp4, end = sp.sp1)
-            UiStyle.Ink -> Modifier.heightIn(min = 40.dp).inkSurface(c.float, c.edge, 999.dp).padding(start = sp.sp4, end = sp.sp1)
-            UiStyle.Plate -> Modifier.plateBox(c.bg, c.fg, 1.5.dp).padding(start = sp.sp3, end = sp.sp2)
-        }
+        Modifier.heightIn(min = 40.dp).inkSurface(c.float, c.edge, 999.dp).padding(start = sp.sp4, end = sp.sp1)
     }
     Row(
         Modifier.fillMaxWidth().then(pill),
@@ -3366,68 +2497,9 @@ internal fun WorkingRow(sinceMillis: Long?, enabled: Boolean, onInterrupt: (() -
             }
         }
         if (onInterrupt != null) {
-            if (Clauderc.style == UiStyle.Plate) {
-                PlateStopButton(enabled = enabled, onClick = onInterrupt)
-            } else {
-                TextAction("中断", onClick = onInterrupt, tone = TextTone.Ink, enabled = enabled,
-                    pressKind = if (Clauderc.style == UiStyle.Ink) PressKind.Attach else PressKind.Button)
-            }
+            TextAction("中断", onClick = onInterrupt, tone = TextTone.Ink, enabled = enabled,
+                pressKind = PressKind.Attach)
         }
-    }
-}
-
-/**
- * 印版's differentiated vermilion danger stop button (demo.html `.working .stop`):
- * 32dp square with 1.5dp vermilion border, 2dp vermilion hard shadow collapsing on press,
- * 10dp inner square inverting to white on vermilion press fill, and an infinite pulsing outer
- * vermilion alert frame driven off the shared [LocalLoopClock].
- */
-@Composable
-private fun PlateStopButton(enabled: Boolean, onClick: () -> Unit) {
-    val c = Clauderc.colors
-    val clock = LocalLoopClock.current
-    if (enabled) clock.Use()
-    val pulse by remember(clock, enabled) {
-        derivedStateOf {
-            if (!enabled) 0f else (clock.millis % Motion.PLATE_DANGER_PULSE_MS) / Motion.PLATE_DANGER_PULSE_MS.toFloat()
-        }
-    }
-    val press = remember { MutableInteractionSource() }
-    val hit by pressProgress(press, PressKind.Stamp)
-    val accent = if (enabled) c.danger else c.fg3
-    val boxFill = lerp(c.bg, c.danger, hit)
-    val innerFill = lerp(accent, Color.White, hit)
-    Box(
-        Modifier
-            .padding(vertical = 4.dp, horizontal = 2.dp)
-            .pressShrink(press, PressKind.Stamp)
-            .size(32.dp)
-            .drawBehind {
-                // Infinite pulsing vermilion outer alert ring.
-                if (enabled) {
-                    val p = pulse.coerceIn(0f, 1f)
-                    val scale = 1f + 0.22f * p
-                    val alpha = 0.72f * (1f - p)
-                    val base = 4.dp.toPx()
-                    val rw = (size.width + base * 2f) * scale
-                    val rh = (size.height + base * 2f) * scale
-                    drawRect(
-                        color = c.danger.copy(alpha = alpha),
-                        topLeft = Offset((size.width - rw) / 2f, (size.height - rh) / 2f),
-                        size = Size(rw, rh),
-                        style = Stroke(1.dp.toPx()),
-                    )
-                }
-            }
-            .plateHardShadow(accent, 2.dp, if (enabled) hit else 1f)
-            .background(boxFill, RectangleShape)
-            .border(1.5.dp, accent, RectangleShape)
-            .clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "中断" }
-            .testTag("plateStopButton"),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(10.dp).background(innerFill, RectangleShape))
     }
 }
 
@@ -3450,7 +2522,7 @@ private const val STAR_FRAME_MILLIS = 120
 private fun CliStar(visible: Boolean) {
     val c = Clauderc.colors
     val measurer = rememberTextMeasurer()
-    val style = TextStyle(color = c.action, fontSize = 15.sp)
+    val style = TextStyle(color = c.fg, fontSize = 15.sp)
     val frames = remember(measurer, style) { StarFrames.map { measurer.measure(it, style) } }
     Box(Modifier.size(14.dp, 20.dp).testTag("cliStar")) {
         if (visible) {
@@ -3514,16 +2586,13 @@ private fun BlockedRow(enabled: Boolean, onOpenTerm: () -> Unit) {
  * then and the switch that has the agent send it; with the switch on, when it will go out, in the accent.
  */
 @Composable
-private fun LimitRow(limit: clauderc.app.protocol.Limit, text: String, enabled: Boolean, onText: (String) -> Unit, onSwitch: (Boolean) -> Unit, inIsland: Boolean = false) {
+private fun LimitRow(limit: clauderc.app.protocol.Limit, text: String, enabled: Boolean, onText: (String) -> Unit, onSwitch: (Boolean) -> Unit) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
-    val plate = ui == UiStyle.Plate
-    val surface = if (inIsland) Modifier else Modifier.clip(RoundedCornerShape(22.dp)).glassPane(LocalGlassSource.current)
-    val small = if (plate) 12.sp else Clauderc.fontSizes.label
+    val small = Clauderc.fontSizes.label
     val on = limit.autoResume != null
     Column(
-        Modifier.fillMaxWidth().then(surface).padding(start = sp.sp4, end = sp.sp2, top = sp.sp3, bottom = sp.sp2).testTag("limitRow"),
+        Modifier.fillMaxWidth().padding(start = sp.sp4, end = sp.sp2, top = sp.sp3, bottom = sp.sp2).testTag("limitRow"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val kind = when (limit.window) {
@@ -3534,38 +2603,33 @@ private fun LimitRow(limit: clauderc.app.protocol.Limit, text: String, enabled: 
         Text(
             buildAnnotatedString {
                 append("${kind}限额，${clauderc.app.ui.TimeText.resets(limit.resetsAt)}")
-                limit.autoResume?.let { r -> withStyle(SpanStyle(color = c.action)) { append(" · ${clauderc.app.ui.TimeText.ahead(r.at)} 自动发出") } }
+                limit.autoResume?.let { r -> withStyle(SpanStyle(color = c.fg)) { append(" · ${clauderc.app.ui.TimeText.ahead(r.at)} 自动发出") } }
             },
             fontSize = small,
-            fontFamily = if (plate) MonoFamily else null,
+            fontFamily = null,
             color = c.fg2,
             modifier = Modifier.testTag("limitText"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(sp.sp3), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "到点发送",
-                fontSize = if (plate) 13.sp else Clauderc.fontSizes.label,
-                fontFamily = if (plate) MonoFamily else null,
-                fontWeight = if (plate) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                fontSize = Clauderc.fontSizes.label,
+                fontFamily = null,
+                fontWeight = null,
                 color = c.fg,
             )
-            val field = when (ui) {
-                UiStyle.Clear -> Modifier.clip(RoundedCornerShape(Clauderc.radii.sm)).background(c.fg.copy(alpha = 0.06f))
-                UiStyle.Plate -> Modifier.background(c.bg).border(1.5.dp, c.fg)
-                UiStyle.Tile -> Modifier.clip(RoundedCornerShape(12.dp)).background(c.surface)
-                UiStyle.Ink -> Modifier.clip(RoundedCornerShape(12.dp)).background(c.surface2).border(1.dp, c.edge, RoundedCornerShape(12.dp))
-            }
+            val field = Modifier.clip(RoundedCornerShape(12.dp)).background(c.surface2).border(1.dp, c.edge, RoundedCornerShape(12.dp))
             BasicTextField(
                 value = text,
                 onValueChange = onText,
                 enabled = enabled,
                 singleLine = true,
                 modifier = Modifier.weight(1f).heightIn(min = 36.dp).then(field).padding(horizontal = sp.sp3).testTag("limitInput"),
-                textStyle = TextStyle(color = c.fg, fontSize = if (plate) 14.sp else Clauderc.fontSizes.body, fontFamily = if (plate) MonoFamily else null),
-                cursorBrush = SolidColor(c.action),
+                textStyle = TextStyle(color = c.fg, fontSize = Clauderc.fontSizes.body, fontFamily = null),
+                cursorBrush = SolidColor(c.fg),
                 decorationBox = { inner ->
                     Box(Modifier.heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) {
-                        if (text.isEmpty()) Text("要发的话", color = c.fg3, fontSize = if (plate) 14.sp else Clauderc.fontSizes.body)
+                        if (text.isEmpty()) Text("要发的话", color = c.fg3, fontSize = Clauderc.fontSizes.body)
                         inner()
                     }
                 },
@@ -3617,7 +2681,7 @@ private fun SlashPopup(hits: List<Command>, query: String, onPick: (Command) -> 
                         val at = if (query.isEmpty()) -1 else cmd.name.lowercase().indexOf(query.lowercase())
                         if (at < 0) append(cmd.name) else {
                             append(cmd.name.substring(0, at))
-                            withStyle(SpanStyle(color = c.action)) { append(cmd.name.substring(at, at + query.length)) }
+                            withStyle(SpanStyle(color = c.fg)) { append(cmd.name.substring(at, at + query.length)) }
                             append(cmd.name.substring(at + query.length))
                         }
                     },

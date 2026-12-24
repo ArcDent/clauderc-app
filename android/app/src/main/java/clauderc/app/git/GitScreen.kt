@@ -2,48 +2,30 @@ package clauderc.app.git
 
 import clauderc.app.ui.components.smallPressButton
 import clauderc.app.ui.components.smallButtonTint
-import clauderc.app.ui.components.CardCorner
 import clauderc.app.ui.components.FieldLabel
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.LocalMorphClosing
-import clauderc.app.ui.components.PlateClipShape
-import clauderc.app.ui.components.PlateSweep
 import clauderc.app.ui.components.UnderlineField
-import clauderc.app.ui.components.inkMorphClose
-import clauderc.app.ui.components.inkMorphConfirm
-import clauderc.app.ui.components.panelConfirm
+import clauderc.app.ui.components.LocalMorphConfirm
 import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.plateBox
-import clauderc.app.ui.components.plateHardShadow
-import clauderc.app.ui.components.plateStamp
-import clauderc.app.ui.components.plateSweepFill
-import clauderc.app.ui.components.growSwap
-import clauderc.app.ui.components.rememberGrowSwap
+import clauderc.app.ui.components.contentSwap
+import clauderc.app.ui.components.LocalSwapInEnabled
+import clauderc.app.ui.components.rememberContentSwap
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.components.rememberSwapIn
 import clauderc.app.ui.components.swapIn
-import clauderc.app.ui.components.tileSurface
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
@@ -66,23 +48,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import clauderc.app.sessions.ClearGlassTopBar
-import clauderc.app.sessions.TileMiniBar
-import clauderc.app.ui.components.glassPane
-import clauderc.app.ui.components.topHighlight
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -90,8 +62,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,23 +73,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -125,13 +90,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.UiStyle
 import clauderc.app.machines.NavClearance
-import clauderc.app.machines.PendingJumpBadge
 import clauderc.app.protocol.Commit
 import clauderc.app.protocol.FileChange
 import clauderc.app.protocol.FileStatus
@@ -143,9 +105,6 @@ import clauderc.app.sessions.InkTopRight
 import clauderc.app.sessions.shortPath
 import clauderc.app.ui.TimeText
 import clauderc.app.ui.baseName
-import clauderc.app.ui.components.AppBar
-import clauderc.app.ui.components.BarSubButton
-import clauderc.app.ui.components.BarTitle
 import clauderc.app.ui.components.ClaudercDialog
 import clauderc.app.ui.components.ClaudercSheet
 import clauderc.app.ui.components.Glyph
@@ -160,19 +119,12 @@ import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.SpinKind
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
-import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.captureAnchor
 import clauderc.app.ui.components.rememberAnchorBox
-import androidx.compose.ui.graphics.RectangleShape
-import clauderc.app.ui.components.groupItem
-import clauderc.app.ui.theme.pressPose
-import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.listRowPress
-import clauderc.app.ui.theme.pressClickable
 import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.PressRow
-import clauderc.app.ui.theme.PressTone
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
@@ -180,17 +132,14 @@ import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.pressShrink
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 class GitActions(
     val onRefresh: () -> Unit = {},
     val onPickDir: (String) -> Unit = {},
     val onTab: (GitTab) -> Unit = {},
     val onLoadMore: () -> Unit = {},
-    val onOpenCommit: (String) -> Unit = {},
-    val onOpenDiff: (path: String, staged: Boolean) -> Unit = { _, _ -> },
-    val onOpenCommitAt: ((hash: String, anchor: Rect?) -> Unit)? = null,
-    val onOpenDiffAt: ((path: String, staged: Boolean, anchor: Rect?) -> Unit)? = null,
+    val onOpenCommit: (hash: String, anchor: Rect?) -> Unit = { _, _ -> },
+    val onOpenDiff: (path: String, staged: Boolean, anchor: Rect?) -> Unit = { _, _, _ -> },
     val onLoadBranches: () -> Unit = {},
     /** The operation and the directory it was asked for. */
     val onRequest: (GitOp, String?) -> Unit = { _, _ -> },
@@ -211,14 +160,11 @@ fun GitScreen(
     state: GitUiState,
     actions: GitActions,
     snack: SnackState = remember { SnackState() },
-    pendingCount: Int = 0,
-    onOpenPending: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
     machines: List<Machine> = emptyList(),
     currentMachineId: String? = null,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     // An open sheet belongs to the machine it was opened on.
     var sheet by remember(currentMachineId) { mutableStateOf<GitSheet?>(null) }
     val dir = state.dir
@@ -226,219 +172,85 @@ fun GitScreen(
     val inkTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 74.dp
     val timelineList = rememberLazyListState()
     val changesList = rememberLazyListState()
-    val clearHaze = if (ui == UiStyle.Clear) rememberHazeState() else null
-    val clearScrollPx = with(LocalDensity.current) { 90.dp.toPx() }
-    val tileScrollPx = with(LocalDensity.current) { 70.dp.toPx() }
-    val clearScrolled by remember(state.tab, timelineList, changesList, clearScrollPx) {
-        derivedStateOf {
-            val active = if (state.tab == GitTab.Log) timelineList else changesList
-            active.firstVisibleItemIndex > 0 || active.firstVisibleItemScrollOffset > clearScrollPx
-        }
-    }
-    val tileScrolled by remember(state.tab, timelineList, changesList, tileScrollPx) {
-        derivedStateOf {
-            val active = if (state.tab == GitTab.Log) timelineList else changesList
-            active.firstVisibleItemIndex > 0 || active.firstVisibleItemScrollOffset > tileScrollPx
-        }
-    }
     val gitLoading = dir != null && !state.notRepo && state.loading && state.status == null && state.commits.isEmpty()
     val loadReveal = rememberLoadReveal(loading = gitLoading, ready = !gitLoading && dir != null)
     var hadMachine by remember { mutableStateOf(currentMachineId != null) }
     val machineSwap = rememberSwapIn(key = currentMachineId, shift = true, enabled = hadMachine)
     if (currentMachineId != null && !hadMachine) hadMachine = true
-    val tabGrow = rememberGrowSwap()
-    LaunchedEffect(currentMachineId, dir) { tabGrow.clear() }
-    var tapTargetTab by remember(currentMachineId, dir) { mutableStateOf<GitTab?>(null) }
-    var lastTab by remember(currentMachineId, dir) { mutableStateOf(state.tab) }
-    var tabSwapGen by remember(currentMachineId, dir) { mutableIntStateOf(0) }
-    if (state.tab != lastTab) {
-        if (state.tab != tapTargetTab) {
-            tabGrow.clear()
-            tabSwapGen++
-        }
-        tapTargetTab = null
-        lastTab = state.tab
-    }
-    val tabSwap = rememberSwapIn(key = tabSwapGen, shift = true, enabled = !gitLoading && !tabGrow.running)
+    val swap = rememberContentSwap<GitTab>(currentMachineId to dir)
+    val settled = LocalSwapInEnabled.current
+    if (!settled) SideEffect { swap.cancel() }
+    val tabSwap = key(swap) { rememberSwapIn(state.tab, enabled = !gitLoading && !swap.suppressEntrance(state.tab)) }
     val hasChanges = state.status?.let { it.staged.isNotEmpty() || it.unstaged.isNotEmpty() } == true
 
     val needStage = { snack.show("先点右侧 + 暂存要提交的文件") }
     val openCommit: (Rect?) -> Unit = { sheet = GitSheet.Commit(it) }
-    val page: @Composable (GitTab) -> Unit = { tab ->
-        if (tab == GitTab.Log) Timeline(state, actions, timelineList)
-        else StatusPage(
-            state, actions, changesList, pendingCount, clearHaze,
-            onNeedStage = needStage, onOpenCommit = openCommit, showCommitBar = ui != UiStyle.Ink,
-        )
-    }
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (clearHaze != null) Modifier.hazeSource(clearHaze) else Modifier)
                 .imePadding()
-                .padding(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp),
+                .padding(top = inkTopPad),
         ) {
-            when (ui) {
-                UiStyle.Ink -> Unit
-                UiStyle.Plate -> PlateGitHeader(
-                    dir = dir,
-                    machineName = currentMachine?.name,
-                    pendingCount = pendingCount,
-                    onRefresh = actions.onRefresh,
-                    onPickRepo = { sheet = GitSheet.Repo() },
-                    onOpenPending = onOpenPending,
-                )
-                UiStyle.Clear -> ClearGitHeader(
-                    dir = dir,
-                    machineName = currentMachine?.name,
-                    repoOpen = sheet is GitSheet.Repo,
-                    onPickRepo = { sheet = GitSheet.Repo() },
-                    onBranches = { actions.onLoadBranches(); sheet = GitSheet.Branches() },
-                    onRefresh = actions.onRefresh,
-                )
-                UiStyle.Tile -> TileGitHeader(
-                    dir = dir,
-                    machineName = currentMachine?.name,
-                    pendingCount = pendingCount,
-                    onPickRepo = { sheet = GitSheet.Repo() },
-                    onBranches = { actions.onLoadBranches(); sheet = GitSheet.Branches() },
-                    onRefresh = actions.onRefresh,
-                    onOpenPending = onOpenPending,
-                )
-            }
             Box(Modifier.weight(1f).fillMaxWidth().swapIn(machineSwap)) {
                 when {
                     dir == null -> Empty("还没有目录", null, "选择目录", Modifier.swapIn(loadReveal)) { sheet = GitSheet.Repo() }
                     state.notRepo -> Empty("不是 git 仓库", shortPath(dir), "换一个目录", Modifier.swapIn(loadReveal)) { sheet = GitSheet.Repo() }
                     else -> Column(Modifier.fillMaxSize()) {
-                        Tabs(
-                            state = state,
-                            onTab = actions.onTab,
-                            clearHaze = clearHaze,
-                            onInkTab = { next, at ->
-                                if (next != state.tab) {
-                                    tapTargetTab = next
-                                    tabGrow.start(at) { actions.onTab(next) }
-                                } else if (tabGrow.cancelPending()) {
-                                    tapTargetTab = null
-                                }
-                            },
-                        )
+                        Tabs(state, swap.target ?: state.tab) { next ->
+                            val change = {
+                                (if (next == GitTab.Log) timelineList else changesList).requestScrollToItem(0)
+                                actions.onTab(next)
+                            }
+                            // The page itself is still sliding in: no second animation inside it.
+                            if (settled) swap.swapTo(state.tab, next, commit = change) else if (next != state.tab) change()
+                        }
                         BranchBar(state) { rect -> actions.onLoadBranches(); sheet = GitSheet.Branches(rect) }
                         if (gitLoading) {
                             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { PageSpinner() }
-                        } else if (ui == UiStyle.Plate) {
-                            // 印版: leaving pane wipes out to the right while the new pane prints in from the left.
-                            AnimatedContent(
-                                targetState = state.tab,
-                                modifier = Modifier.weight(1f),
-                                transitionSpec = {
-                                    fadeIn(tween(510), initialAlpha = 0.999f)
-                                        .togetherWith(fadeOut(tween(210), targetAlpha = 0.999f))
-                                },
-                                label = "plateGitPanes",
-                            ) { tab ->
-                                val leftClip by transition.animateFloat(
-                                    transitionSpec = { tween(210, easing = Motion.inkEaseIn) },
-                                    label = "platePaneWipe",
-                                ) { st -> if (st == EnterExitState.PostExit) 1f else 0f }
-                                val rightClip by transition.animateFloat(
-                                    transitionSpec = { tween(420, delayMillis = 90, easing = Motion.plateEasePress) },
-                                    label = "platePanePrint",
-                                ) { st -> if (st == EnterExitState.PreEnter) 0f else 1f }
-                                val paneShape = remember { PlateClipShape({ leftClip }, { rightClip }) }
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            clip = leftClip > 0.001f || rightClip < 0.999f
-                                            shape = paneShape
-                                        },
-                                ) {
-                                    page(tab)
-                                }
-                            }
-                        } else if (ui == UiStyle.Ink) {
-                            // 浮墨: commit bar sits outside GrowSwap so only the list pane expands from the tap.
+                        } else {
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 Box(
                                     Modifier
                                         .fillMaxSize()
                                         .swapIn(loadReveal)
                                         .swapIn(tabSwap)
-                                        .growSwap(tabGrow, c.bg, c.fg),
+                                        .contentSwap(swap),
                                 ) {
-                                    page(state.tab)
+                                    if (state.tab == GitTab.Log) Timeline(state, actions, timelineList)
+                                    else StatusPage(state, actions, changesList)
                                 }
                                 GitCommitBarOverlay(
-                                    visible = state.tab == GitTab.Status && hasChanges,
+                                    visible = (swap.target ?: state.tab) == GitTab.Status && hasChanges,
                                     state = state,
-                                    pendingCount = pendingCount,
-                                    clearHaze = clearHaze,
                                     onNeedStage = needStage,
                                     onOpenCommit = openCommit,
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )
-                            }
-                        } else {
-                            // The two tabs swap like the top-level pages: a 24dp shift and a fade.
-                            val shift = with(LocalDensity.current) { 24.dp.roundToPx() }
-                            AnimatedContent(
-                                targetState = state.tab,
-                                modifier = Modifier.weight(1f).swapIn(loadReveal),
-                                transitionSpec = {
-                                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                                    Motion.tabIn(shift, dir).togetherWith(Motion.tabOut(shift, dir))
-                                },
-                                label = "gitTabs",
-                            ) { tab ->
-                                page(tab)
                             }
                         }
                     }
                 }
             }
         }
-        if (ui == UiStyle.Tile) {
-            TileMiniBar(
-                visible = tileScrolled,
-                title = dir?.let(::baseName) ?: "git",
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-        }
-        if (ui == UiStyle.Clear) {
-            ClearGlassTopBar(
-                visible = clearScrolled,
-                title = dir?.let(::baseName) ?: "git",
-                haze = clearHaze,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-        }
-        if (ui == UiStyle.Ink) {
-            InkTopBar(
-                title = dir?.let(::baseName) ?: "git",
-                online = currentMachine?.online ?: true,
-                showDot = currentMachine != null || dir != null,
-                rightAction = InkTopRight.Refresh,
-                rightEnabled = dir != null,
-                onOpenDrawer = { onOpenDrawer?.invoke() },
-                onPillClick = { rect -> sheet = GitSheet.Repo(rect, fromTop = true) },
-                onRightClick = { actions.onRefresh() },
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-        }
-        val snackBottom = when {
-            state.tab == GitTab.Status && hasChanges -> if (ui == UiStyle.Clear && pendingCount > 0) 208.dp else 154.dp
-            ui == UiStyle.Clear && pendingCount > 0 -> 148.dp
-            else -> 88.dp
-        }
+        InkTopBar(
+            title = dir?.let(::baseName) ?: "git",
+            online = currentMachine?.online ?: true,
+            showDot = currentMachine != null || dir != null,
+            rightAction = InkTopRight.Refresh,
+            rightEnabled = dir != null,
+            onOpenDrawer = { onOpenDrawer?.invoke() },
+            onPillClick = { rect -> sheet = GitSheet.Repo(rect, fromTop = true) },
+            onRightClick = { actions.onRefresh() },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+        val snackBottom = if (state.tab == GitTab.Status && hasChanges) 154.dp else 88.dp
         SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = snackBottom)
     }
 
     when (val s = sheet) {
         is GitSheet.Repo -> ClaudercSheet(onDismiss = { sheet = null }, anchor = s.anchor, fromTop = s.fromTop) {
-            val confirm = inkMorphConfirm()
+            val confirm = LocalMorphConfirm.current
             SheetHead("最近的目录")
             if (state.dirs.isEmpty()) {
                 Text("目标机上还没有最近用过的目录", Modifier.padding(horizontal = Clauderc.spacing.page), color = c.fg3, fontSize = Clauderc.fontSizes.label)
@@ -457,9 +269,9 @@ fun GitScreen(
                 )
             }
         }
-        is GitSheet.Branches -> ClaudercSheet(onDismiss = { sheet = null }, anchor = s.anchor, fromTop = ui == UiStyle.Ink) {
-            val close = inkMorphClose()
-            val confirm = inkMorphConfirm()
+        is GitSheet.Branches -> ClaudercSheet(onDismiss = { sheet = null }, anchor = s.anchor, fromTop = true) {
+            val close = LocalMorphClose.current
+            val confirm = LocalMorphConfirm.current
             SheetHead("切换分支")
             val b = state.branches
             if (b == null) {
@@ -552,7 +364,7 @@ fun GitScreen(
 
     state.failure?.let { f ->
         ClaudercSheet(onDismiss = actions.onDismissFailure) {
-            val close = inkMorphClose()
+            val close = LocalMorphClose.current
             SheetHead(f.title, f.text)
             Text(
                 buildAnnotatedString {
@@ -590,8 +402,8 @@ private fun GitConfirmDialog(
         onDismiss = { onDismiss(confirm, confirming) }, onClosing = { onClosing(confirm, confirming) },
         title = title, text = text, body = body,
         buttons = {
-            val close = inkMorphClose()
-            val submit = inkMorphConfirm()
+            val close = LocalMorphClose.current
+            val submit = LocalMorphConfirm.current
             val isClosing = LocalMorphClosing.current
             TextAction("取消", onClick = {
                 if (!isClosing()) {
@@ -610,257 +422,6 @@ private fun GitConfirmDialog(
     )
 }
 
-private fun dirSubtitle(dir: String?, machineName: String?) = when {
-    dir == null -> "选择目录"
-    !machineName.isNullOrEmpty() -> "$machineName · ${shortPath(dir)}"
-    else -> shortPath(dir)
-}
-
-/**
- * 印版's editorial Git header (demo.html `.ghead` + `.ptitle` + `.where`):
- * left 34dp square framed refresh button + right solid-ink pending `.stamp` seal,
- * followed by a 30sp heavy dir heading and underlined clickable `machine · path v` trigger.
- */
-@Composable
-private fun PlateGitHeader(
-    dir: String?,
-    machineName: String?,
-    pendingCount: Int,
-    onRefresh: () -> Unit,
-    onPickRepo: () -> Unit,
-    onOpenPending: () -> Unit,
-) {
-    val c = Clauderc.colors
-    val refPress = remember { MutableInteractionSource() }
-    val refHit by pressProgress(refPress, PressKind.Icon)
-    val spin = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 4.dp)
-            .testTag("plateGitHeader"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .pressShrink(refPress, PressKind.Icon)
-                    .size(34.dp)
-                    .plateBox(c.bg, if (dir != null) c.fg else c.fg3, 1.5.dp)
-                    .clickable(refPress, controlPress(PressKind.Icon, fill = c.fg), enabled = dir != null, role = Role.Button) {
-                        scope.launch {
-                            spin.snapTo(0f)
-                            spin.animateTo(360f, tween(520, easing = Motion.plateEasePress))
-                            spin.snapTo(0f)
-                        }
-                        onRefresh()
-                    }
-                    .semantics { contentDescription = "刷新" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Symbols.Refresh,
-                    contentDescription = null,
-                    tint = if (dir != null) lerp(c.fg, c.bg, refHit) else c.faint,
-                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = spin.value },
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            PendingJumpBadge(pendingCount, onOpenPending)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                dir?.let(::baseName) ?: "git",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Black,
-                color = c.fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val wherePress = remember { MutableInteractionSource() }
-            val whereHit by pressProgress(wherePress, PressKind.Title)
-            val whereColor = lerp(c.fg2, c.bg, whereHit)
-            val whereLabel = dirSubtitle(dir, machineName)
-            Row(
-                Modifier
-                    .pressShrink(wherePress, PressKind.Title)
-                    .drawBehind {
-                        val h = 1.dp.toPx()
-                        drawRect(c.line, Offset(0f, size.height - h), Size(size.width, h))
-                    }
-                    .clickable(wherePress, controlPress(PressKind.Title, fill = c.fg), role = Role.Button, onClick = onPickRepo)
-                    .padding(bottom = 3.dp)
-                    .testTag("plateGitWhere"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    whereLabel,
-                    fontFamily = MonoFamily,
-                    fontSize = 12.sp,
-                    color = whereColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = whereColor, modifier = Modifier.size(16.dp))
-            }
-        }
-    }
-}
-
-/**
- * 清玻's Git header (demo.html `.toprow` + `.hero` + `.titlebtn`):
- * right-aligned branch + refresh buttons, 34sp dir title with chevron rotating 180° when the
- * top-falling glass panel is open, and mono path subtitle.
- */
-@Composable
-private fun ClearGitHeader(
-    dir: String?,
-    machineName: String?,
-    repoOpen: Boolean,
-    onPickRepo: () -> Unit,
-    onBranches: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    val c = Clauderc.colors
-    val chevTurn by animateFloatAsState(if (repoOpen) 180f else 0f, Motion.enter(), label = "clearGitChev")
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(bottom = 4.dp)
-            .testTag("clearGitHeader"),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (dir != null) SymbolButton(Symbols.AltRoute, "切换分支", onClick = onBranches)
-            SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh, enabled = dir != null)
-        }
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp)) {
-            val wherePress = remember { MutableInteractionSource() }
-            Row(
-                Modifier
-                    .pressShrink(wherePress, PressKind.Title)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(wherePress, controlPress(PressKind.Title), role = Role.Button, onClick = onPickRepo)
-                    .testTag("clearGitWhere"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    dir?.let(::baseName) ?: "git",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = c.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(
-                    Symbols.ExpandMore,
-                    contentDescription = null,
-                    tint = c.faint,
-                    modifier = Modifier.size(26.dp).rotate(chevTurn),
-                )
-            }
-            val sub = dirSubtitle(dir, machineName)
-            Text(
-                sub,
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .pressClickable(PressKind.Title, onClick = onPickRepo),
-                fontFamily = if (dir != null) MonoFamily else null,
-                fontSize = 13.sp,
-                color = c.fg2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/**
- * 素卡's Git header (demo.html `.hero` + `.pchip` + `.pillgroup`):
- * top-right scalloped cookie pending badge + grouped white capsule (branch + refresh),
- * followed by 30sp Bold dir title and clickable mono subtitle opening [TileBottomSheet].
- */
-@Composable
-private fun TileGitHeader(
-    dir: String?,
-    machineName: String?,
-    pendingCount: Int,
-    onPickRepo: () -> Unit,
-    onBranches: () -> Unit,
-    onRefresh: () -> Unit,
-    onOpenPending: () -> Unit,
-) {
-    val c = Clauderc.colors
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
-            .testTag("tileGitHeader"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PendingJumpBadge(pendingCount, onOpenPending)
-            Row(
-                Modifier.tileSurface(c.card, 999.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (dir != null) SymbolButton(Symbols.AltRoute, "切换分支", onClick = onBranches, small = true)
-                SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh, enabled = dir != null, small = true)
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                dir?.let(::baseName) ?: "git",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-                color = c.fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val sub = dirSubtitle(dir, machineName)
-            val wherePress = remember { MutableInteractionSource() }
-            Row(
-                Modifier
-                    .pressShrink(wherePress, PressKind.Title)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(wherePress, controlPress(PressKind.Title), role = Role.Button, onClick = onPickRepo)
-                    .testTag("tileGitWhere"),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    sub,
-                    fontFamily = if (dir != null) MonoFamily else null,
-                    fontSize = 13.sp,
-                    color = c.fg2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-}
-
 @Composable
 private fun Empty(title: String, path: String?, button: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Clauderc.colors
@@ -877,291 +438,44 @@ private fun Empty(title: String, path: String?, button: String, modifier: Modifi
 }
 
 @Composable
-private fun Tabs(
-    state: GitUiState,
-    onTab: (GitTab) -> Unit,
-    clearHaze: HazeState? = null,
-    onInkTab: ((GitTab, Offset) -> Unit)? = null,
-) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val ui = Clauderc.style
+private fun Tabs(state: GitUiState, selected: GitTab, onTab: (GitTab) -> Unit) {
     val count = state.status?.let { it.staged.size + it.unstaged.size }
-    if (ui == UiStyle.Ink) {
-        InkBrushTabs(
-            labels = listOf("时间线" to null, "改动" to count?.takeIf { it > 0 }?.toString()),
-            selected = if (state.tab == GitTab.Log) 0 else 1,
-            onSelect = { idx, at ->
-                val next = if (idx == 0) GitTab.Log else GitTab.Status
-                onInkTab?.invoke(next, at) ?: onTab(next)
-            },
-        )
-        return
-    }
-    if (ui == UiStyle.Clear) {
-        // 清玻 .seglens.glass: frosted glass capsule with 70ms delayed leading/trailing stretching lens (demo.html).
-        val spans = remember { mutableStateMapOf<GitTab, Pair<Int, Int>>() }
-        val capsuleShape = RoundedCornerShape(22.dp)
-        val lensShape = RoundedCornerShape(18.dp)
-        val movingRight = state.tab == GitTab.Status
-        val presses = remember { List(2) { MutableInteractionSource() } }
-        val held = presses.map { it.collectIsPressedAsState().value }.any { it }
-        val lensPress = animateFloatAsState(if (held) 1f else 0f, Motion.press(ui, PressKind.SegmentLens, held, transform = true), label = "segLensPress")
-        Box(
-            Modifier
-                .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 6.dp)
-                .shadow(10.dp, capsuleShape, ambientColor = c.glassShadow, spotColor = c.glassShadow)
-                .clip(capsuleShape)
-                .glassPane(clearHaze)
-                .border(0.5.dp, c.edge, capsuleShape)
-                .padding(4.dp)
-                .testTag("clearSegLens"),
-        ) {
-            spans[state.tab]?.let { (targetStart, targetWidth) ->
-                val targetEnd = targetStart + targetWidth
-                val lensStart by animateIntAsState(
-                    targetValue = targetStart,
-                    animationSpec = if (movingRight) Motion.navTrail() else Motion.navLead(),
-                    label = "segLensL",
-                )
-                val lensEnd by animateIntAsState(
-                    targetValue = targetEnd,
-                    animationSpec = if (movingRight) Motion.navLead() else Motion.navTrail(),
-                    label = "segLensR",
-                )
-                Box(
-                    Modifier
-                        .offset { IntOffset(lensStart, 0) }
-                        .width(with(LocalDensity.current) { (lensEnd - lensStart).coerceAtLeast(0).toDp() })
-                        .height(36.dp)
-                        .pressPose(ui, PressKind.SegmentLens, lensPress)
-                        .clip(lensShape)
-                        .background(c.lens)
-                        .topHighlight(c.rim)
-                        .border(0.5.dp, c.edge, lensShape)
-                        .testTag("tabUnderline"),
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                listOf(GitTab.Log to "时间线", GitTab.Status to "改动").forEachIndexed { index, (tab, label) ->
-                    val on = state.tab == tab
-                    val press = presses[index]
-                    Row(
-                        Modifier
-                            .height(36.dp)
-                            .onPlaced { spans[tab] = it.positionInParent().x.roundToInt() to it.size.width }
-                            .pressShrink(press, PressKind.Segment)
-                            .clip(lensShape)
-                            .clickable(press, controlPress(PressKind.Segment, corner = 18.dp), role = Role.Tab) { onTab(tab) }
-                            .semantics { selected = on }
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            buildAnnotatedString {
-                                append(label)
-                                if (tab == GitTab.Status && count != null && count > 0) {
-                                    withStyle(SpanStyle(color = c.fg3, fontWeight = FontWeight.Normal)) { append("($count)") }
-                                }
-                            },
-                            fontSize = 14.sp,
-                            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                            color = if (on) c.fg else c.fg2,
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
-    if (ui == UiStyle.Plate) {
-        // 印版 .tabs2: left-aligned bold text tabs with 2.5dp animated scaleX ink underline (demo.html).
-        Column(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp)
-                    .testTag("plateTabs2"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                listOf(GitTab.Log to "时间线", GitTab.Status to "改动").forEach { (tab, label) ->
-                    val on = state.tab == tab
-                    val ruleScale by animateFloatAsState(
-                        targetValue = if (on) 1f else 0f,
-                        animationSpec = tween(340, easing = Motion.plateEasePress),
-                        label = "plateTabUnderline:${tab.name}",
-                    )
-                    val press = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .pressShrink(press, PressKind.Segment)
-                            .clickable(press, controlPress(PressKind.Segment), role = Role.Tab) { onTab(tab) }
-                            .semantics { selected = on }
-                            .drawBehind {
-                                if (ruleScale > 0.005f) {
-                                    val h = 2.5.dp.toPx()
-                                    val pad = 4.dp.toPx()
-                                    val fullW = (size.width - pad * 2f).coerceAtLeast(0f)
-                                    val w = fullW * ruleScale
-                                    val x = pad + (fullW - w) / 2f
-                                    drawRect(c.fg, Offset(x, size.height - h), Size(w, h))
-                                }
-                            }
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
-                            Text(
-                                label,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (on) c.fg else c.fg2,
-                            )
-                            if (tab == GitTab.Status && count != null && count > 0) {
-                                Text(
-                                    "%02d".format(count),
-                                    fontFamily = MonoFamily,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (on) c.fg else c.fg2,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(2.dp).background(c.fg))
-        }
-        return
-    }
-    val spans = remember { mutableStateMapOf<GitTab, Pair<Int, Int>>() }
-    val track = Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp1).tileSurface(c.card, 999.dp).padding(4.dp)
-    Column {
-        Box(track) {
-            Box(Modifier.matchParentSize()) {
-                spans[state.tab]?.let { (left, width) ->
-                    val x by animateIntAsState(left, Motion.enter(), label = "underlineX")
-                    val w by animateIntAsState(width, Motion.enter(), label = "underlineWidth")
-                    val at = Modifier.offset { IntOffset(x, 0) }.width(with(LocalDensity.current) { w.toDp() })
-                    Box(at.fillMaxHeight().clip(CircleShape).background(c.accent).testTag("tabUnderline"))
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(GitTab.Log to "时间线", GitTab.Status to "改动").forEach { (tab, label) ->
-                    val on = state.tab == tab
-                    val tabPress = remember { MutableInteractionSource() }
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .onPlaced { spans[tab] = it.positionInParent().x.roundToInt() to it.size.width }
-                            .pressShrink(tabPress, PressKind.Segment)
-                            .clip(CircleShape)
-                            .clickable(
-                                tabPress,
-                                controlPress(PressKind.Segment, PressTone.Normal, corner = 100.dp),
-                                role = Role.Tab,
-                            ) { onTab(tab) }
-                            .semantics { selected = on },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            buildAnnotatedString {
-                                append(label)
-                                if (tab == GitTab.Status && count != null && count > 0) append("($count)")
-                            },
-                            modifier = Modifier.padding(vertical = 9.dp),
-                            fontSize = Clauderc.fontSizes.label,
-                            fontWeight = FontWeight.Medium,
-                            color = if (on) c.onAccent else c.fg2,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    InkBrushTabs(
+        labels = listOf("时间线" to null, "改动" to count?.takeIf { it > 0 }?.toString()),
+        selected = if (selected == GitTab.Log) 0 else 1,
+        onSelect = { onTab(if (it == 0) GitTab.Log else GitTab.Status) },
+    )
 }
 
 @Composable
 private fun BranchBar(state: GitUiState, onBranches: (Rect?) -> Unit) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val st = state.status
     val branchAnchor = rememberAnchorBox()
     Row(
         Modifier.fillMaxWidth().padding(
-            start = if (ui == UiStyle.Ink) 24.dp else Clauderc.spacing.page,
+            start = 24.dp,
             end = Clauderc.spacing.page,
-            top = if (ui == UiStyle.Ink) 0.dp else Clauderc.spacing.sp4,
+            top = 0.dp,
             bottom = Clauderc.spacing.sp3,
         ),
-        horizontalArrangement = Arrangement.spacedBy(if (ui == UiStyle.Ink) 10.dp else Clauderc.spacing.sp4),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val press = remember { MutableInteractionSource() }
-        if (ui == UiStyle.Ink) {
-            Row(
-                Modifier
-                    .captureAnchor(branchAnchor)
-                    .pressShrink(press, PressKind.Branch)
-                    .inkSurface(c.float, c.edge, 999.dp)
-                    .clickable(press, controlPress(PressKind.Branch), role = Role.Button, onClickLabel = "切换分支") { onBranches(branchAnchor.rect) }
-                    .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Symbols.AltRoute, contentDescription = null, tint = c.fg2, modifier = Modifier.size(15.dp))
-                Text(st?.branch?.ifEmpty { "分离的 HEAD" } ?: "…", fontFamily = MonoFamily, fontSize = 13.sp, color = c.fg)
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg2, modifier = Modifier.size(16.dp))
-            }
-        } else if (ui == UiStyle.Plate) {
-            val sweep = if (ui == UiStyle.Plate) pressProgress(press, sweep = true).value else 0f
-            val tint = lerp(c.fg, c.bg, sweep)
-            Row(
-                Modifier
-                    .captureAnchor(branchAnchor)
-                    .pressShrink(press, PressKind.Branch)
-                    .background(c.bg, RectangleShape)
-                    .plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight)
-                    .border(1.5.dp, c.fg, RectangleShape)
-                    .clickable(press, indication = null, role = Role.Button, onClickLabel = "切换分支") { onBranches(branchAnchor.rect) }
-                    .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
-                    .testTag("plateBranchPill"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Symbols.AltRoute, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-                Text(st?.branch?.ifEmpty { "分离的 HEAD" } ?: "…", fontFamily = MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = tint)
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-            }
-        } else if (ui == UiStyle.Tile) {
-            Row(
-                Modifier
-                    .captureAnchor(branchAnchor)
-                    .pressShrink(press, PressKind.Branch)
-                    .tileSurface(c.card, 999.dp)
-                    .clickable(press, controlPress(PressKind.Branch), role = Role.Button, onClickLabel = "切换分支") { onBranches(branchAnchor.rect) }
-                    .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Symbols.AltRoute, contentDescription = null, tint = c.fg2, modifier = Modifier.size(15.dp))
-                Text(st?.branch?.ifEmpty { "分离的 HEAD" } ?: "…", fontFamily = MonoFamily, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.fg)
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg2, modifier = Modifier.size(16.dp))
-            }
-        } else {
-            Row(
-                Modifier
-                    .captureAnchor(branchAnchor)
-                    .pressShrink(press, PressKind.Branch)
-                    .clickable(press, controlPress(PressKind.Branch), role = Role.Button, onClickLabel = "切换分支") { onBranches(branchAnchor.rect) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(st?.branch?.ifEmpty { "分离的 HEAD" } ?: "…", fontFamily = MonoFamily, fontSize = 15.sp)
-                Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(18.dp))
-            }
+        Row(
+            Modifier
+                .captureAnchor(branchAnchor)
+                .pressShrink(press, PressKind.Branch)
+                .inkSurface(c.float, c.edge, 999.dp)
+                .clickable(press, controlPress(PressKind.Branch), role = Role.Button, onClickLabel = "切换分支") { onBranches(branchAnchor.rect) }
+                .padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Symbols.AltRoute, contentDescription = null, tint = c.fg2, modifier = Modifier.size(15.dp))
+            Text(st?.branch?.ifEmpty { "分离的 HEAD" } ?: "…", fontFamily = MonoFamily, fontSize = 13.sp, color = c.fg)
+            Icon(Symbols.ExpandMore, contentDescription = null, tint = c.fg2, modifier = Modifier.size(16.dp))
         }
         if (st != null) {
             Text(
@@ -1186,14 +500,14 @@ private fun Timeline(state: GitUiState, actions: GitActions, list: LazyListState
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index to list.layoutInfo.totalItemsCount }
             .collect { (last, total) -> if (autoLoad && last != null && total > 0 && last >= total - 2) actions.onLoadMore() }
     }
-    val navBottom = if (Clauderc.style == UiStyle.Clear) 144.dp else NavClearance
+    val navBottom = NavClearance
     LazyColumn(Modifier.fillMaxSize().testTag("timeline"), state = list, contentPadding = PaddingValues(bottom = navBottom)) {
         itemsIndexed(state.commits, key = { _, it -> it.hash }) { i, commit ->
             // One card for the whole graph in the card style; dividers would cut its lanes.
-            Box(Modifier.groupItem(first = i == 0, last = i == state.commits.lastIndex, divider = false)) {
+            Box {
                 geometry.getOrNull(i)?.let {
                     CommitRow(commit, it, textStart, state.status?.branch) { rect ->
-                        actions.onOpenCommitAt?.invoke(commit.hash, rect) ?: actions.onOpenCommit(commit.hash)
+                        actions.onOpenCommit(commit.hash, rect)
                     }
                 }
             }
@@ -1210,7 +524,7 @@ private fun Timeline(state: GitUiState, actions: GitActions, list: LazyListState
                         horizontalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp2, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("加载失败，点此重试", fontSize = Clauderc.fontSizes.caption, color = smallButtonTint(morePress, c.fg3))
+                        Text("加载失败，点此重试", fontSize = Clauderc.fontSizes.caption, color = smallButtonTint(c.fg3))
                     }
                 } else {
                     Row(
@@ -1296,46 +610,7 @@ private fun CommitRow(commit: Commit, g: RowGeometry, textStart: Float, head: St
             Modifier.fillMaxSize().padding(start = textStart.dp, end = Clauderc.spacing.page),
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         ) {
-            if (Clauderc.style == UiStyle.Ink) {
-                InkCommitText(commit, head)
-                return@Column
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp2), verticalAlignment = Alignment.Bottom) {
-                val refs = commit.refs.orEmpty()
-                if (refs.isNotEmpty()) {
-                    Text(
-                        buildAnnotatedString {
-                            refs.sortedByDescending { it.kind == RefKind.Branch && it.name == head }.forEachIndexed { i, r ->
-                                if (i > 0) append(", ")
-                                when {
-                                    r.kind == RefKind.Branch && r.name == head -> {
-                                        append("HEAD → ")
-                                        withStyle(SpanStyle(color = c.fg, fontWeight = FontWeight.Medium)) { append(r.name) }
-                                    }
-                                    r.kind == RefKind.Tag -> append("tag: ${r.name}")
-                                    else -> append(r.name)
-                                }
-                            }
-                        },
-                        // Keep long ref lists from pushing the subject off the row.
-                        modifier = Modifier.widthIn(max = 150.dp),
-                        fontFamily = MonoFamily,
-                        fontSize = 11.sp,
-                        color = c.fg3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(commit.subject, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(
-                "${commit.hash.take(7)} · ${commit.author} · ${TimeText.relative(commit.time)}",
-                fontFamily = MonoFamily,
-                fontSize = 11.sp,
-                color = c.fg3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            InkCommitText(commit, head)
         }
     }
 }
@@ -1345,30 +620,15 @@ private fun StatusPage(
     state: GitUiState,
     actions: GitActions,
     changesList: LazyListState = rememberLazyListState(),
-    pendingCount: Int = 0,
-    clearHaze: HazeState? = null,
-    onNeedStage: () -> Unit = {},
-    onOpenCommit: (Rect?) -> Unit = {},
-    showCommitBar: Boolean = true,
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
     val st = state.status
     val staged = st?.staged.orEmpty()
     val unstaged = st?.unstaged.orEmpty()
     val hasFiles = st != null && (staged.isNotEmpty() || unstaged.isNotEmpty())
-    val opsPad = when (ui) {
-        UiStyle.Ink, UiStyle.Tile -> 16.dp
-        UiStyle.Plate -> 18.dp
-        UiStyle.Clear -> sp.page
-    }
-    val listBottomPad = when {
-        hasFiles && ui == UiStyle.Clear && pendingCount > 0 -> 224.dp
-        hasFiles -> 172.dp
-        ui == UiStyle.Clear -> 144.dp
-        else -> NavClearance
-    }
+    val opsPad = 16.dp
+    val listBottomPad = NavClearance + if (hasFiles) 80.dp else 0.dp
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             state.busySession?.let { name ->
@@ -1423,8 +683,7 @@ private fun StatusPage(
                             FileRow(
                                 f = f,
                                 staged = true,
-                                onOpen = { rect -> actions.onOpenDiffAt?.invoke(f.path, true, rect) ?: actions.onOpenDiff(f.path, true) },
-                                modifier = Modifier.groupItem(i == 0, i == staged.lastIndex),
+                                onOpen = { rect -> actions.onOpenDiff(f.path, true, rect) },
                                 enabled = !state.running,
                                 onAction = { actions.onRequest(GitOp.Unstage(f.path), state.dir) },
                             )
@@ -1445,8 +704,7 @@ private fun StatusPage(
                             FileRow(
                                 f = f,
                                 staged = false,
-                                onOpen = { rect -> actions.onOpenDiffAt?.invoke(f.path, false, rect) ?: actions.onOpenDiff(f.path, false) },
-                                modifier = Modifier.groupItem(i == 0, i == unstaged.lastIndex),
+                                onOpen = { rect -> actions.onOpenDiff(f.path, false, rect) },
                                 enabled = !state.running,
                                 onAction = { actions.onRequest(GitOp.Stage(f.path), state.dir) },
                             )
@@ -1455,17 +713,6 @@ private fun StatusPage(
                 }
             }
         }
-        if (showCommitBar) {
-            GitCommitBarOverlay(
-                visible = hasFiles,
-                state = state,
-                pendingCount = pendingCount,
-                clearHaze = clearHaze,
-                onNeedStage = onNeedStage,
-                onOpenCommit = onOpenCommit,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
     }
 }
 
@@ -1473,20 +720,13 @@ private fun StatusPage(
 private fun GitCommitBarOverlay(
     visible: Boolean,
     state: GitUiState,
-    pendingCount: Int,
-    clearHaze: HazeState?,
     onNeedStage: () -> Unit,
     onOpenCommit: (Rect?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ui = Clauderc.style
     val staged = state.status?.staged.orEmpty()
     val barBottom by animateDpAsState(
-        targetValue = when {
-            ui == UiStyle.Clear && pendingCount > 0 -> 148.dp
-            ui == UiStyle.Plate -> 86.dp
-            else -> 92.dp
-        },
+        targetValue = 92.dp,
         animationSpec = Motion.enter(),
         label = "gitCommitBarBottom",
     )
@@ -1500,7 +740,6 @@ private fun GitCommitBarOverlay(
             draft = state.message,
             ready = staged.isNotEmpty() && !state.running,
             hasStaged = staged.isNotEmpty(),
-            clearHaze = clearHaze,
             onNeedStage = onNeedStage,
             onOpenCommit = onOpenCommit,
         )
@@ -1509,22 +748,19 @@ private fun GitCommitBarOverlay(
 
 /**
  * Compact floating commit bar above the bottom nav (demo.html `.git-cbar`):
- * single-line draft preview or prompt + circular checkmark button (square stamp in 印版).
- * Tapping with staged files opens the style-matched commit panel from this bar's anchor.
+ * single-line draft preview or prompt + circular checkmark button.
+ * Tapping with staged files opens the commit panel from this bar's anchor.
  */
 @Composable
 private fun CommitCapsuleBar(
     draft: String,
     ready: Boolean,
     hasStaged: Boolean,
-    clearHaze: HazeState?,
     onNeedStage: () -> Unit,
     onOpenCommit: (Rect?) -> Unit,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
-    val hit by pressProgress(press, PressKind.Capsule)
     val barAnchor = rememberAnchorBox()
     val shake = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -1532,48 +768,20 @@ private fun CommitCapsuleBar(
     val hasDraft = trimmed.isNotEmpty()
 
     val btnFill by animateColorAsState(
-        targetValue = when {
-            !ready -> when (ui) {
-                UiStyle.Ink -> c.surface2
-                UiStyle.Plate -> c.bg
-                UiStyle.Tile, UiStyle.Clear -> c.surface
-            }
-            ui == UiStyle.Ink -> c.inverse
-            ui == UiStyle.Plate -> c.fg
-            else -> c.accent
-        },
+        targetValue = if (!ready) c.surface2 else c.inverse,
         animationSpec = Motion.enter(),
         label = "commitBarBtnBg",
     )
     val btnFg by animateColorAsState(
-        targetValue = when {
-            !ready -> c.fg3
-            ui == UiStyle.Ink -> c.onInverse
-            ui == UiStyle.Plate -> c.bg
-            else -> c.onAccent
-        },
+        targetValue = if (!ready) c.fg3 else c.onInverse,
         animationSpec = Motion.enter(),
         label = "commitBarBtnFg",
     )
-    val shape = if (ui == UiStyle.Plate) RectangleShape else RoundedCornerShape(28.dp)
-    val sidePad = if (ui == UiStyle.Plate) 18.dp else 16.dp
-    val surface = when (ui) {
-        UiStyle.Ink -> Modifier
-            .shadow(if (c.isDark) 0.dp else 10.dp, shape, ambientColor = c.scrim, spotColor = c.scrim)
-            .inkSurface(c.float, c.edge, 28.dp)
-        UiStyle.Tile -> Modifier
-            .shadow(if (c.isDark) 8.dp else 10.dp, shape, ambientColor = c.scrim, spotColor = c.scrim)
-            .tileSurface(c.card, 28.dp)
-            .border(1.dp, c.line, shape)
-        UiStyle.Clear -> Modifier
-            .shadow(10.dp, shape, ambientColor = c.glassShadow, spotColor = c.glassShadow)
-            .clip(shape)
-            .glassPane(clearHaze)
-            .border(0.5.dp, c.edge, shape)
-        UiStyle.Plate -> Modifier
-            .plateHardShadow(c.fg, 3.dp, hit, flat = 1.5.dp)
-            .plateBox(c.bg, c.fg, 1.5.dp)
-    }
+    val shape = RoundedCornerShape(28.dp)
+    val sidePad = 16.dp
+    val surface = Modifier
+        .shadow(if (c.isDark) 0.dp else 10.dp, shape, ambientColor = c.scrim, spotColor = c.scrim)
+        .inkSurface(c.float, c.edge, 28.dp)
 
     val label = when {
         hasDraft -> trimmed
@@ -1596,7 +804,7 @@ private fun CommitCapsuleBar(
             .pressShrink(press, PressKind.Capsule)
             .heightIn(min = 52.dp)
             .then(surface)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(PressKind.Capsule, corner = 26.dp), role = Role.Button, onClickLabel = "填写提交说明") {
+            .clickable(press, controlPress(PressKind.Capsule, corner = 26.dp), role = Role.Button, onClickLabel = "填写提交说明") {
                 if (!hasStaged) {
                     scope.launch {
                         shake.snapTo(0f)
@@ -1608,7 +816,7 @@ private fun CommitCapsuleBar(
                     onOpenCommit(barAnchor.rect)
                 }
             }
-            .padding(start = if (ui == UiStyle.Plate) 12.dp else 16.dp, end = if (ui == UiStyle.Plate) 8.dp else 6.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
             .testTag("gitCommitBar"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1618,22 +826,16 @@ private fun CommitCapsuleBar(
             label,
             modifier = Modifier.weight(1f),
             fontSize = 15.sp,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.Medium,
+            fontWeight = FontWeight.Medium,
             color = labelColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Box(
             Modifier
-                .then(if (ui != UiStyle.Plate || ready) Modifier.pressShrink(press, if (ui == UiStyle.Plate) PressKind.Button else PressKind.Icon) else Modifier)
-                .size(if (ui == UiStyle.Plate) 36.dp else 40.dp)
-                .then(
-                    when {
-                        ui == UiStyle.Plate && ready -> Modifier.plateStamp(btnFill, c.bg, c.fg, source = press, enabled = true)
-                        ui == UiStyle.Plate -> Modifier.background(btnFill, RectangleShape).border(1.5.dp, c.line, RectangleShape)
-                        else -> Modifier.clip(CircleShape).background(btnFill)
-                    },
-                )
+                .pressShrink(press, PressKind.Icon)
+                .size(40.dp)
+                .clip(CircleShape).background(btnFill)
                 .semantics { contentDescription = "提交" }
                 .testTag("gitCommitBarCheck"),
             contentAlignment = Alignment.Center,
@@ -1642,7 +844,7 @@ private fun CommitCapsuleBar(
                 Symbols.Check,
                 contentDescription = null,
                 tint = btnFg,
-                modifier = Modifier.size(if (ui == UiStyle.Plate) 19.dp else 20.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -1657,17 +859,11 @@ private fun CommitSheetBody(
     onCommit: (String) -> Unit,
 ) {
     val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val ui = Clauderc.style
     val close = LocalMorphClose.current
-    val confirm = panelConfirm()
+    val confirm = LocalMorphConfirm.current
     val stagedCount = state.status?.staged?.size ?: 0
     val branch = state.status?.branch?.ifEmpty { "分离的 HEAD" } ?: "当前分支"
-    val side = when (ui) {
-        UiStyle.Plate -> 16.dp
-        UiStyle.Clear -> sp.page
-        UiStyle.Ink, UiStyle.Tile -> 20.dp
-    }
+    val side = 20.dp
     SheetHead("提交改动")
     Column(
         Modifier
@@ -1726,7 +922,7 @@ private fun CommitSheetBody(
     }
 }
 
-/** .git-op: Pull / Push action buttons styled per look (demo.html). */
+/** .git-op: the Pull and Push buttons (demo.html). */
 @Composable
 private fun GitOpButton(
     label: String,
@@ -1736,31 +932,17 @@ private fun GitOpButton(
     onClick: () -> Unit,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
-    val sweep = if (ui == UiStyle.Plate) pressProgress(press, sweep = true).value else 0f
-    val contentFg = when {
-        !enabled -> c.fg3
-        ui == UiStyle.Plate -> lerp(c.fg, c.bg, sweep)
-        else -> c.fg
-    }
-    val surface = when (ui) {
-        UiStyle.Ink -> Modifier
-            .shadow(if (c.isDark) 0.dp else 4.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
-            .inkSurface(c.float, c.edge, 999.dp)
-        UiStyle.Tile -> Modifier.tileSurface(c.card, 999.dp)
-        UiStyle.Clear -> Modifier.clip(CircleShape).background(c.surface)
-        UiStyle.Plate -> Modifier
-            .background(c.bg, RectangleShape)
-            .plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight)
-            .border(1.5.dp, if (enabled) c.fg else c.fg3, RectangleShape)
-    }
+    val contentFg = if (!enabled) c.fg3 else c.fg
+    val surface = Modifier
+        .shadow(if (c.isDark) 0.dp else 4.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
+        .inkSurface(c.float, c.edge, 999.dp)
     Row(
         modifier
             .pressShrink(press, PressKind.Button)
             .height(38.dp)
             .then(surface)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(PressKind.Button, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(press, controlPress(PressKind.Button, corner = 100.dp), enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
@@ -1770,7 +952,7 @@ private fun GitOpButton(
             label,
             color = contentFg,
             fontSize = 13.sp,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1786,52 +968,33 @@ private fun FileSectionHeader(
     onAction: () -> Unit,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
-    val side = when (ui) {
-        UiStyle.Plate -> 18.dp
-        UiStyle.Tile -> 20.dp
-        UiStyle.Ink, UiStyle.Clear -> 24.dp
-    }
-    val ink = ui == UiStyle.Ink
+    val side = 24.dp
     val press = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = side, end = if (ink) 16.dp else side, top = 12.dp, bottom = 6.dp),
+            .padding(start = side, end = 16.dp, top = 12.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             title,
-            fontSize = if (ink) 13.sp else 12.5.sp,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else if (ink) null else FontWeight.SemiBold,
-            color = if (ui == UiStyle.Plate) c.fg2 else c.fg3,
+            fontSize = 13.sp,
+            fontWeight = null,
+            color = c.fg3,
         )
-        val actionColor = when {
-            !enabled -> c.fg3
-            ui == UiStyle.Plate -> lerp(c.fg, c.bg, pressProgress(press, PressKind.SmallButton).value)
-            else -> c.action
-        }
+        val actionColor = if (!enabled) c.fg3 else c.fg
         Box(
             Modifier
                 .pressShrink(press, PressKind.Plain)
-                .then(
-                    if (ui == UiStyle.Plate) {
-                        Modifier.drawBehind {
-                            val h = 1.5.dp.toPx()
-                            drawRect(actionColor, Offset(0f, size.height - h), Size(size.width, h))
-                        }
-                    } else {
-                        Modifier.clip(RoundedCornerShape(if (ink) 16.dp else 8.dp))
-                    },
-                )
-                .clickable(press, controlPress(PressKind.SmallButton, fill = if (ui == UiStyle.Plate) c.fg else Color.Unspecified), enabled = enabled, role = Role.Button, onClick = onAction)
-                .padding(horizontal = if (ink) 8.dp else 4.dp, vertical = if (ink) 6.dp else 2.dp),
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(press, controlPress(PressKind.SmallButton, fill = Color.Unspecified), enabled = enabled, role = Role.Button, onClick = onAction)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         ) {
             Text(
                 actionLabel,
-                fontSize = if (ink) 14.sp else 12.5.sp,
-                fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = actionColor,
             )
         }
@@ -1842,18 +1005,9 @@ private fun FileSectionHeader(
 @Composable
 private fun CleanWorkspaceEmpty() {
     val c = Clauderc.colors
-    val ui = Clauderc.style
-    val boxMod = if (ui == UiStyle.Tile) {
-        Modifier
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .fillMaxWidth()
-            .tileSurface(c.card, CardCorner)
-            .padding(horizontal = 24.dp, vertical = 40.dp)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 48.dp)
-    }
+    val boxMod = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 28.dp, vertical = 48.dp)
     Column(
         boxMod.testTag("gitCleanEmpty"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1864,7 +1018,7 @@ private fun CleanWorkspaceEmpty() {
         Text(
             "工作区干净",
             fontSize = 17.sp,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontWeight = FontWeight.SemiBold,
             color = c.fg,
         )
         Text(
@@ -1893,18 +1047,9 @@ private fun FileRow(
     onAction: () -> Unit,
 ) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val rowAnchor = rememberAnchorBox()
-    val startPad = when (ui) {
-        UiStyle.Ink, UiStyle.Clear -> 24.dp
-        UiStyle.Tile -> 16.dp
-        UiStyle.Plate -> 4.dp
-    }
-    val endPad = when (ui) {
-        UiStyle.Ink, UiStyle.Clear -> 20.dp
-        UiStyle.Tile -> 12.dp
-        UiStyle.Plate -> 4.dp
-    }
+    val startPad = 24.dp
+    val endPad = 20.dp
     Row(
         modifier
             .fillMaxWidth()
@@ -1912,46 +1057,27 @@ private fun FileRow(
             .listRowPress { onOpen(rowAnchor.rect) }
             .padding(start = startPad, end = endPad, top = 11.dp, bottom = 11.dp)
             .semantics { isTraversalGroup = true },
-        horizontalArrangement = Arrangement.spacedBy(if (ui == UiStyle.Ink || ui == UiStyle.Clear) 12.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (ui == UiStyle.Plate) {
-            val solid = f.change == FileChange.Added
-            Box(
-                Modifier
-                    .size(20.dp)
-                    .background(if (solid) c.fg else c.bg, RectangleShape)
-                    .border(1.5.dp, c.fg, RectangleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    changeLetter(f.change),
-                    fontFamily = MonoFamily,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (solid) c.bg else c.fg,
-                )
-            }
-        } else {
-            val letterColor = when (f.change) {
-                FileChange.Added -> c.addFg
-                FileChange.Modified -> if (ui == UiStyle.Ink) c.fg else c.accent
-                FileChange.Deleted -> c.delFg
-                FileChange.Renamed, FileChange.Untracked -> c.fg3
-            }
-            Text(
-                changeLetter(f.change),
-                Modifier.width(18.dp),
-                fontFamily = MonoFamily,
-                fontSize = 13.sp,
-                fontWeight = if (ui == UiStyle.Tile) FontWeight.SemiBold else FontWeight.Medium,
-                color = letterColor,
-                textAlign = TextAlign.Center,
-            )
+        val letterColor = when (f.change) {
+            FileChange.Added -> c.addFg
+            FileChange.Modified -> c.fg
+            FileChange.Deleted -> c.delFg
+            FileChange.Renamed, FileChange.Untracked -> c.fg3
         }
+        Text(
+            changeLetter(f.change),
+            Modifier.width(18.dp),
+            fontFamily = MonoFamily,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = letterColor,
+            textAlign = TextAlign.Center,
+        )
         FilePath(f.path, Modifier.weight(1f))
         if (f.change == FileChange.Untracked) {
-            Text("未跟踪", fontSize = if (ui == UiStyle.Ink) 13.sp else 11.sp, color = c.fg3)
+            Text("未跟踪", fontSize = 13.sp, color = c.fg3)
         }
         FileStageButton(staged = staged, enabled = enabled, onClick = onAction)
     }
@@ -1961,40 +1087,23 @@ private fun FileRow(
 @Composable
 private fun FileStageButton(staged: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
-    val sweep = if (ui == UiStyle.Plate) pressProgress(press, sweep = true).value else 0f
     val label = if (staged) "取消暂存" else "暂存"
     val icon = if (staged) Symbols.Remove else Symbols.Add
-    val tint = when {
-        !enabled -> c.fg3
-        ui == UiStyle.Plate -> lerp(c.fg, c.bg, sweep)
-        else -> c.fg2
-    }
-    val boxMod = when (ui) {
-        UiStyle.Ink -> Modifier
-            .size(32.dp)
-            .shadow(if (c.isDark) 0.dp else 3.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
-            .inkSurface(c.float, c.edge, 16.dp)
-        UiStyle.Tile, UiStyle.Clear -> Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(c.surface)
-        UiStyle.Plate -> Modifier
-            .size(28.dp)
-            .background(c.bg, RectangleShape)
-            .plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight)
-            .border(1.5.dp, if (enabled) c.fg else c.fg3, RectangleShape)
-    }
+    val tint = if (!enabled) c.fg3 else c.fg2
+    val boxMod = Modifier
+        .size(32.dp)
+        .shadow(if (c.isDark) 0.dp else 3.dp, CircleShape, ambientColor = c.scrim, spotColor = c.scrim)
+        .inkSurface(c.float, c.edge, 16.dp)
     Box(
         Modifier
             .pressShrink(press, PressKind.Icon)
             .then(boxMod)
-            .clickable(press, if (ui == UiStyle.Plate) null else controlPress(PressKind.Icon, fill = if (ui == UiStyle.Tile) c.line else c.surface2), enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(press, controlPress(PressKind.Icon, fill = c.surface2), enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (ui == UiStyle.Plate) 16.dp else 17.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
     }
 }
 
@@ -2002,19 +1111,13 @@ private fun FileStageButton(staged: Boolean, enabled: Boolean, onClick: () -> Un
 @Composable
 fun FilePath(path: String, modifier: Modifier = Modifier, mono: Boolean = false) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val dir = path.substringBeforeLast('/', "").ifEmpty { "根目录" }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             baseName(path),
-            fontSize = if (mono) Clauderc.fontSizes.mono else if (ui == UiStyle.Ink) 16.sp else 15.sp,
+            fontSize = if (mono) Clauderc.fontSizes.mono else 16.sp,
             fontFamily = if (mono) MonoFamily else null,
-            fontWeight = when {
-                mono -> null
-                ui == UiStyle.Plate -> FontWeight.ExtraBold
-                ui == UiStyle.Clear -> FontWeight.Normal
-                else -> FontWeight.Medium
-            },
+            fontWeight = if (mono) null else FontWeight.Medium,
             color = c.fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -2022,8 +1125,8 @@ fun FilePath(path: String, modifier: Modifier = Modifier, mono: Boolean = false)
         Text(
             dir,
             fontFamily = MonoFamily,
-            fontSize = if (ui == UiStyle.Ink) 13.sp else 11.5.sp,
-            color = if (ui == UiStyle.Plate) c.fg2 else c.fg3,
+            fontSize = 13.sp,
+            color = c.fg3,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

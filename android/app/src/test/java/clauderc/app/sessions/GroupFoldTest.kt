@@ -7,7 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -24,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -68,37 +71,33 @@ class GroupFoldTest {
     }
 
     @Test fun foldShowsCountsAndSurvivesRebuild() {
+        runBlocking { store.rename("m-1", "api.anthropic.com", "官方") }
         show()
-        compose.waitUntil(5_000) { has("迁移脚本审查") }
+        compose.waitUntil(5_000) { has("迁移脚本审查") && has("官方") }
 
-        compose.onNodeWithContentDescription("折叠api.anthropic.com档位").performClick()
+        compose.onNodeWithText("官方").performClick()
         compose.waitUntil(5_000) { !has("迁移脚本审查") }
-        compose.onNodeWithText("2 个会话 · 1 个等你").assertIsDisplayed()
+        compose.onNode(hasText("官方") and hasText("2 个会话") and hasText("1 个等你")).assertIsDisplayed()
         compose.onNodeWithText("周报整理").assertIsDisplayed()
 
         // A new view model reads the fold back from the phone's settings.
         compose.runOnUiThread { vm = SessionsViewModel("m-1", fleet, relay, store) }
-        compose.waitUntil(5_000) { has("2 个会话 · 1 个等你") && !has("迁移脚本审查") }
+        compose.waitUntil(5_000) { has("2 个会话") && has("1 个等你") && !has("迁移脚本审查") }
 
-        compose.onNodeWithContentDescription("展开api.anthropic.com档位").performClick()
+        compose.onNodeWithText("官方").performClick()
         compose.waitUntil(5_000) { has("迁移脚本审查") }
         compose.onNodeWithText("迁移脚本审查").assertIsDisplayed()
     }
 
-    // anyrouter.top has no sessions; a fold saved while it had some must still be undone from here.
-    @Test fun emptyGroupFoldsToo() {
+    @Test fun aSavedFoldNeverHidesTheEmptyProfileOrItsDeleteButton() {
+        runBlocking { store.setCollapsed("m-1", "anyrouter.top", true) }
         show()
         compose.waitUntil(5_000) { has("没有会话") }
-
-        compose.onNodeWithContentDescription("折叠anyrouter.top档位").performClick()
-        compose.waitUntil(5_000) { !has("没有会话") }
-        compose.onNodeWithText("0 个会话").assertIsDisplayed()
-
+        compose.onNodeWithText("anyrouter.top").assert(!hasClickAction())
+        compose.onNodeWithTag("forgetProfile:anyrouter.top").assertIsDisplayed()
+        compose.onNodeWithText("0 个会话").assertDoesNotExist()
         compose.runOnUiThread { vm = SessionsViewModel("m-1", fleet, relay, store) }
-        compose.waitUntil(5_000) { has("0 个会话") && !has("没有会话") }
-
-        compose.onNodeWithContentDescription("展开anyrouter.top档位").performClick()
         compose.waitUntil(5_000) { has("没有会话") }
-        compose.onNodeWithText("没有会话").assertIsDisplayed()
+        compose.onNodeWithTag("forgetProfile:anyrouter.top").assertIsDisplayed()
     }
 }

@@ -1,9 +1,7 @@
 package clauderc.app
 
 import clauderc.app.data.Fleet
-import clauderc.app.net.ConnectionState
 import clauderc.app.net.Relay
-import clauderc.app.net.RelayLink
 import clauderc.app.protocol.Machine
 import clauderc.app.protocol.Session
 import clauderc.app.ui.components.AppNotice
@@ -18,15 +16,11 @@ import clauderc.app.ui.theme.page
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -36,20 +30,20 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,7 +69,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import androidx.navigation.NavController
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
@@ -97,28 +90,21 @@ import clauderc.app.chat.TermViewModel
 import clauderc.app.chat.TerminalScreen
 import clauderc.app.protocol.Subagent
 import clauderc.app.git.CommitMorphPanel
-import clauderc.app.git.CommitScreen
 import clauderc.app.git.CommitViewModel
 import clauderc.app.git.DiffMorphPanel
-import clauderc.app.git.DiffScreen
 import clauderc.app.git.DiffViewModel
 import clauderc.app.git.GitActions
 import clauderc.app.git.GitOp
 import clauderc.app.git.GitScreen
 import clauderc.app.git.GitUiState
 import clauderc.app.git.GitViewModel
-import clauderc.app.data.UiStyle
-import clauderc.app.machines.ClearPendingStrip
 import clauderc.app.machines.InkHubSheet
 import clauderc.app.machines.PendingEntry
 import clauderc.app.machines.collectPendingOnline
 import clauderc.app.pair.PairMorphPanel
-import clauderc.app.pair.PairScreen
-import clauderc.app.pair.PairUiState
 import clauderc.app.pair.PairViewModel
 import clauderc.app.protocol.GitDiffRequest
 import clauderc.app.sessions.CreateSessionMorphPanel
-import clauderc.app.sessions.CreateSessionScreen
 import clauderc.app.sessions.CreateSessionViewModel
 import clauderc.app.sessions.DirGroup
 import clauderc.app.sessions.InkListTab
@@ -127,39 +113,34 @@ import clauderc.app.sessions.SessionsScreen
 import clauderc.app.sessions.SessionsUiState
 import clauderc.app.sessions.SessionsViewModel
 import clauderc.app.sessions.dirGroups
+import clauderc.app.sessions.LocalSessionSwap
+import clauderc.app.sessions.SessionTarget
 import clauderc.app.ui.components.GlassNavBar
-import clauderc.app.ui.components.GrowSwap
+import clauderc.app.ui.components.SwapPace
 import clauderc.app.ui.components.LocalSwapInEnabled
 import clauderc.app.ui.components.NavTab
 import clauderc.app.ui.components.SnackState
-import clauderc.app.ui.components.growSwap
-import clauderc.app.ui.components.rememberGrowSwap
+import clauderc.app.ui.components.contentSwap
+import clauderc.app.ui.components.rememberContentSwap
 import clauderc.app.settings.SettingsScreen
-import clauderc.app.ui.needsYou
+import clauderc.app.settings.rememberWaitAlerts
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.LocalAppearance
 import clauderc.app.ui.theme.LocalThemeReveal
-import clauderc.app.ui.theme.accentColor
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.Symbols
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import java.io.File
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
-@Serializable data object PairRoute
 @Serializable data object HomeRoute
-@Serializable data class CreateRoute(val machineId: String)
 /** [jumped]: opened from another chat's 「下一个」 bar, with that chat kept under it. */
 @Serializable data class ChatRoute(val machineId: String, val sessionId: String, val jumped: Boolean = false)
 /** A subagent's page; [startedAt] is epoch milliseconds, 0 when unknown. */
 @Serializable data class AgentRoute(val machineId: String, val sessionId: String, val agentId: String, val description: String, val type: String, val startedAt: Long)
 @Serializable data class TermRoute(val machineId: String, val sessionId: String, val notice: String? = null)
-@Serializable data class CommitRoute(val machineId: String, val dir: String, val hash: String)
-@Serializable data class DiffRoute(val machineId: String, val dir: String, val path: String, val hash: String? = null, val staged: Boolean = false)
 
 /** Root-level 浮墨 shell actions: push-aside drawer + in-place morph panels for pairing & creating sessions. */
 internal data class InkShellActions(
@@ -168,14 +149,11 @@ internal data class InkShellActions(
     val openCreate: (machineId: String, anchor: Rect?) -> Unit,
 )
 
-internal val LocalInkShell = staticCompositionLocalOf<InkShellActions?> { null }
+internal val LocalInkShell = staticCompositionLocalOf { InkShellActions({}, { _, _ -> }, { _, _ -> }) }
 
 @Composable
 fun ClaudercNav(container: AppContainer) {
     val nav = rememberNavController()
-    // The home tabs are the glass bar's blur source; the bar itself floats over every page.
-    val haze = rememberHazeState()
-    val ui = Clauderc.style
     val machines by container.fleet.machines.collectAsStateWithLifecycle()
     val sessions by container.fleet.sessions.collectAsStateWithLifecycle()
     val chosen by container.selection.machineId.collectAsStateWithLifecycle()
@@ -185,6 +163,7 @@ fun ClaudercNav(container: AppContainer) {
     val activeDirs = remember(machineSessions) { dirGroups(machineSessions) }
 
     var inkDrawerOpen by remember { mutableStateOf(false) }
+    val hub = remember { HubPanel() }
     var pairMorph by remember { mutableStateOf<Pair<Rect?, Boolean>?>(null) }
     var createMorph by remember { mutableStateOf<Pair<String, Rect?>?>(null) }
     // A session found in the drawer: its page takes its place off screen, and the app layer slides in with it.
@@ -195,54 +174,42 @@ fun ClaudercNav(container: AppContainer) {
             instantPush = false
         }
     }
-    LaunchedEffect(ui) {
-        if (ui != UiStyle.Ink) {
-            inkDrawerOpen = false
-            pairMorph = null
-            createMorph = null
-        }
+    val shellActions = remember {
+        InkShellActions(
+            openDrawer = { inkDrawerOpen = true },
+            openPair = { rect, fromTop -> pairMorph = rect to fromTop },
+            openCreate = { mid, rect -> createMorph = mid to rect },
+        )
     }
 
-    val shellActions = remember(ui) {
-        if (ui == UiStyle.Ink) {
-            InkShellActions(
-                openDrawer = { inkDrawerOpen = true },
-                openPair = { rect, fromTop -> pairMorph = rect to fromTop },
-                openCreate = { mid, rect -> createMorph = mid to rect },
-            )
-        } else {
-            null
-        }
+    OpenTapped(container, nav) {
+        inkDrawerOpen = false
+        hub.close()
+        pairMorph = null
+        createMorph = null
     }
 
     AppNoticeHost(nav, container.notices) {
         CompositionLocalProvider(LocalInkShell provides shellActions, LocalPushEdge provides remember { PushEdge() }) {
-            if (ui == UiStyle.Ink) {
-                InkDrawerPages(
-                    open = inkDrawerOpen,
-                    machine = activeMachine,
-                    dirs = activeDirs,
-                    totalSessions = machineSessions.size,
-                    sessions = machineSessions,
-                    onOpenSession = { s ->
-                        effectiveMachineId?.let { id ->
-                            instantPush = true
-                            nav.navigate(ChatRoute(id, s.id)) { launchSingleTop = true }
-                        }
-                    },
-                    selection = container.selection,
-                    nav = nav,
-                    onScanPairAt = { rect -> pairMorph = rect to false },
-                    onClose = { inkDrawerOpen = false },
-                    navBar = { HomeNavBar(container, nav, haze, Modifier.align(Alignment.BottomCenter), instantHide = instantPush) },
-                ) { instantPop, instantTabSwap ->
-                    ClaudercPages(container, nav, haze, instantPop = instantPop, instantTabSwap = instantTabSwap, instantPush = { instantPush })
-                }
-            } else {
-                Box(Modifier.fillMaxSize()) {
-                    ClaudercPages(container, nav, haze)
-                    HomeNavBar(container, nav, haze, Modifier.align(Alignment.BottomCenter))
-                }
+            InkDrawerPages(
+                open = inkDrawerOpen,
+                machine = activeMachine,
+                dirs = activeDirs,
+                totalSessions = machineSessions.size,
+                sessions = machineSessions,
+                onOpenSession = { s ->
+                    effectiveMachineId?.let { id ->
+                        instantPush = true
+                        nav.navigate(ChatRoute(id, s.id)) { launchSingleTop = true }
+                    }
+                },
+                selection = container.selection,
+                nav = nav,
+                onScanPairAt = { rect -> pairMorph = rect to false },
+                onClose = { inkDrawerOpen = false },
+                navBar = { HomeNavBar(container, nav, hub, Modifier.align(Alignment.BottomCenter), instantHide = instantPush) },
+            ) {
+                ClaudercPages(container, nav, instantPush = { instantPush })
             }
 
             pairMorph?.let { (anchor, fromTop) ->
@@ -296,8 +263,6 @@ internal fun AppNoticeHost(nav: NavHostController, notices: Flow<String>, conten
     }
 }
 
-private data class GrowPlace(val tab: MainTab, val atHome: Boolean, val machineId: String?)
-
 @Composable
 internal fun InkDrawerPages(
     open: Boolean,
@@ -308,28 +273,21 @@ internal fun InkDrawerPages(
     nav: NavHostController,
     onScanPairAt: (Rect?) -> Unit,
     onClose: () -> Unit,
-    pageGrow: GrowSwap = rememberGrowSwap(page = true),
     sessions: List<Session> = emptyList(),
     onOpenSession: (Session) -> Unit = {},
     navBar: @Composable BoxScope.() -> Unit = {},
-    pages: @Composable (instantPop: () -> Boolean, instantTabSwap: () -> Boolean) -> Unit,
+    pages: @Composable () -> Unit,
 ) {
     val dirFilter by selection.sessionDir.collectAsStateWithLifecycle()
     val currentTab by selection.tab.collectAsStateWithLifecycle()
     val navEntry by nav.currentBackStackEntryAsState()
     val onHome = navEntry?.destination?.hasRoute<HomeRoute>() ?: true
-    var suppressPopAnim by remember { mutableStateOf(false) }
-    var suppressTabSlide by remember { mutableStateOf(false) }
-    LaunchedEffect(onHome, pageGrow.running) { if (!onHome || !pageGrow.running) suppressPopAnim = false }
-    LaunchedEffect(currentTab) { if (currentTab == MainTab.Sessions) suppressTabSlide = false }
-    // Where the growing page should be showing; anywhere else, the user has moved on and the old picture must go.
-    val growPlace = remember { mutableStateOf<GrowPlace?>(null) }
-    fun place() = GrowPlace(selection.tab.value, nav.currentBackStackEntry?.destination?.hasRoute<HomeRoute>() ?: true, machine?.id)
-    SideEffect {
-        if (growPlace.value.let { it != null && it != place() }) {
-            growPlace.value = null
-            if (!pageGrow.cancelPending()) pageGrow.clear()
-        }
+    val here = onHome && currentTab == MainTab.Sessions
+    val swap = rememberContentSwap<SessionTarget>(machine?.id)
+    val picking = swap.picking
+    var page by remember { mutableIntStateOf(0) }
+    DisposableEffect(swap, currentTab, navEntry) {
+        onDispose { if (swap.outgoing || here) swap.cancel() }
     }
 
     InkPushDrawerHost(
@@ -337,43 +295,37 @@ internal fun InkDrawerPages(
         machine = machine,
         dirs = dirs,
         totalSessions = totalSessions,
-        selectedDir = dirFilter,
-        onSelectDir = { dir, at ->
-            val atHome = nav.currentBackStackEntry?.destination?.hasRoute<HomeRoute>() ?: true
-            val tabNow = selection.tab.value
-            val nextSessionTab = if (dir != null) InkListTab.All else selection.sessionTab.value
-            val unchanged = atHome &&
-                tabNow == MainTab.Sessions &&
-                selection.sessionDir.value == dir &&
-                selection.sessionTab.value == nextSessionTab
-            if (unchanged) {
-                pageGrow.cancelPending()
-            } else {
-                pageGrow.start(at) {
-                    growPlace.value = GrowPlace(MainTab.Sessions, atHome = true, machineId = machine?.id)
-                    if (!atHome) suppressPopAnim = true
-                    if (tabNow != MainTab.Sessions) suppressTabSlide = true
-                    selection.openSessionDir(dir)
-                    if (!atHome) nav.popBackStack(HomeRoute, inclusive = false)
-                }
-                if (pageGrow.waiting) growPlace.value = place()
+        selectedDir = if (picking) swap.target?.dir else dirFilter,
+        onSelectDir = { dir ->
+            val tab = selection.sessionTab.value
+            val shown = if (here) SessionTarget(tab, selection.sessionDir.value) else null
+            val next = SessionTarget(if (dir == null) tab else InkListTab.All, dir)
+            swap.swapTo(shown, next, SwapPace.Drawer) {
+                selection.openSessionDir(dir)
+                if (!onHome) nav.popBackStack(HomeRoute, inclusive = false)
+                // Even a snap transition draws the departing page for a frame. Mount only the new destination.
+                if (!here) page++
+                onClose()
             }
+            if (next == shown) onClose()
         },
         onScanPairAt = onScanPairAt,
-        onClose = onClose,
+        onClose = if (picking) swap::finish else onClose,
         sessions = sessions,
         onOpenSession = onOpenSession,
     ) {
         Box(Modifier.fillMaxSize()) {
-            // Only the page content grows from the tapped drawer row; the floating nav bar stays outside.
-            Box(Modifier.fillMaxSize().growSwap(pageGrow, Clauderc.colors.bg, Clauderc.colors.fg)) {
-                CompositionLocalProvider(LocalSwapInEnabled provides !pageGrow.running) {
-                    pages({ suppressPopAnim }, { suppressTabSlide })
+            val layer = if (!here && picking) Modifier.contentSwap(swap) else Modifier
+            Box(Modifier.fillMaxSize().then(layer)) {
+                CompositionLocalProvider(LocalSessionSwap provides swap, LocalSwapInEnabled provides !picking) {
+                    key(page) { pages() }
                 }
             }
             navBar()
         }
     }
+    // Once the drawer is closing, back only lets it finish.
+    BackHandler(enabled = picking) { if (swap.outgoing) swap.finish() }
 }
 
 @Composable
@@ -477,41 +429,14 @@ private fun InkCreateMorphHost(
 private fun ClaudercPages(
     container: AppContainer,
     nav: NavHostController,
-    haze: HazeState,
-    instantPop: () -> Boolean = { false },
-    instantTabSwap: () -> Boolean = { false },
     instantPush: () -> Boolean = { false },
 ) {
-    // The machine page is always the first page; scanning starts from its 「添加」.
-    ClaudercNavHost(nav, startDestination = HomeRoute, instantPop = instantPop, instantPush = instantPush) {
-        composable<PairRoute> {
-            LightSystemBars()
-            val vm = viewModel { container.pairViewModel() }
-            val state by vm.state.collectAsStateWithLifecycle()
-            LaunchedEffect(state) {
-                when (state) {
-                    PairUiState.Paired, is PairUiState.Known -> {
-                        vm.reportSuccessWhileClosing()
-                        nav.popBackStack(HomeRoute, inclusive = false)
-                    }
-                    else -> Unit
-                }
+    ClaudercNavHost(nav, startDestination = HomeRoute, instantPush = instantPush) {
+        composable<HomeRoute> { home ->
+            val top by nav.currentBackStackEntryAsState()
+            CompositionLocalProvider(LocalSwapInEnabled provides (LocalSwapInEnabled.current && top == home)) {
+                HomeScreen(container, nav)
             }
-            PairScreen(state, vm::onScanned, vm::rescan, onBack = { nav.popBackStack(HomeRoute, inclusive = false) })
-        }
-        composable<HomeRoute> {
-            HomeScreen(
-                container,
-                nav,
-                haze,
-                instantTabSwap = instantTabSwap,
-                onAdd = { nav.navigate(PairRoute) { launchSingleTop = true } },
-            )
-        }
-        composable<CreateRoute> { entry ->
-            val r = entry.toRoute<CreateRoute>()
-            val vm = viewModel { container.createSessionViewModel(r.machineId) }
-            CreateSessionPage(vm, nav, entry)
         }
         composable<ChatRoute> { entry ->
             val r = entry.toRoute<ChatRoute>()
@@ -529,41 +454,7 @@ private fun ClaudercPages(
             LaunchedEffect(vm) { vm.messages.collect { snack.show(it) } }
             TerminalScreen(state, onBack = { nav.popFrom(entry) }, onKey = vm::key, snack = snack)
         }
-        composable<CommitRoute> { entry ->
-            val r = entry.toRoute<CommitRoute>()
-            val vm = viewModel { CommitViewModel(r.machineId, r.dir, r.hash, container.connection) }
-            val state by vm.state.collectAsStateWithLifecycle()
-            CommitScreen(r.hash, state, onBack = { nav.popFrom(entry) }, onOpenFile = { f -> nav.navigateFrom(entry, DiffRoute(r.machineId, r.dir, f.path, hash = r.hash)) }, dir = r.dir)
-        }
-        composable<DiffRoute> { entry ->
-            val r = entry.toRoute<DiffRoute>()
-            val vm = viewModel { DiffViewModel(r.machineId, GitDiffRequest(r.dir, r.path, r.hash, r.staged), container.connection) }
-            val state by vm.state.collectAsStateWithLifecycle()
-            DiffScreen(r.path, r.hash?.take(7) ?: if (r.staged) "已暂存" else "未暂存", state, onBack = { nav.popFrom(entry) })
-        }
     }
-}
-
-@Composable
-internal fun CreateSessionPage(vm: CreateSessionViewModel, nav: NavHostController, entry: NavBackStackEntry) {
-    val machineId = entry.toRoute<CreateRoute>().machineId
-    DisposableEffect(vm, nav, entry) {
-        val listener = NavController.OnDestinationChangedListener { controller, _, _ ->
-            if (controller.currentBackStackEntry?.id != entry.id) vm.leave()
-        }
-        nav.addOnDestinationChangedListener(listener)
-        onDispose { nav.removeOnDestinationChangedListener(listener) }
-    }
-    val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(vm) {
-        vm.created.collect { id -> nav.navigateWhenResumed(entry, ChatRoute(machineId, id)) { popUpTo<CreateRoute> { inclusive = true } } }
-    }
-    CreateSessionScreen(
-        state, { vm.leave(); nav.popFrom(entry) }, vm::submit, vm::setDir, vm::showAllDirs, vm::setName, vm::setPrompt,
-        onTrust = vm::trustAndCreate, onDismissTrust = vm::dismissTrust,
-        onPreset = vm::pickPreset, onUrl = vm::setUrl, onKey = vm::setKey, onToggleKey = vm::toggleKey,
-        onToggleModels = vm::toggleModels, onModel = vm::setModel, onDismissNote = vm::dismissNote,
-    )
 }
 
 /**
@@ -575,7 +466,6 @@ internal fun CreateSessionPage(vm: CreateSessionViewModel, nav: NavHostControlle
 fun ClaudercNavHost(
     nav: NavHostController,
     startDestination: Any,
-    instantPop: () -> Boolean = { false },
     instantPush: () -> Boolean = { false },
     builder: NavGraphBuilder.() -> Unit,
 ) {
@@ -589,8 +479,8 @@ fun ClaudercNavHost(
         modifier = Modifier.fillMaxSize().page(),
         enterTransition = { if (instantPush()) EnterTransition.None else Motion.pushIn },
         exitTransition = { if (instantPush()) fadeOut(snap()) else Motion.pushOut },
-        popEnterTransition = { if (instantPop()) EnterTransition.None else Motion.popIn },
-        popExitTransition = { if (instantPop()) fadeOut(snap()) else Motion.popOut },
+        popEnterTransition = { Motion.popIn },
+        popExitTransition = { Motion.popOut },
         // Without these NavHost scales the leaving page down to 0.7 during the back gesture.
         predictivePopEnterTransition = { Motion.gestureIn(gesture) },
         predictivePopExitTransition = { Motion.gestureOut(gesture) },
@@ -605,24 +495,10 @@ fun ClaudercNavHost(
     BackHandler(enabled = !resumed && nav.previousBackStackEntry != null) { entry?.let(nav::popFrom) }
 }
 
-/** The camera page is black, so its status bar icons are light. */
-@Composable
-private fun LightSystemBars() {
-    val activity = LocalContext.current as? ComponentActivity ?: return
-    val dark = Clauderc.colors.isDark
-    DisposableEffect(activity) {
-        activity.enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
-        onDispose { activity.themedSystemBars(dark) }
-    }
-}
-
 @Composable
 private fun HomeScreen(
     container: AppContainer,
     nav: NavHostController,
-    haze: HazeState,
-    instantTabSwap: () -> Boolean = { false },
-    onAdd: () -> Unit,
 ) {
     val links by container.connection.links.collectAsStateWithLifecycle()
     val machinesFailed by container.fleet.machinesFailed.collectAsStateWithLifecycle()
@@ -630,8 +506,6 @@ private fun HomeScreen(
     HomeTabsContent(
         selection = container.selection,
         fleet = container.fleet,
-        haze = haze,
-        instantTabSwap = instantTabSwap,
     ) { tab, machineId ->
         when (tab) {
             MainTab.Sessions -> if (machineId == null) {
@@ -639,30 +513,29 @@ private fun HomeScreen(
                     state = SessionsUiState(),
                     onRefresh = container.fleet::retryMachines,
                     onOpenChat = {},
-                    onCreate = onAdd,
+                    onCreate = {},
                     onRename = { _, _ -> },
                     onStop = {},
                     onRemove = {},
                     paired = links.isNotEmpty(),
                     loadFailed = machinesFailed,
-                    onPair = onAdd,
+                    onPair = { rect -> inkShell.openPair(rect, true) },
                     onRetry = container.fleet::retryMachines,
-                    onOpenDrawer = inkShell?.openDrawer,
-                    onPairAt = inkShell?.let { shell -> { rect -> shell.openPair(rect, true) } },
+                    onOpenDrawer = inkShell.openDrawer,
                 )
             } else {
-                SessionsTab(container, machineId, nav, onPair = onAdd)
+                SessionsTab(container, machineId, nav)
             }
             MainTab.Git -> if (machineId == null) {
                 GitScreen(
                     clauderc.app.git.GitUiState(),
                     GitActions(),
-                    onOpenDrawer = inkShell?.openDrawer,
+                    onOpenDrawer = inkShell.openDrawer,
                 )
             } else {
                 GitTab(container, machineId, nav)
             }
-            MainTab.Settings -> SettingsTab(container, nav, onPair = onAdd)
+            MainTab.Settings -> SettingsTab(container)
         }
     }
 }
@@ -674,8 +547,6 @@ private fun HomeScreen(
 internal fun HomeTabsContent(
     selection: Selection,
     fleet: Fleet,
-    haze: HazeState? = null,
-    instantTabSwap: () -> Boolean = { false },
     content: @Composable (MainTab, String?) -> Unit,
 ) {
     val tab by selection.tab.collectAsStateWithLifecycle()
@@ -684,22 +555,12 @@ internal fun HomeTabsContent(
     val onMachineTab = tab == MainTab.Sessions || tab == MainTab.Git
     LaunchedEffect(machines, chosen, onMachineTab) { selection.syncMachines(machines, onMachineTab) }
     val machineId = selection.effectiveMachine(machines, chosen)
-    val ink = Clauderc.style == UiStyle.Ink
-    val shift = with(LocalDensity.current) { (if (ink) 12 else 24).dp.roundToPx() }
+    val shift = with(LocalDensity.current) { 12.dp.roundToPx() }
 
-    Box(Modifier.fillMaxSize().page().let { if (haze != null) it.hazeSource(haze) else it }) {
+    Box(Modifier.fillMaxSize().page()) {
         AnimatedContent(
             targetState = tab,
-            transitionSpec = {
-                if (instantTabSwap()) {
-                    EnterTransition.None togetherWith fadeOut(snap())
-                } else if (ink) {
-                    Motion.inkTabIn(shift) togetherWith Motion.inkTabOut
-                } else {
-                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                    Motion.tabIn(shift, dir).togetherWith(Motion.tabOut(shift, dir))
-                }
-            },
+            transitionSpec = { Motion.inkTabIn(shift) togetherWith Motion.inkTabOut },
             label = "tabs",
         ) { t ->
             val sliding = transition.currentState != transition.targetState
@@ -709,6 +570,39 @@ internal fun HomeTabsContent(
             }
         }
     }
+}
+
+/** Opens the chat of a tapped notification over the 会话 tab, so that back leads to the list; [onOpen] closes what covers the pages. */
+@Composable
+internal fun OpenTapped(container: AppContainer, nav: NavHostController, onOpen: () -> Unit) {
+    val target by container.opening.collectAsStateWithLifecycle()
+    LaunchedEffect(target) {
+        val to = target ?: return@LaunchedEffect
+        // On a cold start the pages are not there yet.
+        val top = nav.currentBackStackEntryFlow.first().takeIf { it.destination.hasRoute<ChatRoute>() }?.toRoute<ChatRoute>()
+        onOpen()
+        container.selection.selectMachine(to.machineId)
+        container.selection.tab.value = MainTab.Sessions
+        if (top?.machineId == to.machineId && top.sessionId == to.sessionId) {
+            // It stays as it is, with its subscription; another chat may lie under it, left there by 「下一个」.
+            nav.currentBackStackEntry?.savedStateHandle?.set(TO_LIST, true)
+        } else nav.navigate(ChatRoute(to.machineId, to.sessionId)) { popUpTo<HomeRoute>() }
+        container.opening.value = null
+    }
+}
+
+/** On a chat that a notification led to: back passes over the chats under it. */
+private const val TO_LIST = "toList"
+
+/** What back does on the chat of [entry], for its button and for the system's gesture. */
+@Composable
+internal fun chatBack(nav: NavHostController, entry: NavBackStackEntry): () -> Unit {
+    val toList by entry.savedStateHandle.getStateFlow(TO_LIST, false).collectAsStateWithLifecycle()
+    fun back() {
+        if (!toList) nav.popFrom(entry) else if (nav.currentBackStackEntry?.id == entry.id) nav.popBackStack(HomeRoute, inclusive = false)
+    }
+    BackHandler(toList) { back() }
+    return ::back
 }
 
 private fun Selection.openPending(pending: PendingEntry, nav: NavHostController, from: LifecycleOwner?) {
@@ -723,7 +617,7 @@ private fun Selection.openPending(pending: PendingEntry, nav: NavHostController,
  * until the finger lifts, so the bar waits for the release.
  */
 @Composable
-private fun HomeNavBar(container: AppContainer, nav: NavHostController, haze: HazeState, modifier: Modifier, instantHide: Boolean = false) {
+private fun HomeNavBar(container: AppContainer, nav: NavHostController, hub: HubPanel, modifier: Modifier, instantHide: Boolean = false) {
     val entry by nav.currentBackStackEntryAsState()
     // Home is the start page, so the bar is already there before the first entry lands.
     val onHome = entry?.destination?.hasRoute<HomeRoute>() ?: true
@@ -731,12 +625,27 @@ private fun HomeNavBar(container: AppContainer, nav: NavHostController, haze: Ha
         selection = container.selection,
         fleet = container.fleet,
         visible = onHome,
-        haze = haze,
         modifier = modifier,
+        hub = hub,
         instantHide = instantHide,
         onOpenPending = { container.selection.openPending(it, nav, entry) },
-        onPair = { nav.navigate(PairRoute) { launchSingleTop = true } },
     )
+}
+
+/** The panel of the round button at the bottom right: open, and the button it grows from. */
+@Stable
+internal class HubPanel {
+    var isOpen by mutableStateOf(false)
+        private set
+    var anchor by mutableStateOf<Rect?>(null)
+        private set
+
+    fun open(from: Rect?) {
+        anchor = from
+        isOpen = true
+    }
+
+    fun close() { isOpen = false }
 }
 
 @Composable
@@ -744,11 +653,10 @@ internal fun HomeNavBarContent(
     selection: Selection,
     fleet: Fleet,
     visible: Boolean,
-    haze: HazeState? = null,
     modifier: Modifier = Modifier,
+    hub: HubPanel = remember { HubPanel() },
     instantHide: Boolean = false,
     onOpenPending: (PendingEntry) -> Unit = {},
-    onPair: () -> Unit = {},
 ) {
     val tab by selection.tab.collectAsStateWithLifecycle()
     val machines by fleet.machines.collectAsStateWithLifecycle()
@@ -756,73 +664,53 @@ internal fun HomeNavBarContent(
     val currentMachineId by selection.machineId.collectAsStateWithLifecycle()
     val effectiveMachine = selection.effectiveMachine(machines) ?: currentMachineId
     val pending = collectPendingOnline(machines, sessions, effectiveMachine)
-    var inkHubOpen by remember { mutableStateOf(false) }
-    var inkHubAnchor by remember { mutableStateOf<Rect?>(null) }
     val inkShell = LocalInkShell.current
 
-    val ink = Clauderc.style == UiStyle.Ink
-    AnimatedVisibility(visible, modifier, enter = if (ink) Motion.inkBarIn else Motion.navBarIn, exit = if (instantHide) ExitTransition.None else if (ink) Motion.inkBarOut else Motion.navBarOut) {
+    AnimatedVisibility(visible, modifier, enter = Motion.inkBarIn, exit = if (instantHide) ExitTransition.None else Motion.inkBarOut) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (Clauderc.style == UiStyle.Clear) {
-                AnimatedVisibility(visible = pending.isNotEmpty(), enter = Motion.navBarIn, exit = Motion.navBarOut) {
-                    ClearPendingStrip(
-                        entries = pending,
-                        currentMachineId = effectiveMachine,
-                        haze = haze,
-                        onOpenNext = onOpenPending,
-                    )
-                }
-            }
             GlassNavBar(
                 tabs = listOf(
-                    NavTab("会话", Symbols.Forum, Symbols.ForumFilled, dot = pending.isNotEmpty()),
+                    NavTab("会话", Symbols.Forum, Symbols.ForumFilled),
                     NavTab("git", Symbols.AccountTree, Symbols.AccountTreeFilled),
                     NavTab("设置", Symbols.Settings, Symbols.SettingsFilled),
                 ),
                 selected = tab.ordinal,
                 onSelect = { selection.tab.value = MainTab.entries[it] },
-                hazeState = haze,
                 pendingCount = pending.size,
-                onPendingOrbAt = if (ink) ({ rect -> inkHubAnchor = rect; inkHubOpen = true }) else null,
+                onPendingOrbAt = hub::open,
             )
         }
     }
 
-    if (inkHubOpen) {
+    if (hub.isOpen) {
         InkHubSheet(
             pending = pending,
             machines = machines.orEmpty(),
             currentMachineId = effectiveMachine,
-            onDismiss = { inkHubOpen = false },
+            onDismiss = hub::close,
             onOpenPending = onOpenPending,
             // An offline machine can be looked at too: its page tells when it was last online.
             onSelectMachine = { m -> selection.selectMachine(m.id) },
-            onPair = {
-                if (inkShell != null) inkShell.openPair(inkHubAnchor, false)
-                else onPair()
-            },
-            anchor = inkHubAnchor,
+            onPair = { inkShell.openPair(hub.anchor, false) },
+            anchor = hub.anchor,
         )
     }
 }
 
 /** 设置: the pick is saved on this phone and the whole app retints from it. */
 @Composable
-private fun SettingsTab(container: AppContainer, nav: NavHostController, onPair: () -> Unit) {
-    val home = LocalLifecycleOwner.current
+private fun SettingsTab(container: AppContainer) {
     val look = LocalAppearance.current
     val store = container.theme
     val relays by container.connection.links.collectAsStateWithLifecycle()
     val machines by container.fleet.machines.collectAsStateWithLifecycle()
-    val allSessions by container.fleet.sessions.collectAsStateWithLifecycle()
     val currentMachineId by container.selection.machineId.collectAsStateWithLifecycle()
     val effectiveMachine = container.selection.effectiveMachine(machines) ?: currentMachineId
     val activeMachine = machines?.firstOrNull { it.id == effectiveMachine }
-    val pending = collectPendingOnline(machines, allSessions, currentMachineId)
     val inkShell = LocalInkShell.current
     val reveal = LocalThemeReveal.current
     // The new look spreads out from the tapped option; picking what is already set does nothing.
@@ -832,28 +720,28 @@ private fun SettingsTab(container: AppContainer, nav: NavHostController, onPair:
         if (reveal != null) reveal.start(at, change) else change()
     }
     val updateState by container.update.state.collectAsStateWithLifecycle()
-    val machineVm = if (Clauderc.style == UiStyle.Ink) activeMachine?.let { sessionsViewModel(container, it.id) } else null
+    val machineVm = activeMachine?.let { sessionsViewModel(container, it.id) }
     val machineState = machineVm?.state?.collectAsStateWithLifecycle()?.value
+    val (waitAlerts, onWaitAlerts) = rememberWaitAlerts(container)
+    val snack = tabSnack(container.selection, machineVm?.messages, MainTab.Settings)
     SettingsScreen(
         look = look,
-        cardAccent = accentColor(look.accent, Clauderc.colors.isDark),
         wallpaperAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-        onStyle = { style, at -> pick(style != look.style, at) { store.setStyle(style) } },
         onMode = { mode, at -> pick(mode != look.mode, at) { store.setMode(mode) } },
         onAccent = { accent, at -> pick(accent != look.accent, at) { store.setAccent(accent) } },
-        onPlateInk = { ink, at -> pick(ink != look.plateInk, at) { store.setPlateInk(ink) } },
-        onPlateNav = { navStyle -> container.scope.launch { store.setPlateNav(navStyle) } },
         relays = relays,
-        onPair = onPair,
+        onPair = { rect -> inkShell.openPair(rect, false) },
         onClearAll = { container.scope.launch { clearPairings(container.credentials::clear, container::notice) } },
-        pendingCount = pending.size,
-        onOpenPending = { pending.firstOrNull()?.let { container.selection.openPending(it, nav, home) } },
-        onOpenDrawer = inkShell?.openDrawer,
-        onPairAt = inkShell?.let { shell -> { rect -> shell.openPair(rect, false) } },
+        onOpenDrawer = inkShell.openDrawer,
         machine = activeMachine,
         machines = machines.orEmpty(),
         usage = machineState?.usage,
         warmup = machineState?.warmup ?: WarmupUiState(),
+        groups = machineState?.groups.orEmpty(),
+        onRenameProfile = { id, name -> machineVm?.rename(id, name) },
+        waitAlerts = waitAlerts,
+        onWaitAlerts = onWaitAlerts,
+        snack = snack,
         onOpenUsage = { machineVm?.openUsage() },
         onCloseUsage = { machineVm?.closeUsage() },
         onToggleWarmupWeekly = { machineVm?.toggleWarmupWeekly() },
@@ -874,8 +762,20 @@ private fun sessionsViewModel(container: AppContainer, machineId: String): Sessi
     SessionsViewModel(machineId, container.fleet, container.connection, container.profileNames, container.drafts, appScope = container.scope, onNotice = container::notice)
 }
 
+/**
+ * Shows [messages] on [tab]. 会话 and 设置 share the view model and are both there while one gives way
+ * to the other; only the one that stays listens, or the message would go with the page that leaves.
+ */
 @Composable
-private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHostController, onPair: () -> Unit) {
+internal fun tabSnack(selection: Selection, messages: Flow<String>?, tab: MainTab): SnackState {
+    val picked = selection.tab.collectAsStateWithLifecycle().value == tab
+    val snack = remember(messages) { SnackState() }
+    LaunchedEffect(messages, picked) { if (picked) messages?.collect { snack.show(it) } }
+    return snack
+}
+
+@Composable
+private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHostController) {
     // The home page's entry: a tap that opens a page counts only while home is resumed.
     val home = LocalLifecycleOwner.current
     val vm = sessionsViewModel(container, machineId)
@@ -888,19 +788,15 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
         }
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    val machines by container.fleet.machines.collectAsStateWithLifecycle()
-    val allSessions by container.fleet.sessions.collectAsStateWithLifecycle()
     val dirFilter by container.selection.sessionDir.collectAsStateWithLifecycle()
     val inkTab by container.selection.sessionTab.collectAsStateWithLifecycle()
-    val pending = collectPendingOnline(machines, allSessions, machineId)
     val inkShell = LocalInkShell.current
-    val snack = remember { SnackState() }
-    LaunchedEffect(vm) { vm.messages.collect { snack.show(it) } }
+    val snack = tabSnack(container.selection, vm.messages, MainTab.Sessions)
     SessionsScreen(
         state = state,
         onRefresh = vm::refresh,
         onOpenChat = { nav.navigateFrom(home, ChatRoute(machineId, it.id)) },
-        onCreate = { nav.navigateFrom(home, CreateRoute(machineId)) },
+        onCreate = { rect -> inkShell.openCreate(machineId, rect) },
         onRename = vm::rename,
         onStop = vm::stop,
         onRemove = vm::remove,
@@ -911,7 +807,6 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
         onCloseUsage = vm::closeUsage,
         onToggleWarmupWeekly = vm::toggleWarmupWeekly,
         onToggleWarmupFiveHour = vm::toggleWarmupFiveHour,
-        onRefreshUsage = vm::refreshUsage,
         snack = snack,
         onOpenAgent = { s, a -> nav.navigateFrom(home, agentRoute(machineId, s.id, a)) },
         onToggleForks = vm::toggleForks,
@@ -920,22 +815,12 @@ private fun SessionsTab(container: AppContainer, machineId: String, nav: NavHost
         onSwitchBranch = vm::switchBranch,
         onConfirmSwitch = vm::confirmSwitch,
         onDismissSwitch = vm::dismissSwitch,
-        onPair = onPair,
-        machines = machines.orEmpty(),
-        allSessions = allSessions,
-        pendingEntries = pending,
+        onPair = { rect -> inkShell.openPair(rect, true) },
         dirFilter = dirFilter,
         onSelectDirFilter = { container.selection.sessionDir.value = it },
         initialInkTab = inkTab,
         onInkTabChange = { container.selection.sessionTab.value = it },
-        onSelectMachine = { m ->
-            if (m.online) container.selection.selectMachine(m.id)
-            else container.notice("${m.name} 已离线，联网后才能查看会话")
-        },
-        onOpenPending = { container.selection.openPending(it, nav, home) },
-        onOpenDrawer = inkShell?.openDrawer,
-        onCreateAt = inkShell?.let { shell -> { rect -> shell.openCreate(machineId, rect) } },
-        onPairAt = inkShell?.let { shell -> { rect -> shell.openPair(rect, true) } },
+        onOpenDrawer = inkShell.openDrawer,
         currentMachineId = machineId,
     )
 }
@@ -986,8 +871,6 @@ private fun GitTab(container: AppContainer, machineId: String, nav: NavHostContr
     val home = LocalLifecycleOwner.current
     val dirs by container.selection.gitDirs.collectAsStateWithLifecycle()
     val machines by container.fleet.machines.collectAsStateWithLifecycle()
-    val allSessions by container.fleet.sessions.collectAsStateWithLifecycle()
-    val pending = collectPendingOnline(machines, allSessions, machineId)
     val wanted = dirs[machineId]
     val vm = viewModel(key = "git:$machineId") {
         GitViewModel(
@@ -1002,10 +885,8 @@ private fun GitTab(container: AppContainer, machineId: String, nav: NavHostContr
     // The chat page may point the git tab at another directory.
     LaunchedEffect(wanted) { if (wanted != null && wanted != vm.state.value.dir) vm.setDir(wanted) }
     GitTabContent(
-        vm, container.connection, machineId, nav,
+        vm, container.connection, machineId,
         machines = machines.orEmpty(),
-        pendingCount = pending.size,
-        onOpenPending = { pending.firstOrNull()?.let { container.selection.openPending(it, nav, home) } },
     )
 }
 
@@ -1014,13 +895,8 @@ internal fun GitTabContent(
     vm: GitViewModel,
     relay: Relay,
     machineId: String,
-    nav: NavHostController,
     machines: List<Machine> = emptyList(),
-    pendingCount: Int = 0,
-    onOpenPending: () -> Unit = {},
 ) {
-    val home = LocalLifecycleOwner.current
-    val ui = Clauderc.style
     val inkShell = LocalInkShell.current
     val state by vm.state.collectAsStateWithLifecycle()
     val snack = remember { SnackState() }
@@ -1034,19 +910,10 @@ internal fun GitTabContent(
 
     var commitTrail by remember(machineId, state.dir) { mutableStateOf<Pair<List<String>, Rect?>?>(null) }
     var diffTarget by remember(machineId, state.dir) { mutableStateOf<InkDiffTarget?>(null) }
-    LaunchedEffect(ui) {
-        if (ui != UiStyle.Ink) {
-            commitTrail = null
-            diffTarget = null
-        }
-    }
-
     GitScreen(
         state = state,
         snack = snack,
-        pendingCount = pendingCount,
-        onOpenPending = onOpenPending,
-        onOpenDrawer = inkShell?.openDrawer,
+        onOpenDrawer = inkShell.openDrawer,
         machines = machines,
         currentMachineId = machineId,
         actions = GitActions(
@@ -1054,12 +921,10 @@ internal fun GitTabContent(
             onPickDir = vm::setDir,
             onTab = vm::setTab,
             onLoadMore = vm::loadMore,
-            onOpenCommit = { hash -> state.dir?.let { nav.navigateFrom(home, CommitRoute(machineId, it, hash)) } },
-            onOpenDiff = { path, staged -> state.dir?.let { nav.navigateFrom(home, DiffRoute(machineId, it, path, staged = staged)) } },
-            onOpenCommitAt = if (ui == UiStyle.Ink) ({ hash, rect -> commitTrail = listOf(hash) to rect }) else null,
-            onOpenDiffAt = if (ui == UiStyle.Ink) ({ path, staged, rect ->
+            onOpenCommit = { hash, rect -> commitTrail = listOf(hash) to rect },
+            onOpenDiff = { path, staged, rect ->
                 state.dir?.let { d -> diffTarget = InkDiffTarget(d, path, null, staged, rect, fromTop = false) }
-            }) else null,
+            },
             onLoadBranches = vm::loadBranches,
             onRequest = vm::request,
             onConfirm = vm::confirm,
@@ -1167,7 +1032,9 @@ internal fun InkDiffMorphHost(
 
 private fun NavHostController.replaceChat(selection: Selection, to: PendingEntry, jumped: Boolean) {
     selection.selectMachine(to.machineId)
+    val toList = currentBackStackEntry?.savedStateHandle?.get<Boolean>(TO_LIST) == true
     navigate(ChatRoute(to.machineId, to.session.id, jumped)) { popUpTo<ChatRoute> { inclusive = true } }
+    if (toList) currentBackStackEntry?.savedStateHandle?.set(TO_LIST, true)
 }
 
 /**
@@ -1204,7 +1071,9 @@ private fun ChatRouteContent(container: AppContainer, r: ChatRoute, nav: NavHost
         it.machineId != r.machineId || it.session.id != r.sessionId
     }
     val rounds by container.waits.now.collectAsStateWithLifecycle()
-    val next = if (Clauderc.style == UiStyle.Ink) viewModel { NextUp(container.waits, r.machineId, r.sessionId) } else null
+    val next = viewModel { NextUp(container.waits, r.machineId, r.sessionId) }
+    // Before the page, whose panels close first.
+    val back = chatBack(nav, entry)
     val appNotice = LocalAppNotice.current
     val snack = remember { SnackState() }
     LaunchedEffect(vm) { vm.messages.collect { snack.show(it) } }
@@ -1242,7 +1111,7 @@ private fun ChatRouteContent(container: AppContainer, r: ChatRoute, nav: NavHost
             createdWorktree = null
         },
         actions = ChatActions(
-            onBack = { nav.popFrom(entry) },
+            onBack = back,
             onOpenGit = { cwd ->
                 container.selection.openGit(r.machineId, cwd)
                 nav.popBackStack(HomeRoute, inclusive = false)
@@ -1281,7 +1150,7 @@ private fun ChatRouteContent(container: AppContainer, r: ChatRoute, nav: NavHost
             onAutoResume = vm::setAutoResume,
             onResumeText = vm::typedResume,
             onRewind = vm::rewind,
-            onOpenNextPending = { to -> if (next == null) nav.replaceChat(container.selection, to, jumped = false) else nav.openNext(container.selection, to, next, r, entry) },
+            onOpenNextPending = { to -> nav.openNext(container.selection, to, next, r, entry) },
         ),
     )
 }

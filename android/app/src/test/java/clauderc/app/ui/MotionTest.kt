@@ -1,6 +1,5 @@
 package clauderc.app.ui
 
-import clauderc.app.data.UiStyle
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -18,13 +17,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
@@ -34,28 +31,17 @@ import clauderc.app.ClaudercNavHost
 import clauderc.app.chat.ChatActions
 import clauderc.app.chat.ChatScreen
 import clauderc.app.chat.ChatUiState
-import clauderc.app.git.DiffScreen
-import clauderc.app.git.GitActions
-import clauderc.app.git.GitScreen
-import clauderc.app.git.GitUiState
+import clauderc.app.git.DiffMorphPanel
 import clauderc.app.git.Loadable
 import clauderc.app.protocol.Command
-import clauderc.app.protocol.Commit
-import clauderc.app.protocol.Edge
 import clauderc.app.protocol.GitDiffResponse
-import clauderc.app.protocol.GitStatusResponse
-import clauderc.app.protocol.Pending
-import clauderc.app.protocol.PendingKind
 import clauderc.app.protocol.SessionState
-import clauderc.app.sessions.CreateSessionScreen
+import clauderc.app.sessions.CreateSessionMorphPanel
 import clauderc.app.sessions.CreateUiState
-import clauderc.app.testing.T0
 import clauderc.app.ui.theme.ClaudercMotion
 import clauderc.app.ui.theme.ClaudercTheme
 import clauderc.app.ui.theme.Motion
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -188,25 +174,19 @@ class MotionTest {
         assertEquals("the messages keep their room", before, listBottom())
     }
 
-    @Test fun workingRowOfflineLineAndPanelAnimateIn() {
+    @Test fun workingRowIsWholeAndOfflineLineAnimatesIn() {
         var state by mutableStateOf(base)
-        // 印版 stacks the input under the list, so the list's bottom moves with the rows that open over the input.
-        compose.setContent { ClaudercTheme(darkTheme = false, style = UiStyle.Plate) { ChatScreen(state, ChatActions()) } }
+        compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, ChatActions()) } }
         compose.waitForIdle()
-        fun listBottom() = compose.onNodeWithTag("chatList").fetchSemanticsNode().boundsInRoot.bottom
-        val idleBottom = listBottom()
         compose.mainClock.autoAdvance = false
 
         // Round 3: the working row is drawn whole from the first frame while its room opens under the messages.
         compose.runOnUiThread { state = base.copy(state = SessionState.Working, workingSinceMillis = 0) }
         partWay()
-        compose.onNodeWithContentDescription("中断").assertExists()
-        val workMid = compose.onNodeWithContentDescription("中断", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.height
-        val roomMid = listBottom()
+        fun row() = compose.onNodeWithText("中断", useUnmergedTree = true).fetchSemanticsNode().size.height
+        val workMid = row()
         compose.mainClock.advanceTimeBy(enter)
-        val workEnd = compose.onNodeWithContentDescription("中断", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.height
-        assertTrue("working row a quarter in $workMid, settled $workEnd", workMid > 0f && workMid == workEnd)
-        assertTrue("messages end at $idleBottom, then $roomMid a quarter in, then ${listBottom()}", idleBottom > roomMid && roomMid > listBottom())
+        assertTrue("working row a quarter in $workMid, settled ${row()}", workMid > 0 && workMid == row())
 
         compose.runOnUiThread { state = state.copy(online = false, offlineText = "已离线 · 最后在线 14:36") }
         partWay()
@@ -214,13 +194,6 @@ class MotionTest {
         compose.mainClock.advanceTimeBy(enter)
         val offEnd = visibleHeight("offlineLine")
         assertTrue("offline line a quarter in $offMid, settled $offEnd", offMid > 0f && offMid < offEnd)
-
-        compose.runOnUiThread { state = base.copy(pending = Pending("toolu_1", PendingKind.PERMISSION, "Bash", buildJsonObject { put("command", "go vet ./...") })) }
-        partWay()
-        val panelMid = compose.onAllNodesWithTag("pendingPanel", useUnmergedTree = true).onFirst().fetchSemanticsNode().positionInRoot.y
-        compose.mainClock.advanceTimeBy(enter)
-        val panelEnd = compose.onAllNodesWithTag("pendingPanel", useUnmergedTree = true).onFirst().fetchSemanticsNode().positionInRoot.y
-        assertTrue("panel a quarter in at y=$panelMid, settled at y=$panelEnd", panelMid > panelEnd)
     }
 
     @Test fun allDirsGrowIn() {
@@ -228,16 +201,18 @@ class MotionTest {
         var state by mutableStateOf(CreateUiState(dir = dirs[0], recent = dirs))
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                CreateSessionScreen(
-                    state, onClose = {}, onSubmit = {}, onDir = {},
+                CreateSessionMorphPanel(
+                    state, anchor = null, onClose = {}, onSubmit = {}, onDir = {},
                     onShowAllDirs = { state = state.copy(showAllDirs = true) }, onName = {}, onPrompt = {},
                 )
             }
         }
+        compose.onNodeWithTag("createRow:Dir").performClick()
         compose.waitForIdle()
         // The list runs past the screen bottom, so measure its laid-out height rather than its clipped bounds.
         fun height() = compose.onNodeWithTag("dirs", useUnmergedTree = true).fetchSemanticsNode().size.height
         val before = height()
+        compose.onNodeWithText("全部 14 个").performScrollTo()
         compose.mainClock.autoAdvance = false
         compose.onNodeWithText("全部 14 个").performClick()
         partWay(0.5)
@@ -252,7 +227,7 @@ class MotionTest {
     fun expandedDiffFadesIn() {
         val patch = "@@ -0,0 +1,1200 @@\n" + (1..1200).joinToString("\n") { "+line $it" }
         val diff = Loadable(GitDiffResponse("big.txt", patch = patch, collapsed = true))
-        compose.setContent { ClaudercTheme(darkTheme = false) { DiffScreen("big.txt", "未暂存", diff, onBack = {}) } }
+        compose.setContent { ClaudercTheme(darkTheme = false) { DiffMorphPanel("big.txt", "未暂存", diff, anchor = null, onClose = {}) } }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         fun shot() = compose.onRoot().captureToImage().asAndroidBitmap()
@@ -266,30 +241,7 @@ class MotionTest {
         assertFalse("halfway looks like the settled diff", mid.sameAs(end))
     }
 
-    @Test fun gitTabsSlideTheUnderlineAndSwapTheContent() {
-        val commit = Commit(hash = "c000001", author = "林舟", time = T0, subject = "提交", edges = listOf(Edge(0, 0)))
-        var state by mutableStateOf(GitUiState(dir = "/Users/me/github/app", status = GitStatusResponse(branch = "dev"), commits = listOf(commit)))
-        compose.setContent { ClaudercTheme(darkTheme = false, style = clauderc.app.data.UiStyle.Clear) { GitScreen(state, GitActions(onTab = { state = state.copy(tab = it) })) } }
-        compose.waitForIdle()
-        fun x(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
-        val logX = compose.onNodeWithText("时间线").fetchSemanticsNode().positionInRoot.x
-        val statusX = compose.onNodeWithText("改动").fetchSemanticsNode().positionInRoot.x
-
-        compose.mainClock.autoAdvance = false
-        compose.onNodeWithText("改动").performClick()
-        partWay(0.5)
-        compose.onNodeWithTag("timeline").assertExists()
-        compose.onNodeWithTag("changes").assertExists()
-        val mid = x("tabUnderline")
-        assertTrue("halfway the underline is at $mid, between $logX and $statusX", mid > logX && mid < statusX)
-
-        compose.mainClock.advanceTimeBy(enter)
-        compose.onNodeWithTag("timeline").assertDoesNotExist()
-        compose.onNodeWithTag("changes").assertExists()
-        assertEquals(statusX, x("tabUnderline"), 1f)
-    }
-
-    /** 浮墨's times as settled in round 26 (design/ui-mockup/demo.html); the other looks keep theirs. */
+    /** The times as settled in round 26 (design/ui-mockup/demo.html). */
     @Test fun inkTimesAreTheSettledOnes() {
         val m = clauderc.app.ui.theme.InkMotion
         assertEquals("fade, change in place, move, page", listOf(120, 180, 240, 280), listOf(m.durFade, m.durS, m.durM, m.durL))

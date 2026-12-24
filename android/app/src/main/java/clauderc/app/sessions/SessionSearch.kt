@@ -116,7 +116,7 @@ internal fun SearchField(text: String, onText: (String) -> Unit, focus: FocusReq
 }
 
 @Composable
-internal fun SearchHits(sessions: List<Session>, dirs: List<DirGroup>, query: String, onOpen: (Session) -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchHits(sessions: List<Session>, dirs: List<DirGroup>, query: String, enabled: Boolean, onOpen: (Session) -> Unit, modifier: Modifier = Modifier) {
     val c = Clauderc.colors
     val names = remember(dirs) { dirs.associate { it.cwd to it.title } }
     val dirName = { s: Session -> names[listedDir(s)] ?: baseName(listedDir(s)) }
@@ -130,7 +130,7 @@ internal fun SearchHits(sessions: List<Session>, dirs: List<DirGroup>, query: St
     LazyColumn(modifier.imePadding().testTag("searchHits"), contentPadding = PaddingValues(bottom = 24.dp)) {
         items(hits, key = { it.id }) { s ->
             Row(
-                Modifier.fillMaxWidth().listRowPress { onOpen(s) }.padding(horizontal = 22.dp, vertical = 12.dp).testTag("searchHit:${s.id}"),
+                Modifier.fillMaxWidth().listRowPress(enabled = enabled) { onOpen(s) }.padding(horizontal = 22.dp, vertical = 12.dp).testTag("searchHit:${s.id}"),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 StatusGlyph(if (needsReply(s)) Glyph.Need else glyphOf(s.state), Modifier.padding(top = 7.dp))

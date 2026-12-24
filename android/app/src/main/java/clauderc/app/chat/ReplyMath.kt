@@ -27,7 +27,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.ClaudercColors
 import clauderc.app.ui.theme.MonoFamily
@@ -59,11 +58,7 @@ private val multilineMathEnvironment = Regex(
 internal fun isMultilineMath(tex: String): Boolean = multilineMathEnvironment.containsMatchIn(tex)
 
 /** The reply surface colour behind formulas, used for horizontal-scroll edge fades (--ai-bg). */
-internal fun replySurfaceColor(style: UiStyle, c: ClaudercColors): Color = when (style) {
-    UiStyle.Clear, UiStyle.Plate -> c.bg
-    UiStyle.Tile -> c.surface
-    UiStyle.Ink -> c.card
-}
+internal fun replySurfaceColor(c: ClaudercColors): Color = c.card
 
 private val drawableEnvironments = setOf(
     "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix",
@@ -154,8 +149,7 @@ internal fun visibleLength(runs: List<MdRun>, shown: Int): Int {
 }
 
 /**
- * A formula on lines of its own, once typing reached its end: centred across all styles as in
- * demo.html, scrolling sideways with edge fades when wider than the reply.
+ * A formula on lines of its own, once typing reached its end: centred as in demo.html, scrolling sideways with edge fades when wider than the reply.
  */
 @Composable
 internal fun MathBox(b: MdBlock.Math, shown: Int, color: Color, modifier: Modifier) {
@@ -192,7 +186,7 @@ private fun MathScrollBox(
     val dur = Clauderc.motion.durS
     val leftAlpha by animateFloatAsState(if (fadeLeft) 1f else 0f, tween(dur), label = "mathFadeL")
     val rightAlpha by animateFloatAsState(if (fadeRight) 1f else 0f, tween(dur), label = "mathFadeR")
-    val fadeBg = replySurfaceColor(Clauderc.style, Clauderc.colors)
+    val fadeBg = replySurfaceColor(Clauderc.colors)
     val scale = if (display) BLOCK_SCALE else PROMOTED_INLINE_SCALE
     val (measurer, config) = rememberMath(color, fontSize * scale)
     val content = remember(tex, display, measurer, config, density) {

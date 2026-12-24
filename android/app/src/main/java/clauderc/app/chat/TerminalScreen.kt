@@ -5,8 +5,6 @@ import clauderc.app.ui.components.InkPageBar
 import clauderc.app.ui.components.InkTitlePill
 import clauderc.app.ui.components.inkPillSurface
 import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.plateBox
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.page
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,7 +43,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -67,25 +62,18 @@ import kotlin.math.roundToInt
 import clauderc.app.protocol.TermKey
 import clauderc.app.protocol.TermScreen
 import clauderc.app.sessions.display
-import clauderc.app.ui.components.AppBar
-import clauderc.app.ui.components.BarTitle
 import clauderc.app.ui.components.PageSpinner
 import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
-import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.components.swapIn
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.Lift
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.pressShrink
-import clauderc.app.ui.theme.pressProgress
 import clauderc.app.ui.theme.controlPress
-import clauderc.app.ui.components.plateHardShadow
-import androidx.compose.ui.graphics.lerp
 
 /** One key of the key bar: what term.key sends, and its label or symbol. */
 private class BarKey(val key: String, val label: String, val icon: ImageVector? = null)
@@ -118,27 +106,13 @@ fun TerminalScreen(state: TermUiState, onBack: () -> Unit, onKey: (String) -> Un
     val sp = Clauderc.spacing
     Box(Modifier.fillMaxSize().page()) {
         Column(Modifier.fillMaxSize()) {
-            if (Clauderc.style == UiStyle.Ink) InkPageBar(onBack) { InkTitlePill(state.session?.let(::display) ?: "终端", "终端".takeIf { state.session != null }, Modifier.inkPillSurface()) } else AppBar(
-                navigation = { SymbolButton(Symbols.ArrowBack, "返回", onClick = onBack) },
-                title = {
-                    BarTitle("终端") {
-                        Text(state.session?.let(::display).orEmpty(), fontSize = Clauderc.fontSizes.caption, color = c.fg2, maxLines = 1)
-                    }
-                },
-            )
+            InkPageBar(onBack) { InkTitlePill(state.session?.let(::display) ?: "终端", "终端".takeIf { state.session != null }, Modifier.inkPillSurface()) }
             Column(Modifier.weight(1f).fillMaxWidth()) {
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .then(
-                            when (Clauderc.style) {
-                                UiStyle.Tile -> Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp1, bottom = sp.sp3).tileSurface(c.card, CardCorner)
-                                UiStyle.Ink -> Modifier.padding(start = sp.sp4, end = sp.sp4, top = sp.sp1, bottom = sp.sp3).inkSurface(c.card, c.edge, CardCorner)
-                                UiStyle.Plate -> Modifier.padding(start = 18.dp, end = 18.dp, top = sp.sp2, bottom = sp.sp3).plateBox(c.bg, c.fg, 1.5.dp)
-                                UiStyle.Clear -> Modifier
-                            },
-                        ),
+                        .padding(start = sp.sp4, end = sp.sp4, top = sp.sp1, bottom = sp.sp3).inkSurface(c.card, c.edge, CardCorner),
                 ) {
                     val screen = state.screen
                     val loadReveal = rememberLoadReveal(loading = screen == null && state.loading, ready = screen != null)
@@ -274,7 +248,7 @@ private fun TermText(screen: TermScreen, modifier: Modifier) {
     val text = remember(screen, c.fg, c.bg) { termText(screen, c.fg, c.bg) }
     val blocks = remember(text) { text.text.indices.filter { blockShape(text.text[it]) != null } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val padY = if (Clauderc.look.cards) sp.sp3 else sp.sp2
+    val padY = sp.sp2
     val padPx = with(LocalDensity.current) { padY.toPx() }
     val slackPx = with(LocalDensity.current) { 24.dp.toPx() }.roundToInt()
     // The scroll offset where the last auto-follow landed, or -1 before the first scroll.
@@ -302,7 +276,7 @@ private fun TermText(screen: TermScreen, modifier: Modifier) {
             Text(
                 text,
                 modifier = Modifier
-                    .padding(horizontal = if (Clauderc.look.cards) sp.sp3 else sp.sp4, vertical = padY)
+                    .padding(horizontal = sp.sp4, vertical = padY)
                     .drawBehind { layout?.let { if (blocks.isNotEmpty()) drawBlocks(it, blocks, c.fg) } }
                     .testTag("termText"),
                 fontFamily = MonoFamily,
@@ -320,13 +294,12 @@ private fun TermText(screen: TermScreen, modifier: Modifier) {
 private fun KeyBar(enabled: Boolean, onKey: (String) -> Unit) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val card = Clauderc.look.cards
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (card) Modifier else Modifier.drawBehind { drawLine(c.line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) })
+            .drawBehind { drawLine(c.line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
             .navigationBarsPadding()
-            .padding(start = sp.sp3, end = sp.sp3, top = if (card) 0.dp else sp.sp3, bottom = sp.sp4),
+            .padding(start = sp.sp3, end = sp.sp3, top = sp.sp3, bottom = sp.sp4),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -341,30 +314,21 @@ private fun KeyBar(enabled: Boolean, onKey: (String) -> Unit) {
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.KeyCap(k: BarKey, height: androidx.compose.ui.unit.Dp, fontSize: androidx.compose.ui.unit.TextUnit, enabled: Boolean, onKey: (String) -> Unit) {
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val press = remember { MutableInteractionSource() }
-    val plate = ui == UiStyle.Plate
-    val hit = if (plate) pressProgress(press, PressKind.Key).value else 0f
-    val ink = c.fg
-    val face = if (plate) lerp(c.fg, c.bg, hit) else c.fg
-    val cap = when (ui) {
-        UiStyle.Plate -> Modifier.plateHardShadow(ink, 2.5.dp, if (enabled) hit else 1f).plateBox(lerp(c.bg, ink, hit), ink, 1.5.dp)
-        UiStyle.Ink -> Modifier.inkSurface(c.float, c.edge, 10.dp)
-        UiStyle.Tile -> Modifier.tileSurface(c.card, 10.dp)
-        UiStyle.Clear -> Modifier.clip(RoundedCornerShape(Clauderc.radii.sm)).background(c.surface)
-    }
+    val face = c.fg
+    val cap = Modifier.inkSurface(c.float, c.edge, 10.dp)
     Box(
         Modifier
             .weight(1f)
             .pressShrink(press, PressKind.Key)
             .height(height)
             .then(cap)
-            .clickable(press, if (plate) null else controlPress(PressKind.Key, corner = 10.dp), enabled = enabled, role = Role.Button) { onKey(k.key) }
+            .clickable(press, controlPress(PressKind.Key, corner = 10.dp), enabled = enabled, role = Role.Button) { onKey(k.key) }
             .alpha(if (enabled) 1f else 0.4f)
             .semantics { contentDescription = k.label },
         contentAlignment = Alignment.Center,
     ) {
         if (k.icon != null) Icon(k.icon, contentDescription = null, tint = face, modifier = Modifier.size(20.dp))
-        else Text(k.label, fontFamily = MonoFamily, fontSize = fontSize, fontWeight = if (plate) FontWeight.Bold else null, color = face)
+        else Text(k.label, fontFamily = MonoFamily, fontSize = fontSize, fontWeight = null, color = face)
     }
 }

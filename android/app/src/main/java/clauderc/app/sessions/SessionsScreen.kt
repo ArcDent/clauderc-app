@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Stable
@@ -20,11 +21,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.customActions
 import clauderc.app.ui.components.WaitDot
 import clauderc.app.ui.theme.pressProgress
-import clauderc.app.ui.theme.pressClickable
-import clauderc.app.ui.theme.listRowPress
 import clauderc.app.ui.theme.controlPress
 import clauderc.app.ui.theme.PressKind
-import clauderc.app.ui.theme.PressRow
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,55 +33,47 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
-import clauderc.app.ui.contextPercent
 import clauderc.app.ui.needsReply
-import clauderc.app.ui.sessionStateText
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import clauderc.app.ui.components.LocalOverlayActions
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
+import clauderc.app.ui.theme.PressIndication
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.Placeholder
@@ -108,18 +98,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import clauderc.app.machines.NavClearance
 import androidx.compose.animation.animateContentSize
@@ -129,22 +115,13 @@ import clauderc.app.protocol.Session
 import clauderc.app.protocol.SessionState
 import clauderc.app.ui.components.SpinKind
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import clauderc.app.machines.InkStatusPanel
-import clauderc.app.machines.MachineSwitcherSheet
-import clauderc.app.machines.PendingEntry
-import clauderc.app.protocol.Machine
-import clauderc.app.protocol.SessionList
 import clauderc.app.ui.needsYou
 import clauderc.app.ui.TimeText
-import clauderc.app.ui.components.AppBar
 import clauderc.app.ui.components.CacheClock
-import clauderc.app.ui.components.CacheRowBadge
-import clauderc.app.ui.components.GroupBlock
-import clauderc.app.ui.components.LocalInGroup
 import clauderc.app.ui.components.ClaudercDialog
 import clauderc.app.ui.components.ClaudercSheet
-import clauderc.app.ui.components.FieldLabel
 import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.MenuItem
 import clauderc.app.ui.components.PillButton
@@ -154,49 +131,33 @@ import clauderc.app.ui.components.SnackHost
 import clauderc.app.ui.components.SnackState
 import clauderc.app.ui.components.Spinner
 import clauderc.app.ui.components.StatusGlyph
-import clauderc.app.ui.components.SymbolButton
 import clauderc.app.ui.components.TextAction
 import clauderc.app.ui.components.TextTone
-import clauderc.app.ui.components.UnderlineField
-import clauderc.app.ui.components.UsageSheet
 import clauderc.app.ui.components.LocalMorphClose
 import clauderc.app.ui.components.LocalMorphClosing
 import clauderc.app.ui.components.LocalSwapInEnabled
 import clauderc.app.ui.components.captureAnchor
-import clauderc.app.ui.components.captureTapPoint
-import clauderc.app.ui.components.groupDivider
-import clauderc.app.ui.components.growSwap
-import clauderc.app.ui.components.inkMorphClose
-import clauderc.app.ui.components.inkMorphConfirm
-import clauderc.app.ui.components.panelConfirm
+import clauderc.app.ui.components.ContentSwap
+import clauderc.app.ui.components.contentSwap
+import clauderc.app.ui.components.LocalMorphConfirm
 import clauderc.app.ui.components.rememberAnchorBox
 import clauderc.app.ui.components.rememberCacheClock
-import clauderc.app.ui.components.rememberGrowSwap
+import clauderc.app.ui.components.rememberContentSwap
 import clauderc.app.ui.components.rememberLoadReveal
 import clauderc.app.ui.components.rememberSwapIn
-import clauderc.app.ui.components.rememberTapPoint
 import clauderc.app.ui.components.swapIn
 import java.time.Instant
-import clauderc.app.data.UiStyle
 import clauderc.app.git.busyText
 import clauderc.app.git.BranchReadFailed
 import clauderc.app.git.busyTitle
 import clauderc.app.ui.components.inkSurface
-import clauderc.app.ui.components.tileSurface
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.Motion
 import clauderc.app.ui.theme.Symbols
 import clauderc.app.ui.theme.pressShrink
-import clauderc.app.ui.components.plateHardShadow
-import clauderc.app.ui.components.PlateSweep
-import clauderc.app.ui.components.plateSweepFill
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.foundation.border
 import clauderc.app.ui.theme.stillLayer
-
-/** Sessions sit 32dp in under their directory's folder icon. */
-private val DirIndent = 32.dp
 
 fun glyphOf(state: SessionState) = when (state) {
     SessionState.Pending -> Glyph.Need
@@ -208,6 +169,9 @@ fun glyphOf(state: SessionState) = when (state) {
 /** Sub-view of 浮墨's Sessions page: 「活跃」 shows active families, 「全部」 shows grouped directories. */
 enum class InkListTab { Active, All }
 
+internal data class SessionTarget(val tab: InkListTab, val dir: String?)
+internal val LocalSessionSwap = compositionLocalOf<ContentSwap<SessionTarget>?> { null }
+
 private sealed interface Overlay {
     val machineId: String?
     data class ConfirmStop(val session: Session, override val machineId: String?) : Overlay
@@ -217,7 +181,6 @@ private sealed interface Overlay {
     /** The branch sheet of one directory, looked up again on every change so it shows fresh branches. */
     data class Branches(val profileId: String, val dir: String, val anchor: Rect? = null, override val machineId: String? = null) : Overlay
     data class Status(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
-    data class Usage(override val machineId: String? = null) : Overlay
     data class PickProfile(val anchor: Rect? = null, override val machineId: String? = null) : Overlay
 }
 
@@ -228,7 +191,7 @@ fun SessionsScreen(
     onRefresh: () -> Unit,
     onOpenChat: (Session) -> Unit,
     /** The bar's 「+」: a new session on this machine. */
-    onCreate: () -> Unit,
+    onCreate: (Rect?) -> Unit,
     onRename: (profileId: String, name: String?) -> Unit,
     onStop: (Session) -> Unit,
     onRemove: (Session) -> Unit,
@@ -248,54 +211,41 @@ fun SessionsScreen(
     onDismissSwitch: () -> Unit = {},
     paired: Boolean = true,
     loadFailed: Boolean = false,
-    onPair: () -> Unit = {},
+    onPair: (Rect?) -> Unit = {},
     onRetry: () -> Unit = {},
-    machines: List<Machine> = emptyList(),
-    allSessions: Map<String, SessionList> = emptyMap(),
-    pendingEntries: List<PendingEntry> = emptyList(),
     dirFilter: String? = null,
     onSelectDirFilter: (String?) -> Unit = {},
-    onSelectMachine: (Machine) -> Unit = {},
-    onOpenPending: (PendingEntry) -> Unit = {},
     initialInkTab: InkListTab = InkListTab.Active,
     /** 浮墨's 「活跃 / 全部」 changed; the caller keeps it so going back or switching tabs returns to it. */
     onInkTabChange: (InkListTab) -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
-    onCreateAt: ((Rect?) -> Unit)? = null,
-    onPairAt: ((Rect?) -> Unit)? = null,
     onForget: (SessionGroup) -> Unit = {},
     currentMachineId: String? = state.machine?.id,
     onOpenUsage: () -> Unit = {},
     onCloseUsage: () -> Unit = {},
     onToggleWarmupWeekly: () -> Unit = {},
     onToggleWarmupFiveHour: () -> Unit = {},
-    onRefreshUsage: () -> Unit = {},
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
     var overlay by remember { mutableStateOf<Overlay?>(null) }
-    var machineSheetOpen by remember { mutableStateOf(false) }
     var inkTab by remember(initialInkTab) { mutableStateOf(initialInkTab) }
-    var keptStopped by remember { mutableStateOf(emptySet<String>()) }
+    var keptStopped by remember(currentMachineId, dirFilter, inkTab) { mutableStateOf(emptySet<String>()) }
     // The row slid open to its 「停止」 or 「移出」; one at a time.
     val swipe = remember { SwipeHub() }
-    val tabGrow = rememberGrowSwap()
-    LaunchedEffect(state.machine?.id, dirFilter) { tabGrow.clear() }
-    LaunchedEffect(state.machine?.id, dirFilter, initialInkTab) { swipe.open = null }
-    val selectInkTab: (InkListTab) -> Unit = {
-        if (inkTab != it) {
-            keptStopped = emptySet()
-            swipe.open = null
-        }
-        inkTab = it
-        onInkTabChange(it)
-    }
-    val selectInkTabAt: (InkListTab, Offset) -> Unit = { next, at ->
-        if (inkTab != next) {
-            tabGrow.start(at) { selectInkTab(next) }
-        } else {
-            tabGrow.cancelPending()
+    val swap = LocalSessionSwap.current ?: rememberContentSwap<SessionTarget>(currentMachineId)
+    val shown = SessionTarget(inkTab, dirFilter)
+    val wanted = swap.target ?: shown
+    val drawer = swap.picking
+    val allFocus = remember { FocusRequester() }
+    LaunchedEffect(currentMachineId, dirFilter, initialInkTab) { swipe.open = null }
+    fun select(next: SessionTarget, viewAll: Boolean = false) {
+        swipe.open = null
+        swap.swapTo(shown, next) {
+            inkTab = next.tab
+            if (next.tab != shown.tab) onInkTabChange(next.tab)
+            if (next.dir != shown.dir) onSelectDirFilter(next.dir)
+            if (viewAll) allFocus.requestFocus()
         }
     }
     val machine = state.machine?.takeIf { it.id == currentMachineId }
@@ -306,25 +256,20 @@ fun SessionsScreen(
     val cacheClock = rememberCacheClock(cacheExpiries)
     val list = rememberLazyListState()
     val touch = rememberListTouch(list, rowOpen = swipe.open != null)
-    val overlayOwnsSnack = (overlay is Overlay.Usage || overlay is Overlay.Status) && overlay?.machineId == currentMachineId && machine != null
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val animated = Motion.animationsEnabled()
+    val folds = remember(machine?.id, dirFilter, density, animated) { ListFolds(list, scope, density, animated) }
+    DisposableEffect(folds, inkTab) { onDispose { folds.finish() } }
+    val busy = touch.busy || folds.running || swap.moving
+    val overlayOwnsSnack = overlay is Overlay.Status && overlay?.machineId == currentMachineId && machine != null
     val pull = rememberPullToRefreshState()
     val allDirs = remember(state.groups) {
         state.groups.orEmpty().flatMap { it.dirs }.distinctBy { it.cwd }
     }
-    val effectiveDirFilter = dirFilter?.takeIf { cwd -> ui == UiStyle.Ink && allDirs.any { it.cwd == cwd } }
-    val filteredDirTitle = effectiveDirFilter?.let { cwd -> allDirs.firstOrNull { it.cwd == cwd }?.title }
-    val totalSessions = remember(state.groups) { state.groups.orEmpty().sumOf { it.sessions.size } }
-    val workingCount = remember(state.groups) {
-        state.groups.orEmpty().sumOf { g -> g.sessions.count { it.state == SessionState.Working } }
-    }
-    // Fall back to current machine's pending sessions when rendered standalone in unit tests.
-    val resolvedPending = remember(pendingEntries, state.groups, machine) {
-        if (pendingEntries.isNotEmpty() || machine == null) pendingEntries
-        else state.groups.orEmpty().flatMap { it.sessions }.filter(::needsYou).map { PendingEntry(machine.id, machine.name, it) }
-    }
-    val openPendingEntry: (PendingEntry) -> Unit = { entry ->
-        if (machine != null && entry.machineId == machine.id && pendingEntries.isEmpty()) onOpenChat(entry.session)
-        else onOpenPending(entry)
+    val filteredDirTitle = dirFilter?.let { cwd -> allDirs.firstOrNull { it.cwd == cwd }?.title ?: clauderc.app.ui.baseName(cwd) }
+    val totalSessions = state.groups.orEmpty().sumOf { group ->
+        if (dirFilter == null) group.sessions.size else group.dirs.filter { it.cwd == dirFilter }.sumOf { it.sessions.size }
     }
     // Rows confirmed for removal: false while the row folds away, true once session.remove went out. An id
     // goes when the list no longer holds the session, or when the removal fails so the row comes back whole.
@@ -365,16 +310,12 @@ fun SessionsScreen(
         },
     )
 
-    val bottomClearance = if (ui == UiStyle.Clear) 144.dp else NavClearance
+    val bottomClearance = NavClearance
     val inkTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 74.dp
-    // Dragged, the tabs move off the old picture, which still shows them where they were.
-    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) tabGrow.clear() } }
     val isLoading = state.groups == null && (paired || machine != null) && !(machine == null && loadFailed)
     val loadReveal = rememberLoadReveal(loading = isLoading, ready = state.groups != null)
-    val styleDirFilter = dirFilter.takeIf { ui == UiStyle.Ink }
-    val contentIdentity = Triple(machine?.id, inkTab, styleDirFilter)
-    // 浮墨 活跃/全部 uses GrowSwap; only machine and dir-filter changes without a tap use SwapIn.
-    val swapIdentity = machine?.id to styleDirFilter
+    val contentIdentity = Triple(machine?.id, inkTab, dirFilter)
+    val swapIdentity = machine?.id to dirFilter
     var hadGroups by remember { mutableStateOf(state.groups != null) }
     var lastSwapIdentity by remember { mutableStateOf(swapIdentity) }
     val swapKey = if (state.groups != null) {
@@ -383,54 +324,23 @@ fun SessionsScreen(
     } else {
         lastSwapIdentity
     }
-    val contentSwap = rememberSwapIn(key = swapKey, shift = true, enabled = hadGroups)
+    val machineSwap = rememberSwapIn(key = swapKey, shift = true, enabled = hadGroups && !swap.suppressEntrance(shown))
     var lastScrollIdentity by remember { mutableStateOf(contentIdentity) }
-    if (ui == UiStyle.Ink && state.groups != null) {
+    if (state.groups != null) {
         if (hadGroups && contentIdentity != lastScrollIdentity) list.requestScrollToItem(0)
-        lastScrollIdentity = contentIdentity
-    } else if (state.groups != null) {
         lastScrollIdentity = contentIdentity
     }
     if (state.groups != null && !hadGroups) hadGroups = true
-    val listItemReveal = Modifier.swapIn(loadReveal).swapIn(contentSwap)
-    val filterIdentity: Any = if (ui == UiStyle.Ink) contentIdentity else Unit
-    val tabsBottomPx: () -> Float = {
-        val info = list.layoutInfo
-        val tabs = info.visibleItemsInfo.firstOrNull { it.key == "inkBrushTabs" }
-        if (tabs != null) (tabs.offset + tabs.size - info.viewportStartOffset).toFloat().coerceAtLeast(0f) else 0f
+    val reveal = Modifier.swapIn(loadReveal).swapIn(machineSwap)
+    val listItemReveal = reveal.contentSwap(swap)
+    val filterModifier = reveal.graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+        if (swap.outgoing && (drawer || wanted.dir != dirFilter)) alpha = swap.alpha
     }
-    val clearHaze = if (ui == UiStyle.Clear) rememberHazeState() else null
-    val clearScrollPx = with(LocalDensity.current) { 90.dp.toPx() }
-    val tileScrollPx = with(LocalDensity.current) { 70.dp.toPx() }
-    val clearScrolled by remember(list, clearScrollPx) {
-        derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > clearScrollPx }
-    }
-    val tileScrolled by remember(list, tileScrollPx) {
-        derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > tileScrollPx }
-    }
+    val filterIdentity: Any = contentIdentity
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().then(if (clearHaze != null) Modifier.hazeSource(clearHaze) else Modifier)) {
-            when (ui) {
-                UiStyle.Ink -> Unit // Floating InkTopBar overlays the scroll container below.
-                UiStyle.Clear -> Unit // Top action row scrolls inside list; ClearGlassTopBar fades in > 90dp.
-                UiStyle.Plate -> if (machine == null) {
-                    AppBar(actions = { if (!paired) SymbolButton(Symbols.Add, "添加目标机", onClick = onPair) })
-                }
-                UiStyle.Tile -> if (machine == null) {
-                    AppBar(actions = { if (!paired) SymbolButton(Symbols.Add, "添加目标机", onClick = onPair) })
-                }
-            }
-            if (ui != UiStyle.Ink && ui != UiStyle.Clear && machine != null && !online) {
-                Row(
-                    Modifier.fillMaxWidth().background(c.surface).padding(horizontal = sp.page, vertical = sp.sp3),
-                    horizontalArrangement = Arrangement.spacedBy(sp.sp3),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Symbols.CloudOff, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
-                    Text("已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}", fontSize = Clauderc.fontSizes.label, color = c.fg2)
-                }
-            }
+    Box(Modifier.fillMaxSize().watchTouch(touch, folds)) {
+        Column(Modifier.fillMaxSize()) {
             PullToRefreshBox(
                 isRefreshing = state.refreshing,
                 onRefresh = { keptStopped = emptySet(); onRefresh() },
@@ -440,254 +350,96 @@ fun SessionsScreen(
                     PullToRefreshDefaults.Indicator(
                         state = pull,
                         isRefreshing = state.refreshing,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = inkTopPad),
                         containerColor = c.sheet,
                         color = c.fg,
                     )
                 },
             ) {
                 val groups = state.groups
-                val active = if (ui != UiStyle.Ink || groups == null || inkTab != InkListTab.Active) emptyList() else {
+                // Directories already come grouped. Prepare active families while the old tab is still visible.
+                val active = if (groups == null || inkTab != InkListTab.Active && wanted.tab != InkListTab.Active) emptyList() else {
                     val nowEpoch = Instant.now().epochSecond
-                    val sessions = groups.flatMap { it.sessions }
-                        .filter { effectiveDirFilter == null || listedDir(it) == effectiveDirFilter }
-                    val next = activeRows(activeForkTree(sessions, keptStopped) {
-                        it.id in keptStopped || needsYou(it) || it.state == SessionState.Working || isRecentlyActive(it, nowEpoch)
-                    })
-                    rememberHeld(contentIdentity to keptStopped, touch.busy, next) { holdActive(it, sessions) }
+                    val filter = if (wanted.tab == InkListTab.Active) wanted.dir else dirFilter
+                    val sessions = remember(groups, filter) {
+                        groups.flatMap { it.sessions }.filter { filter == null || listedDir(it) == filter }
+                    }
+                    val next = remember(sessions, keptStopped, nowEpoch) {
+                        activeRows(activeForkTree(sessions, keptStopped) {
+                            it.id in keptStopped || needsYou(it) || it.state == SessionState.Working || isRecentlyActive(it, nowEpoch)
+                        })
+                    }
+                    rememberHeld(contentIdentity to keptStopped, busy, next) { holdActive(it, sessions) }
                 }
-                val groupDirs = groups.orEmpty().associate { g ->
-                    val dirs = if (effectiveDirFilter == null) g.dirs else g.dirs.filter { it.cwd == effectiveDirFilter }
-                    g.profile.id to if (ui == UiStyle.Ink) key(g.profile.id) { rememberHeld(contentIdentity, touch.busy, dirs) { holdDirs(it, dirs) } } else dirs
+                val sections = if (inkTab != InkListTab.All) emptyList() else groups.orEmpty().mapNotNull { group ->
+                    val id = "${machine?.id}:${group.profile.id}"
+                    val next = if (dirFilter == null) group.dirs else group.dirs.filter { it.cwd == dirFilter }
+                    val dirs = key(id) { rememberHeld(contentIdentity, busy, next) { holdDirs(it, next) } }
+                    if (dirFilter != null && dirs.isEmpty()) return@mapNotNull null
+                    val profile = folds.state("profile:$id", dirs.isEmpty() || dirFilter == null && group.collapsed)
+                    val items = dirs.map { dir -> folds.state("dir:$id:${dir.cwd}", dir.shown.isEmpty() || dirFilter == null && dir.collapsed) }
+                    ListSection(group, dirs, profile, items)
                 }
+                SideEffect { if (folds.running) folds.finishGone(sections.flatMapTo(HashSet()) { it.items + it.profile }) }
                 LazyColumn(
                     Modifier
                         .fillMaxSize()
-                        .then(if (ui == UiStyle.Ink) Modifier.growSwap(tabGrow, c.bg, c.fg, topCut = tabsBottomPx) else Modifier)
                         .stillLayer(list)
-                        .then(if (ui == UiStyle.Ink) Modifier.watchTouch(touch) else Modifier)
                         .testTag("sessionList"),
                     state = list,
-                    contentPadding = PaddingValues(top = if (ui == UiStyle.Ink) inkTopPad else 0.dp, bottom = bottomClearance),
+                    contentPadding = PaddingValues(top = inkTopPad, bottom = bottomClearance),
                 ) {
-                    when {
-                        ui == UiStyle.Plate && machine != null -> item(key = "plateMast") {
-                            PlateMasthead(
-                                machine = machine,
-                                pendingEntries = resolvedPending,
-                                workingCount = workingCount,
-                                usage = state.usage,
-                                onOpenMachines = { if (machines.isNotEmpty()) machineSheetOpen = true },
-                                onOpenPending = openPendingEntry,
-                                onRefresh = onRefresh,
-                                onCreate = onCreate,
-                                onOpenUsage = { overlay = Overlay.Usage(machine.id) },
+                    if (machine != null && !online) {
+                        item(key = "inkOffline") {
+                            Text(
+                                "已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}",
+                                Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
+                                fontSize = 13.sp,
+                                color = c.fg2,
                             )
                         }
-                        ui == UiStyle.Ink -> {
-                            if (machine != null && !online) {
-                                item(key = "inkOffline") {
+                    }
+                    if (groups != null) {
+                        item(key = "inkBrushTabs") {
+                            InkBrushTabs(
+                                labels = listOf("活跃" to null, "全部" to null),
+                                selected = (if (drawer) inkTab else wanted.tab).ordinal,
+                                brush = wanted.tab.ordinal,
+                                allFocus = allFocus,
+                                onSelect = { select(wanted.copy(tab = InkListTab.entries[it])) },
+                                modifier = Modifier.swapIn(loadReveal),
+                            )
+                        }
+                        if (dirFilter != null && filteredDirTitle != null) {
+                            item(key = "inkFilterNote") {
+                                Row(
+                                    filterModifier
+                                        .padding(start = 24.dp, end = 20.dp, bottom = 10.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(c.surface)
+                                        .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                                        .testTag("inkFilterNote"),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
-                                        "已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}",
-                                        Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
+                                        "只看 $filteredDirTitle（$totalSessions 个会话）",
                                         fontSize = 13.sp,
                                         color = c.fg2,
                                     )
-                                }
-                            }
-                            if (groups != null) {
-                                item(key = "inkBrushTabs") {
-                                    InkBrushTabs(
-                                        labels = listOf("活跃" to null, "全部" to null),
-                                        selected = if (inkTab == InkListTab.Active) 0 else 1,
-                                        onSelect = { idx, at -> selectInkTabAt(if (idx == 0) InkListTab.Active else InkListTab.All, at) },
-                                        modifier = Modifier.swapIn(loadReveal),
+                                    val clearPress = remember { MutableInteractionSource() }
+                                    Icon(
+                                        Symbols.Close,
+                                        contentDescription = "清除目录筛选",
+                                        tint = c.faint,
+                                        modifier = Modifier
+                                            .pressShrink(clearPress, PressKind.Icon)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .clickable(clearPress, controlPress(PressKind.Icon), role = Role.Button) { select(wanted.copy(dir = null)) }
+                                            .padding(3.dp),
                                     )
                                 }
-                                if (effectiveDirFilter != null && filteredDirTitle != null) {
-                                    val dirCount = groups.flatMap { it.dirs }.filter { it.cwd == effectiveDirFilter }.sumOf { it.sessions.size }
-                                    item(key = "inkFilterNote") {
-                                        Row(
-                                            listItemReveal
-                                                .padding(start = 24.dp, end = 20.dp, bottom = 10.dp)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(c.surface)
-                                                .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
-                                                .testTag("inkFilterNote"),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                "只看 $filteredDirTitle（$dirCount 个会话）",
-                                                fontSize = 13.sp,
-                                                color = c.fg2,
-                                            )
-                                            val clearPress = remember { MutableInteractionSource() }
-                                            Icon(
-                                                Symbols.Close,
-                                                contentDescription = "清除目录筛选",
-                                                tint = c.faint,
-                                                modifier = Modifier
-                                                    .pressShrink(clearPress, PressKind.Icon)
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable(clearPress, controlPress(PressKind.Icon), role = Role.Button) { onSelectDirFilter(null) }
-                                                    .padding(3.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        ui == UiStyle.Tile && machine != null -> {
-                            // 素卡 hero (demo.html .hero): right-aligned grouped white pill (refresh + scan) + circular +, then 30sp bold machine title.
-                            item(key = "tileHero") {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .statusBarsPadding()
-                                        .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Row(
-                                            Modifier
-                                                .tileSurface(c.card, 999.dp)
-                                                .padding(horizontal = 4.dp)
-                                                .testTag("tileToolPill"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh, small = true)
-                                            SymbolButton(Symbols.QrCodeScanner, "配对目标机", onClick = onPair, small = true)
-                                        }
-                                        Box(
-                                            Modifier
-                                                .size(40.dp)
-                                                .tileSurface(c.card, 20.dp)
-                                                .testTag("tileAddCircle"),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online, small = true)
-                                        }
-                                    }
-                                    Column(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .then(if (machines.isNotEmpty()) Modifier.pressClickable(PressKind.Title) { machineSheetOpen = true } else Modifier),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Text(
-                                            machine.name,
-                                            fontSize = 30.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = c.fg,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) c.ok else c.fg3))
-                                            Text(
-                                                if (machine.claudeVersion.isNotEmpty()) "${if (online) "在线" else "离线"} · Claude Code ${machine.claudeVersion}"
-                                                else if (online) "在线" else "离线",
-                                                fontSize = 13.sp,
-                                                color = c.fg2,
-                                            )
-                                            if (machines.isNotEmpty()) Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                            item(key = "tileBento") {
-                                TileSessionsBento(
-                                    machine = machine,
-                                    machines = machines,
-                                    allSessions = allSessions,
-                                    pendingEntries = resolvedPending,
-                                    workingCount = workingCount,
-                                    totalSessions = totalSessions,
-                                    usage = state.usage,
-                                    onSelectMachine = onSelectMachine,
-                                    onOpenPending = openPendingEntry,
-                                    onCreate = onCreate,
-                                    onPair = onPair,
-                                    onOpenUsage = { overlay = Overlay.Usage(machine.id) },
-                                )
-                            }
-                        }
-                        else -> {
-                            // 清玻: scrolling top action row + 34sp .titlebtn with 180°-rotating chevron + 2-column 3dp hairline usage bars.
-                            item(key = "clearTopAndHero") {
-                                Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
-                                        horizontalArrangement = Arrangement.End,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (machine != null) {
-                                            SymbolButton(Symbols.Refresh, "刷新", onClick = onRefresh)
-                                            SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online)
-                                        } else if (!paired) {
-                                            SymbolButton(Symbols.Add, "添加目标机", onClick = onPair)
-                                        }
-                                    }
-                                    val canSwitch = machine != null && machines.isNotEmpty()
-                                    val chevTurn by animateFloatAsState(
-                                        targetValue = if (machineSheetOpen) 180f else 0f,
-                                        animationSpec = Motion.enter(),
-                                        label = "clearMachineChev",
-                                    )
-                                    Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 6.dp)) {
-                                        val triggerPress = remember { MutableInteractionSource() }
-                                        Row(
-                                            Modifier
-                                                .then(
-                                                    if (canSwitch) {
-                                                        Modifier
-                                                            .pressShrink(triggerPress, PressKind.Title)
-                                                            .clip(RoundedCornerShape(12.dp))
-                                                            .clickable(triggerPress, controlPress(PressKind.Title), role = Role.Button) { machineSheetOpen = true }
-                                                            .testTag("clearMachineTrigger")
-                                                    } else {
-                                                        Modifier
-                                                    },
-                                                ),
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                machine?.name ?: "会话",
-                                                fontSize = 34.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = c.fg,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false),
-                                            )
-                                            if (canSwitch) {
-                                                Icon(
-                                                    Symbols.ExpandMore,
-                                                    contentDescription = null,
-                                                    tint = c.faint,
-                                                    modifier = Modifier.size(26.dp).rotate(chevTurn),
-                                                )
-                                            }
-                                        }
-                                        if (machine != null) {
-                                            val sub = buildString {
-                                                if (machine.claudeVersion.isNotEmpty()) append("Claude Code ${machine.claudeVersion} · ")
-                                                append(if (online) "在线" else "已离线 · 最后在线 ${TimeText.clock(machine.lastSeenAt)}")
-                                            }
-                                            Text(sub, modifier = Modifier.padding(top = 4.dp), fontSize = 14.sp, color = c.fg2)
-                                        }
-                                    }
-                                }
-                            }
-                            state.usage?.takeIf { it.available }?.let { usage ->
-                                item(key = "usage") { ClearUsageGrid(usage, onOpenUsage = { machine?.let { overlay = Overlay.Usage(it.id) } }) }
                             }
                         }
                     }
@@ -705,7 +457,7 @@ fun SessionsScreen(
                                     val pairBtnAnchor = rememberAnchorBox()
                                     PillButton(
                                         "配对目标机",
-                                        onClick = { if (ui == UiStyle.Ink && onPairAt != null) onPairAt(pairBtnAnchor.rect) else onPair() },
+                                        onClick = { onPair(pairBtnAnchor.rect) },
                                         style = PillStyle.Ink,
                                         modifier = Modifier.captureAnchor(pairBtnAnchor),
                                     )
@@ -719,7 +471,7 @@ fun SessionsScreen(
                                     PillButton("重试", onClick = onRetry, style = PillStyle.Tonal)
                                 }
                                 // An offline machine that was never read has nothing to show below its note.
-                                ui == UiStyle.Ink && machine != null && !online -> Unit
+                                machine != null && !online -> Unit
                                 else -> Row(
                                     Modifier.padding(sp.page),
                                     horizontalArrangement = Arrangement.spacedBy(sp.sp3),
@@ -734,7 +486,7 @@ fun SessionsScreen(
                                 }
                             }
                         }
-                    } else if (ui == UiStyle.Ink && inkTab == InkListTab.Active) {
+                    } else if (inkTab == InkListTab.Active) {
                         val dirTitleByCwd = allDirs.associate { it.cwd to it.title }
                         if (active.isEmpty()) {
                             item(key = "inkActiveEmpty") {
@@ -745,161 +497,99 @@ fun SessionsScreen(
                                     Text("当前没有活跃的会话", fontSize = 16.sp, color = c.fg2)
                                     if (totalSessions > 0) {
                                         val allPress = remember { MutableInteractionSource() }
-                                        val allTap = rememberTapPoint()
                                         Text(
                                             "查看全部 $totalSessions 个会话",
                                             modifier = Modifier
                                                 .pressShrink(allPress, PressKind.SmallButton)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .captureTapPoint(allTap)
                                                 .clickable(allPress, controlPress(PressKind.SmallButton, corner = 10.dp), role = Role.Button) {
-                                                    selectInkTabAt(InkListTab.All, allTap.take())
+                                                    select(wanted.copy(tab = InkListTab.All), viewAll = true)
                                                 }
                                                 .padding(vertical = 4.dp),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = c.action,
+                                            color = c.fg,
                                         )
                                     }
                                 }
                             }
                         } else {
                             item(key = "inkActive") {
-                                SlidingColumn(active.map { row -> Triple(row.node.session.id, row.node.forks.map { it.id }, row.gap) to needsYou(row.node.session) }, listItemReveal) {
-                                    active.forEach { (node, gap) ->
-                                        key(node.session.id) {
-                                            Box(Modifier.layoutId(node.session.id).padding(top = if (gap) 12.dp else 0.dp).testTag("activeRow:${node.session.id}")) {
-                                                SessionNodeRows(
-                                                    node,
-                                                    enabled = online,
-                                                    onOpen = onOpenChat,
-                                                    acts = rowActs,
-                                                    onOpenAgent = onOpenAgent,
-                                                    onToggleForks = {},
-                                                    drafts = state.drafts,
-                                                    indent = 0.dp,
-                                                    dirPrefix = { s ->
-                                                        val cwd = listedDir(s)
-                                                        (dirTitleByCwd[cwd] ?: clauderc.app.ui.baseName(cwd)).takeIf { it.isNotEmpty() }
-                                                    },
-                                                    foldable = false,
-                                                    cacheClock = cacheClock,
-                                                )
-                                            }
-                                        }
-                                    }
+                                StackRows(active, folds, rowActs, listItemReveal) { _, node, segment, place ->
+                                    SessionNodeRows(
+                                        node, segment, online, onOpenChat, rowActs, onOpenAgent, onToggleForks = {},
+                                        modifier = place.testTag("activeRow:${node.session.id}"), drafts = state.drafts,
+                                        dirPrefix = { s ->
+                                            val cwd = listedDir(s)
+                                            (dirTitleByCwd[cwd] ?: clauderc.app.ui.baseName(cwd)).takeIf { it.isNotEmpty() }
+                                        },
+                                        foldable = false, cacheClock = cacheClock,
+                                    )
                                 }
                             }
                         }
+                    } else if (sections.isEmpty()) {
+                        item { Text("没有会话", listItemReveal.padding(sp.page), fontSize = Clauderc.fontSizes.label, color = c.fg2) }
                     } else {
-                        groups.forEach { group ->
-                            val dirsToShow = groupDirs.getValue(group.profile.id)
-                            if (effectiveDirFilter != null && dirsToShow.isEmpty()) return@forEach
-                            val header: @Composable () -> Unit = {
-                                GroupHeader(group, onRename = { overlay = Overlay.Rename(group, machine?.id) }, onToggle = { onToggle(group) })
-                            }
+                        sections.forEachIndexed { index, (group, dirs, profile, items) ->
                             val id = group.profile.id
-                            if (group.canForget) {
-                                item(key = "h:$id") {
-                                    Leaving(id, forgets, modifier = listItemReveal) {
-                                        header()
-                                        Fold(visible = !group.collapsed) {
-                                            val row: @Composable (Modifier) -> Unit = { modifier ->
-                                                Row(
-                                                    modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text("没有会话", fontSize = Clauderc.fontSizes.label, color = c.fg3)
-                                                    SwipeAction(
-                                                        "删除档位", Symbols.Delete,
-                                                        onClick = { overlay = Overlay.ConfirmForget(group, machine?.id) },
-                                                        modifier = Modifier.size(32.dp),
-                                                        size = 32.dp,
-                                                        enabled = online && id !in forgetting,
-                                                        testTag = "forgetProfile:$id",
-                                                        // Inside 素卡's white card a card-coloured circle would vanish; use the tonal fill.
-                                                        base = if (LocalInGroup.current) c.surface else null,
-                                                    )
-                                                }
+                            val previous = sections.getOrNull(index - 1)?.profile
+                            item(key = profile.key, contentType = "profile") {
+                                Leaving(id, forgets, modifier = listItemReveal) {
+                                    ProfileHead(
+                                        group, dirs, profile, Modifier.padding(horizontal = sp.sp4).foldHead(profile, previous, profile = true),
+                                        canForget = online && id !in forgetting,
+                                        onForget = { swipe.unlessOpen { overlay = Overlay.ConfirmForget(group, machine?.id) } },
+                                        onToggle = {
+                                            swipe.unlessOpen {
+                                                folds.toggle(profile, items)
+                                                // Toggle callbacks take the previous collapsed flag, even on a fast reversal.
+                                                if (dirFilter == null) onToggle(group.copy(collapsed = profile.open))
                                             }
-                                            if (Clauderc.look.cards) {
-                                                GroupBlock { row(Modifier.padding(start = 18.dp, end = sp.sp4, top = sp.sp2, bottom = sp.sp2)) }
-                                            } else {
-                                                val start = when (ui) {
-                                                    UiStyle.Clear -> 27.dp
-                                                    UiStyle.Plate -> 22.dp
-                                                    else -> sp.page
-                                                }
-                                                val end = if (ui == UiStyle.Plate) 22.dp else sp.page
-                                                row(Modifier.padding(start = start, end = end, top = sp.sp2, bottom = sp.sp2))
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                item(key = "h:$id") { Box(listItemReveal) { header() } }
-                            }
-                            if (group.sessions.isEmpty() && !group.canForget) {
-                                item(key = "e:" + group.profile.id) {
-                                    Box(listItemReveal) {
-                                        Fold(visible = !group.collapsed) {
-                                            if (Clauderc.look.cards) {
-                                                GroupBlock(padding = sp.sp4) { Text("没有会话", fontSize = Clauderc.fontSizes.label, color = c.fg3) }
-                                            } else {
-                                                Text(
-                                                    "没有会话",
-                                                    modifier = Modifier.padding(start = sp.page, end = sp.page, top = sp.sp2, bottom = sp.sp3),
-                                                    fontSize = Clauderc.fontSizes.label,
-                                                    color = c.fg3,
-                                                )
-                                            }
-                                        }
-                                    }
+                                        },
+                                    )
                                 }
                             }
-                            // One item per group, so folding can shrink the rows together like the mockup.
-                            if (dirsToShow.isNotEmpty()) {
-                                item(key = "g:" + group.profile.id) {
-                                    Box(listItemReveal) {
-                                        Fold(visible = !group.collapsed) {
-                                            GroupBlock(ruled = true) {
-                                                dirsToShow.forEachIndexed { i, dir ->
-                                                    key(dir.cwd) {
-                                                        DirRow(
-                                                            dir,
-                                                            onToggle = { onToggleDir(group, dir) },
-                                                            modifier = Modifier.groupDivider(i > 0),
-                                                            onBranches = { rect -> overlay = Overlay.Branches(group.profile.id, dir.cwd, rect, machine?.id); onBranches(dir) },
-                                                        )
-                                                        Fold(visible = !dir.collapsed) {
-                                                            val reveal = filterReveal(
-                                                                dir.branchFilter,
-                                                                filterIdentity,
-                                                                suppress = contentSwap.running || tabGrow.running || !LocalSwapInEnabled.current,
-                                                            )
-                                                            RowColumn(dir.rows) { r, node, place ->
-                                                                SessionNodeRows(
-                                                                    node,
-                                                                    enabled = online,
-                                                                    onOpen = onOpenChat,
-                                                                    acts = rowActs,
-                                                                    onOpenAgent = onOpenAgent,
-                                                                    onToggleForks = { onToggleForks(node) },
-                                                                    showBranch = dir.rowsShowBranch,
-                                                                    drafts = state.drafts,
-                                                                    cacheClock = cacheClock,
-                                                                    modifier = place.graphicsLayer {
-                                                                        val p = Motion.rowIn(r, reveal.floatValue)
-                                                                        alpha = p
-                                                                        translationY = -4.dp.toPx() * (1 - p)
-                                                                    },
-                                                                )
-                                                            }
-                                                        }
+                            val window = profile.window
+                            // On opening the next lazy slot checks the preceding measurement before building its directory.
+                            val measuring = profile.open && profile.ready != null
+                            val mounted = if (window == null || measuring) dirs else dirs.take(window.count)
+                            if (profile.mounted) mounted.forEachIndexed { i, dir ->
+                                val fold = items[i]
+                                val before = items.getOrNull(i - 1)
+                                item(key = fold.key, contentType = "dir") {
+                                    if (window != null && i >= window.count) return@item
+                                    DirectoryItem(
+                                        listItemReveal.padding(horizontal = sp.sp4).profileCut(profile, items, i), fold, before,
+                                        head = { modifier ->
+                                            DirHead(dir, fold, before, items.getOrNull(i + 1), modifier,
+                                                onToggle = {
+                                                    swipe.unlessOpen {
+                                                        folds.toggle(fold)
+                                                        if (dirFilter == null) onToggleDir(group, dir.copy(collapsed = fold.open))
                                                     }
-                                                }
-                                            }
+                                                },
+                                                onBranches = { rect ->
+                                                    swipe.unlessOpen {
+                                                        overlay = Overlay.Branches(id, dir.cwd, rect, machine?.id)
+                                                        onBranches(dir)
+                                                    }
+                                                },
+                                            )
+                                        },
+                                    ) {
+                                        val reveal = filterReveal(dir.branchFilter, filterIdentity,
+                                            suppress = machineSwap.running || swap.running || !LocalSwapInEnabled.current)
+                                        StackRows(dir.rows.map { ActiveRow(it, false) }, folds, rowActs, Modifier, fold) { r, node, segment, place ->
+                                            SessionNodeRows(
+                                                node, segment, online, onOpenChat, rowActs, onOpenAgent, { onToggleForks(node) },
+                                                showBranch = dir.rowsShowBranch, drafts = state.drafts, cacheClock = cacheClock,
+                                                modifier = place.graphicsLayer {
+                                                    val p = Motion.rowIn(r, reveal.floatValue)
+                                                    alpha = p
+                                                    translationY = -4.dp.toPx() * (1 - p)
+                                                },
+                                            )
                                         }
                                     }
                                 }
@@ -909,60 +599,30 @@ fun SessionsScreen(
                 }
             }
         }
-        if (ui == UiStyle.Tile && machine != null) {
-            TileMiniBar(
-                visible = tileScrolled,
-                title = machine.name,
-                modifier = Modifier.align(Alignment.TopCenter),
-                trailing = { SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online, small = true) },
-            )
-        }
-        if (ui == UiStyle.Clear && machine != null) {
-            ClearGlassTopBar(
-                visible = clearScrolled,
-                title = machine.name,
-                haze = clearHaze,
-                modifier = Modifier.align(Alignment.TopCenter),
-                trailing = { SymbolButton(Symbols.Add, "新建会话", onClick = onCreate, enabled = online) },
-            )
-        }
-        if (ui == UiStyle.Ink) {
-            InkTopBar(
-                title = if (!paired) "未配对" else machine?.name ?: "会话",
-                online = online,
-                showDot = paired && machine != null,
-                rightAction = InkTopRight.Add,
-                rightEnabled = if (paired) online else true,
-                rightDesc = if (paired) "新建会话" else "添加目标机",
-                onOpenDrawer = { onOpenDrawer?.invoke() },
-                onPillClick = { rect ->
-                    if (!paired || machine == null) {
-                        onPairAt?.invoke(rect) ?: onPair()
-                    } else {
-                        overlay = Overlay.Status(rect, machine.id)
-                    }
-                },
-                onRightClick = { rect ->
-                    if (!paired) onPairAt?.invoke(rect) ?: onPair()
-                    else onCreateAt?.invoke(rect) ?: onCreate()
-                },
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-        }
+        InkTopBar(
+            title = if (!paired) "未配对" else machine?.name ?: "会话",
+            online = online,
+            showDot = paired && machine != null,
+            rightAction = InkTopRight.Add,
+            rightEnabled = if (paired) online else true,
+            rightDesc = if (paired) "新建会话" else "添加目标机",
+            onOpenDrawer = { onOpenDrawer?.invoke() },
+            onPillClick = { rect ->
+                if (!paired || machine == null) {
+                    onPair(rect)
+                } else {
+                    overlay = Overlay.Status(rect, machine.id)
+                }
+            },
+            onRightClick = { rect ->
+                if (!paired) onPair(rect)
+                else onCreate(rect)
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
         if (!overlayOwnsSnack) {
             SnackHost(snack, Modifier.align(Alignment.BottomCenter), bottom = 88.dp)
         }
-    }
-
-    if (machineSheetOpen) {
-        MachineSwitcherSheet(
-            machines = machines,
-            sessions = allSessions,
-            currentMachineId = machine?.id,
-            onDismiss = { machineSheetOpen = false },
-            onSelectMachine = onSelectMachine,
-            onPair = onPair,
-        )
     }
 
     val activeOverlay = overlay?.takeIf { it.machineId == currentMachineId }
@@ -978,12 +638,12 @@ fun SessionsScreen(
             title = "停止「${display(o.session)}」？",
             text = stopWarning(o.session),
             buttons = {
-                val close = inkMorphClose()
-                val confirm = inkMorphConfirm()
+                val close = LocalMorphClose.current
+                val confirm = LocalMorphConfirm.current
                 TextAction("取消", onClick = { close?.invoke(null) ?: run { overlay = null } })
                 TextAction("停止", onClick = {
                     val stop = {
-                        if (ui == UiStyle.Ink && inkTab == InkListTab.Active) keptStopped += o.session.id
+                        if (inkTab == InkListTab.Active) keptStopped += o.session.id
                         onStop(o.session)
                     }
                     if (confirm != null) confirm(stop) else { overlay = null; stop() }
@@ -995,8 +655,8 @@ fun SessionsScreen(
             title = "移出「${display(o.session)}」？",
             text = "不再显示在列表里，对话记录仍留在目标机上。",
             buttons = {
-                val close = inkMorphClose()
-                val confirm = inkMorphConfirm()
+                val close = LocalMorphClose.current
+                val confirm = LocalMorphConfirm.current
                 TextAction("取消", onClick = { close?.invoke(null) ?: run { overlay = null } })
                 val isClosing = LocalMorphClosing.current
                 TextAction("移出", onClick = {
@@ -1014,8 +674,8 @@ fun SessionsScreen(
             title = "删除档位「${o.group.title}」？",
             text = "目标机会忘掉这个档位的启动参数，新建会话时不再列出。之后用这个地址启动会话，它会自动回来。",
             buttons = {
-                val close = inkMorphClose()
-                val confirm = inkMorphConfirm()
+                val close = LocalMorphClose.current
+                val confirm = LocalMorphConfirm.current
                 TextAction("取消", onClick = { close?.invoke(null) ?: run { overlay = null } })
                 TextAction("删除", onClick = {
                     val forget = { forgets.start(o.group.profile.id) { onForget(o.group) } }
@@ -1057,9 +717,9 @@ fun SessionsScreen(
                 profileCount = renameable.size,
                 anchor = o.anchor,
                 onDismiss = { overlay = null },
-                onManageProfiles = if (renameable.isNotEmpty()) ({
-                    overlay = if (renameable.size == 1) Overlay.Rename(renameable.first(), o.machineId) else Overlay.PickProfile(o.anchor, o.machineId)
-                }) else null,
+                onManageProfiles = {
+                    overlay = renameable.singleOrNull()?.let { Overlay.Rename(it, o.machineId) } ?: Overlay.PickProfile(o.anchor, o.machineId)
+                },
                 warmup = state.warmup,
                 onToggleWarmupWeekly = onToggleWarmupWeekly,
                 onToggleWarmupFiveHour = onToggleWarmupFiveHour,
@@ -1068,43 +728,7 @@ fun SessionsScreen(
         } else {
             SideEffect { overlay = null }
         }
-        is Overlay.Usage -> if (machine != null && state.usage != null && state.usage.available) {
-            DisposableEffect(machine.id) {
-                onOpenUsage()
-                onDispose { onCloseUsage() }
-            }
-            UsageSheet(
-                machine = machine,
-                usage = state.usage,
-                warmup = state.warmup,
-                onDismiss = { overlay = null },
-                onRefreshUsage = onRefreshUsage,
-                onToggleWarmupWeekly = onToggleWarmupWeekly,
-                onToggleWarmupFiveHour = onToggleWarmupFiveHour,
-                snack = snack,
-            )
-        } else {
-            SideEffect { overlay = null }
-        }
-        is Overlay.PickProfile -> {
-            val renameable = state.groups.orEmpty().filter { it.canRename }
-            ClaudercSheet(onDismiss = { overlay = null }, anchor = o.anchor, fromTop = true) {
-                val close = inkMorphClose()
-                SheetHead("管理启动档位名", "给启动档位起个好认的名字，只保存在这台手机上")
-                renameable.forEach { g ->
-                    MenuItem(
-                        text = g.title,
-                        onClick = {
-                            val openRename = { overlay = Overlay.Rename(g, o.machineId) }
-                            if (close != null) close(openRename) else openRename()
-                        },
-                        mono = g.titleIsHost,
-                        supporting = g.note ?: "${g.sessions.size} 个会话",
-                    )
-                }
-                Spacer(Modifier.height(sp.sp2))
-            }
-        }
+        is Overlay.PickProfile -> PickProfileSheet(state.groups.orEmpty(), anchor = o.anchor, onDismiss = { overlay = null }) { overlay = Overlay.Rename(it, o.machineId) }
         null -> Unit
     }
 
@@ -1119,7 +743,7 @@ fun SessionsScreen(
                 title = busyTitle(ask.unsure),
                 text = busyText(ask.sessionName, ask.unsure, ask.title, "切换"),
                 buttons = {
-                    val confirm = inkMorphConfirm()
+                    val confirm = LocalMorphConfirm.current
                     val isClosing = LocalMorphClosing.current
                     // Either answer still counts when a rotation tears the closing panel down.
                     fun answer(action: () -> Unit) {
@@ -1178,8 +802,8 @@ private fun BranchSheet(
     val sp = Clauderc.spacing
     fun count(n: Int) = if (n > 0) "$n 个会话" else "没有会话"
     ClaudercSheet(onDismiss = onDismiss, anchor = anchor) {
-        val close = inkMorphClose()
-        val confirm = inkMorphConfirm()
+        val close = LocalMorphClose.current
+        val confirm = LocalMorphConfirm.current
         fun pickFilter(branch: String?) {
             if (close != null) close { onFilter(branch) } else onFilter(branch)
         }
@@ -1208,10 +832,7 @@ private fun BranchSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MenuItem(name, onClick = { pickFilter(name) }, mono = true, supporting = where + count(on.size), checked = dir.branchFilter == name, modifier = Modifier.weight(1f))
                 if (name != dir.currentBranch && worktree == null && name !in b.worktreeBranches) {
-                    // A plain text button here, also in 贴纸, which draws only a sheet's bottom actions as stickers.
-                    CompositionLocalProvider(LocalOverlayActions provides false) {
-                        TextAction("切换", onClick = { pickSwitch(name) }, modifier = Modifier.padding(end = sp.sp3).semantics { contentDescription = "切换到 $name" })
-                    }
+                    TextAction("切换", onClick = { pickSwitch(name) }, modifier = Modifier.padding(end = sp.sp3).semantics { contentDescription = "切换到 $name" })
                 }
             }
         }
@@ -1223,21 +844,30 @@ private fun BranchSheet(
     }
 }
 
-/** The rows of a directory; 浮墨's slide to their new places when their order changes. */
+private data class ListSection(val group: SessionGroup, val dirs: List<DirGroup>, val profile: FoldState, val items: List<FoldState>)
+
 @Composable
-private fun RowColumn(rows: List<SessionNode>, row: @Composable (Int, SessionNode, Modifier) -> Unit) {
-    if (Clauderc.style == UiStyle.Ink) {
-        SlidingColumn(rows.map { it.session.id to needsYou(it.session) }) {
-            rows.forEachIndexed { i, node -> key(node.session.id) { row(i, node, Modifier.layoutId(node.session.id)) } }
+private fun StackRows(
+    rows: List<ActiveRow>, folds: ListFolds, acts: RowActs, modifier: Modifier, fold: FoldState? = null,
+    row: @Composable (Int, SessionNode, Segment, Modifier) -> Unit,
+) {
+    val visible = rows.filter { acts.removing[it.node.session.id] != true }
+    val order = visible.map { (node, gap) -> Triple(node.session.id, node.forks.map { it.id }, gap) to needsYou(node.session) }
+    val side = if (fold == null) Clauderc.spacing.sp4 else 0.dp
+    val animate = folds.animated && !folds.running
+    SlidingColumn(order, modifier.padding(horizontal = side), animate, fold) {
+        visible.forEachIndexed { i, (node, gap) ->
+            key(node.session.id) {
+                val segment = segment(i == 0 || gap, i == visible.lastIndex || visible[i + 1].gap, i > 0 && gap, animate)
+                row(i, node, segment, Modifier.layoutId(node.session.id))
+            }
         }
-    } else {
-        Column { rows.forEachIndexed { i, node -> key(node.session.id) { row(i, node, Modifier) } } }
     }
 }
 
-/** Grows a folded group's rows in and shrinks them out, like the tool rows of the chat. */
+/** Running agents appear and disappear independently of the directory. */
 @Composable
-private fun Fold(visible: Boolean, content: @Composable () -> Unit) {
+private fun AgentFold(visible: Boolean, content: @Composable () -> Unit) {
     val m = Clauderc.motion
     AnimatedVisibility(
         visible = visible,
@@ -1251,278 +881,67 @@ fun stopWarning(s: Session): String =
     if (s.state == SessionState.Working) "它正在工作，停止会打断当前任务。\n对话记录会保留，之后发消息可以唤醒。"
     else "对话记录会保留，之后发消息可以唤醒。"
 
-@Composable
-private fun GroupHeader(group: SessionGroup, onRename: () -> Unit, onToggle: () -> Unit) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    Row(
-        // .gh: 贴纸 sits it closer to its card, 格栅 lines it up with the rule 16dp in.
-        Modifier.fillMaxWidth().padding(
-            start = if (Clauderc.style == UiStyle.Plate) sp.sp4 else sp.page,
-            end = if (Clauderc.style == UiStyle.Plate) sp.sp1 else sp.sp2,
-            top = if (Clauderc.look.cards) sp.sp5 else sp.sp6,
-            bottom = if (Clauderc.look.cards) sp.sp2 else sp.sp1,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(sp.sp2),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.then(
-                if (group.canRename) {
-                    Modifier.listRowPress(PressRow.Title, onClickLabel = "改档位名", onClick = onRename)
-                } else {
-                    Modifier
-                },
-            ),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val plate = Clauderc.style == UiStyle.Plate
-            Text(
-                group.title,
-                fontSize = if (plate) 12.sp else if (group.titleIsHost) Clauderc.fontSizes.mono else Clauderc.fontSizes.label,
-                fontFamily = if (group.titleIsHost || plate) MonoFamily else null,
-                fontWeight = if (Clauderc.look.cards) FontWeight.SemiBold else FontWeight.Medium,
-            )
-            if (group.canRename) Icon(Symbols.Edit, contentDescription = null, tint = c.faint, modifier = Modifier.size(16.dp))
-        }
-        if (group.collapsed) {
-            // Folded: the counts take the note's place, so a session waiting for an answer is not missed.
-            Text(
-                buildAnnotatedString {
-                    append("${group.sessions.size} 个会话")
-                    val wait = if (Clauderc.style == UiStyle.Ink) group.sessions.count(::needsYou) else group.pending
-                    if (wait > 0) {
-                        append(" · ")
-                        withStyle(SpanStyle(color = c.action, fontWeight = if (Clauderc.style == UiStyle.Ink) FontWeight.SemiBold else null)) { append("$wait 个等你") }
-                    }
-                },
-                modifier = Modifier.weight(1f),
-                fontSize = Clauderc.fontSizes.caption,
-                color = c.fg3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            Text(
-                group.note.orEmpty(),
-                modifier = Modifier.weight(1f),
-                fontSize = if (group.profile.kind == clauderc.app.protocol.ProfileKind.Other) Clauderc.fontSizes.caption else Clauderc.fontSizes.monoSm,
-                fontFamily = if (group.profile.kind == clauderc.app.protocol.ProfileKind.Other) null else MonoFamily,
-                color = c.fg3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        val turn by animateFloatAsState(if (group.collapsed) 0f else 180f, Motion.turn(), label = "fold")
-        SymbolButton(
-            Symbols.ExpandMore,
-            if (group.collapsed) "展开${group.title}档位" else "折叠${group.title}档位",
-            onClick = onToggle,
-            small = true,
-            modifier = Modifier.rotate(turn),
-        )
-    }
-}
-
-/**
- * A working directory inside a group: its name, its branch and counts; tapping folds its sessions. The
- * branch (.dbr) is a button of its own that opens the branch sheet; it turns accent while the rows are
- * narrowed to it.
- */
-@Composable
-private fun DirRow(dir: DirGroup, onToggle: () -> Unit, modifier: Modifier = Modifier, onBranches: (Rect?) -> Unit = {}) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val turn by animateFloatAsState(if (dir.collapsed) 0f else 180f, Motion.turn(), label = "dirFold")
-    val branchAnchor = rememberAnchorBox()
-    Row(
-        modifier
-            .fillMaxWidth()
-            .listRowPress(onClickLabel = if (dir.collapsed) "展开目录" else "折叠目录", onClick = onToggle)
-            .padding(start = Clauderc.look.rowStart, end = sp.sp4, top = 10.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(sp.sp3),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Symbols.Folder, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
-        DirTitleLayout(Modifier.weight(1f)) {
-            Text(dir.title, fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val branch = dir.branch
-            if (branch != null) {
-                // The button's touch area reaches 8dp left and 4dp right of its 8dp and 4dp padding, so the text sits 16dp after the name.
-                val on = dir.branchFilter != null
-                val plate = Clauderc.style == UiStyle.Plate
-                val press = remember { MutableInteractionSource() }
-                val sweep = if (plate) pressProgress(press, PressKind.Branch, sweep = true).value else 0f
-                val flip = if (plate) pressProgress(press, PressKind.Branch).value else 0f
-                Row(
-                    Modifier
-                        .captureAnchor(branchAnchor)
-                        .padding(start = sp.sp2, end = sp.sp1)
-                        .pressShrink(press, PressKind.Branch)
-                        .clip(RoundedCornerShape(Clauderc.radii.sm))
-                        .then(if (plate) Modifier.plateSweepFill(sweep, c.fg, PlateSweep.LeftToRight) else Modifier)
-                        .clickable(press, if (plate) null else controlPress(PressKind.Branch), role = Role.Button, onClickLabel = "${dir.title} 的分支") { onBranches(branchAnchor.rect) }
-                        .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(branch, fontFamily = MonoFamily, fontSize = Clauderc.fontSizes.monoSm, color = lerp(if (on) c.action else c.fg2, c.bg, flip), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Icon(Symbols.ExpandMore, contentDescription = null, tint = lerp(if (on) c.action else c.faint, c.bg, flip), modifier = Modifier.size(16.dp))
-                }
-            }
-            if (Clauderc.style == UiStyle.Ink) DirCount(dir) else Text(
-                buildAnnotatedString {
-                    append("${dir.shown.size} 个")
-                    if (dir.pending > 0) {
-                        append(" · ")
-                        withStyle(SpanStyle(color = c.accent)) { append("${dir.pending} 个等你") }
-                    }
-                },
-                modifier = Modifier.padding(start = if (branch == null) sp.sp3 else 0.dp),
-                fontSize = Clauderc.fontSizes.caption,
-                color = c.fg3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Icon(Symbols.ExpandMore, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp).rotate(turn))
-    }
-}
-
-/** 浮墨 says how many wait for the user when any do, and only then leaves out how many there are. */
-@Composable
-private fun DirCount(dir: DirGroup) {
-    val c = Clauderc.colors
-    val wait = dir.shown.count(::needsYou)
-    Row(Modifier.testTag("dirCount:${dir.cwd}"), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (wait > 0) WaitDot()
-        Text(
-            if (wait > 0) "$wait 个等你" else "${dir.shown.size} 个",
-            fontSize = 13.sp,
-            fontWeight = if (wait > 0) FontWeight.SemiBold else null,
-            color = if (wait > 0) c.fg else c.fg2,
-            maxLines = 1,
-        )
-    }
-}
-
-/**
- * A directory title's name, branch button (when there is one) and counts in a row. As in the mockup the
- * name and branch keep their width and the counts give way first. When the name and branch alone do not
- * fit, the branch keeps at least half the row and the name shortens. On 浮墨 the counts stay whole at the
- * end instead, the branch gives way down to 60dp and then the name down to 64dp.
- */
-@Composable
-private fun DirTitleLayout(modifier: Modifier, content: @Composable () -> Unit) {
-    val ink = Clauderc.style == UiStyle.Ink
-    Layout(content, modifier) { parts, c ->
-        val loose = c.copy(minWidth = 0)
-        if (ink) {
-            val gap = 8.dp.roundToPx()
-            val count = parts.last().measure(loose)
-            val room = (c.maxWidth - count.width - gap).coerceAtLeast(0)
-            val wantName = parts[0].maxIntrinsicWidth(c.maxHeight)
-            val branch = parts.getOrNull(1)?.takeIf { parts.size == 3 }?.let { b ->
-                b.measure(loose.copy(maxWidth = minOf(b.maxIntrinsicWidth(c.maxHeight), maxOf(room - wantName, minOf(60.dp.roundToPx(), room - 64.dp.roundToPx())).coerceAtLeast(0))))
-            }
-            val name = parts[0].measure(loose.copy(maxWidth = (room - (branch?.width ?: 0)).coerceAtLeast(0)))
-            val h = maxOf(name.height, branch?.height ?: 0, count.height)
-            return@Layout layout(c.maxWidth, h) {
-                name.placeRelative(0, (h - name.height) / 2)
-                branch?.placeRelative(name.width, (h - branch.height) / 2)
-                count.placeRelative(c.maxWidth - count.width, (h - count.height) / 2)
-            }
-        }
-        val branch = if (parts.size == 3) {
-            // Both whole when they fit; else the branch keeps half the row, or what the whole name leaves if more.
-            val room = c.maxWidth - parts[0].maxIntrinsicWidth(c.maxHeight)
-            val want = parts[1].maxIntrinsicWidth(c.maxHeight)
-            parts[1].measure(loose.copy(maxWidth = if (want <= room) want else maxOf(c.maxWidth / 2, room).coerceAtMost(c.maxWidth)))
-        } else {
-            null
-        }
-        val bw = branch?.width ?: 0
-        val name = parts[0].measure(loose.copy(maxWidth = (c.maxWidth - bw).coerceAtLeast(0)))
-        val count = parts.last().measure(loose.copy(maxWidth = (c.maxWidth - bw - name.width).coerceAtLeast(0)))
-        val h = maxOf(name.height, branch?.height ?: 0, count.height)
-        layout(c.maxWidth, h) {
-            var x = 0
-            for (p in listOfNotNull(name, branch, count)) {
-                p.placeRelative(x, (h - p.height) / 2)
-                x += p.width
-            }
-        }
-    }
-}
-
 /** The subagents of [s] that run and can be opened; a stopped session has none. */
 fun runningAgents(s: Session): List<Subagent> =
     if (s.state == SessionState.Stopped) emptyList() else s.agents.orEmpty().filter { it.running && it.id != null }
 
 /**
  * A session's running subagents, left-aligned cleanly under the parent session's status glyph with a
- * dashed tree connector (matching demo.html .agents / .agent::before across all four styles).
+ * dashed tree connector (matching demo.html .agents / .agent::before).
  */
 @Composable
 private fun AgentRows(
     agents: List<Subagent>,
     enabled: Boolean,
-    spot: GlyphSpot,
+    lineX: Dp,
+    bottom: () -> Dp,
     tree: TreeLine,
+    shifted: Boolean = false,
     onOpen: (Subagent) -> Unit,
-    indent: Dp = DirIndent,
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val plate = Clauderc.style == UiStyle.Plate
     // Kept while the block shrinks away, so the last rows leave with it.
     var shown by remember { mutableStateOf(agents) }
     if (agents.isNotEmpty()) shown = agents
-    val dashColor = if (plate) c.fg2 else c.faint.copy(alpha = 0.55f)
-    val ink = Clauderc.style == UiStyle.Ink
-    val spinStart = Clauderc.look.rowStart + indent + GlyphWidth + rowGap()
-    Fold(visible = agents.isNotEmpty()) {
-        Column(Modifier.fillMaxWidth().animateContentSize(Clauderc.motion.enter()).padding(bottom = 8.dp).testTag("agentRows")) {
+    val spinStart = lineX + GlyphWidth / 2 + RowGap
+    AgentFold(visible = agents.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().animateContentSize(Clauderc.motion.enter()).rowInsets({ 0.dp }, { bottom() - sp.sp1 }).testTag("agentRows")) {
             shown.forEachIndexed { i, a ->
                 val last = i == shown.lastIndex
                 key(a.id) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .listRowPress(PressRow.Agent, enabled = enabled, onClickLabel = "打开子代理") { onOpen(a) }
+                            .clickable(null, PressIndication(c.surface2), enabled = enabled, onClickLabel = "打开子代理", role = Role.Button) { onOpen(a) }
                             .drawBehind {
-                                val x = spot.x.toPx()
+                                val x = lineX.toPx()
                                 val midY = size.height / 2f
-                                val r = if (plate) 0f else tree.corner.toPx()
+                                val r = tree.corner.toPx()
                                 val armEnd = (spinStart - 4.dp).toPx()
-                                val dash = Stroke(
-                                    width = 1.5.dp.toPx(),
-                                    cap = StrokeCap.Butt,
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.5.dp.toPx(), 2.5.dp.toPx()), 0f),
-                                )
+                                val dash = Stroke(tree.width.toPx(), pathEffect = treeDash())
                                 drawPath(
                                     Path().apply {
-                                        moveTo(x, if (i == 0) -4.dp.toPx() else 0f)
+                                        moveTo(x, if (i == 0 && shifted) -4.dp.toPx() else 0f)
                                         lineTo(x, midY - r)
                                         if (r > 0f) quadraticTo(x, midY, x + r, midY)
                                         lineTo(armEnd, midY)
                                     },
-                                    dashColor,
+                                    tree.color,
                                     style = dash,
                                 )
                                 if (!last) {
-                                    drawLine(dashColor, Offset(x, midY), Offset(x, size.height), strokeWidth = 1.5.dp.toPx(), pathEffect = dash.pathEffect)
+                                    drawLine(tree.color, Offset(x, midY), Offset(x, size.height), strokeWidth = tree.width.toPx(), pathEffect = dash.pathEffect)
                                 }
                             }
-                            .padding(start = spinStart, end = sp.sp4, top = 7.dp, bottom = 7.dp)
+                            .padding(start = spinStart, end = CardPad, top = sp.sp1, bottom = sp.sp1)
                             .testTag("agentRow:${a.id}"),
                         horizontalArrangement = Arrangement.spacedBy(sp.sp2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spinner(size = 12.dp, color = c.fg3, kind = SpinKind.Ring)
-                        Text(a.description.ifEmpty { a.type }, Modifier.weight(1f), fontSize = if (ink) 13.sp else Clauderc.fontSizes.label, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(a.type, fontFamily = MonoFamily, fontSize = if (ink) 13.sp else 11.sp, color = c.fg3, maxLines = 1)
+                        Text(a.description.ifEmpty { a.type }, Modifier.weight(1f), fontSize = 13.sp, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(a.type, fontFamily = MonoFamily, fontSize = 13.sp, color = c.fg3, maxLines = 1)
                     }
                 }
             }
@@ -1536,43 +955,35 @@ private val GlyphWidth = 10.dp
 /** Forks sit 22dp further in than the session they came from (.fkids). */
 private val ForkIndent = 22.dp
 
-/** A session with forks moves its status symbol 6dp left, so the tree line runs clear of the forks' symbols. */
-private val ForkShift = 6.dp
+private val CardPad = 14.dp
+private val RowGap = 10.dp
+private val LineX = CardPad + GlyphWidth / 2
 
-/** Where a session row's status symbol sits: its centre from the row's top left, and its half width. */
-private data class GlyphSpot(val x: Dp, val y: Dp, val half: Dp)
-
-@Composable
-private fun glyphSpot(indent: Dp = DirIndent): GlyphSpot {
-    // 印版 sets a 14 x 16dp terminal character; the others a 10dp symbol.
-    val (w, h) = if (Clauderc.style == UiStyle.Plate) 14.dp to 16.dp else GlyphWidth to GlyphWidth
-    return GlyphSpot(Clauderc.look.rowStart + indent + w / 2, rowPad() + glyphTop() + h / 2, w / 2)
+/** The fork tree's line: a soft line with round elbows. */
+private class TreeLine(val color: Color, val width: Dp, val corner: Dp) {
+    var mid by mutableStateOf(0.dp)
 }
 
-/** Space over and under a session row, where its symbol sits below that, and the gap between symbol and text. */
-@Composable
-private fun rowPad(): Dp = if (Clauderc.style == UiStyle.Ink) 12.dp else 14.dp
-
-@Composable
-private fun glyphTop(): Dp = if (Clauderc.style == UiStyle.Ink) 7.dp else 6.dp
-
-@Composable
-private fun rowGap(): Dp = if (Clauderc.style == UiStyle.Ink) 10.dp else Clauderc.spacing.sp4
-
-/**
- * The fork tree's line: 清玻/素卡/浮墨 a soft line with round elbows, 印版 a solid ink line with square elbows.
- */
-private data class TreeLine(val color: Color, val width: Dp, val corner: Dp)
+private fun DrawScope.treeDash() = PathEffect.dashPathEffect(floatArrayOf(3.5.dp.toPx(), 2.5.dp.toPx()))
 
 @Composable
 private fun treeLine(): TreeLine {
     val c = Clauderc.colors
-    return when (Clauderc.style) {
-        UiStyle.Clear -> TreeLine(c.fg.copy(alpha = 0.26f), 1.5.dp, 6.dp)
-        UiStyle.Plate -> TreeLine(c.fg, 1.5.dp, 0.dp)
-        UiStyle.Tile -> TreeLine(c.faint.copy(alpha = 0.55f), 1.5.dp, 6.dp)
-        UiStyle.Ink -> TreeLine(c.faint.copy(alpha = 0.55f), 1.5.dp, 6.dp)
+    return remember(c.faint) { TreeLine(c.faint.copy(alpha = 0.55f), 1.5.dp, 6.dp) }
+}
+
+private fun DrawScope.drawElbow(tree: TreeLine, last: Boolean) {
+    val x = LineX.toPx()
+    val y = tree.mid.toPx()
+    val r = tree.corner.toPx()
+    val arm = Path().apply {
+        moveTo(x, 0f)
+        lineTo(x, y - r)
+        quadraticTo(x, y, x + r, y)
+        lineTo((CardPad + ForkIndent - 2.dp).toPx(), y)
     }
+    drawPath(arm, tree.color, style = Stroke(tree.width.toPx()))
+    if (!last) drawLine(tree.color, Offset(x, y), Offset(x, size.height), tree.width.toPx())
 }
 
 /**
@@ -1597,10 +1008,14 @@ private class RowActs(
 @Stable
 private class SwipeHub {
     var open by mutableStateOf<String?>(null)
+    fun unlessOpen(action: () -> Unit) {
+        if (open == null) action() else open = null
+    }
 }
 
 /** How far a row slides open: the width of its 「停止」 or 「移出」. */
 private val SwipeWidth = 76.dp
+private val SwipeButton = 42.dp
 
 /**
  * A session and the forks hung under it. No rule between them: a line runs down from the session's
@@ -1612,6 +1027,7 @@ private val SwipeWidth = 76.dp
 @Composable
 private fun SessionNodeRows(
     node: SessionNode,
+    segment: Segment,
     enabled: Boolean,
     onOpen: (Session) -> Unit,
     acts: RowActs,
@@ -1620,14 +1036,14 @@ private fun SessionNodeRows(
     showBranch: Boolean = false,
     modifier: Modifier = Modifier,
     drafts: Map<String, String> = emptyMap(),
-    indent: Dp = DirIndent,
     dirPrefix: (Session) -> String? = { null },
     foldable: Boolean = true,
     cacheClock: CacheClock,
 ) = Leaving(node.session, acts, modifier) {
+    val c = Clauderc.colors
     val s = node.session
-    val forks = node.forks
-    val spot = glyphSpot(indent)
+    val forks = node.forks.filter { acts.removing[it.id] != true }
+    val sp = Clauderc.spacing
     val tree = treeLine()
     val m = Motion.base
     val stub = (m.durM * 0.3f).roundToInt()
@@ -1642,76 +1058,80 @@ private fun SessionNodeRows(
             grown.animateTo(1f, tween(m.durM, easing = m.easeEmph))
         }
     }
-    val lineX = spot.x - if (foldable) ForkShift else 0.dp
-    val lineTop = spot.y + spot.half + if (foldable) 4.dp else 0.dp
-    Box(Modifier.groupDivider()) {
-        Column {
-            val agents = runningAgents(s)
-            SessionRow(
-                s, enabled = enabled, onOpen = { onOpen(s) }, acts = acts, tight = agents.isNotEmpty(),
-                forks = if (foldable) forks.size else 0, forksCollapsed = node.forksCollapsed, onToggleForks = onToggleForks,
-                showBranch = showBranch, draft = drafts[s.id], indent = indent, dirPrefix = dirPrefix(s), cacheClock = cacheClock,
-            )
-            AgentRows(agents, enabled = enabled && !acts.isRemoving(s.id), spot = spot, tree = tree, onOpen = { onOpenAgent(s, it) }, indent = indent)
-        }
-        // The line from just under the symbol to the bottom, grown down as far as [line] says.
-        if (forks.isNotEmpty()) {
-            Box(Modifier.matchParentSize().padding(top = lineTop)) {
-                Box(
-                    Modifier
-                        .offset(x = lineX - tree.width / 2)
-                        .layout { measurable, constraints ->
-                            val p = measurable.measure(Constraints.fixed(tree.width.roundToPx(), (constraints.maxHeight * line.value).roundToInt()))
-                            layout(p.width, p.height) { p.place(0, 0) }
-                        }
-                        .background(tree.color)
-                        .testTag("treeLine:${s.id}"),
+    val shown by remember { derivedStateOf { grown.value > 0f } }
+    val children = forks.isNotEmpty() && shown
+    val after: () -> Dp = { if (children) sp.sp2 else segment.after() }
+    Column(
+        Modifier
+            .rowInsets({ segment.gap().dp }, { 0.dp })
+            .drawWithContent {
+                val shape = segmentPath(sp.sp2 + sp.sp2 * segment.top(), sp.sp2 + sp.sp2 * segment.bottom())
+                clipPath(shape) {
+                    drawRect(c.session)
+                    this@drawWithContent.drawContent()
+                }
+            }
+            .testTag("sessionCard:${s.id}"),
+    ) {
+        SwipeBody(s, enabled, acts) {
+            Column {
+                val agents = runningAgents(s)
+                SessionRow(
+                    s, enabled = enabled, onOpen = { onOpen(s) }, acts = acts, tree = tree, top = segment::before, bottom = after,
+                    agents = agents.isNotEmpty(), sharedLine = children, forkWait = forks.any(::needsYou),
+                    forks = if (foldable) forks.size else 0, forksCollapsed = node.forksCollapsed, onToggleForks = onToggleForks,
+                    showBranch = showBranch, draft = drafts[s.id], dirPrefix = dirPrefix(s), cacheClock = cacheClock,
                 )
+                AgentRows(agents, enabled && !acts.isRemoving(s.id), LineX + if (children) 6.dp else 0.dp, after, tree, shifted = children) {
+                    acts.swipe.unlessOpen { onOpenAgent(s, it) }
+                }
+            }
+            // The line from just under the symbol to the bottom, grown down as far as [line] says.
+            if (forks.isNotEmpty()) {
+                Box(Modifier.matchParentSize().rowInsets({ tree.mid + tree.corner }, { 0.dp })) {
+                    Box(
+                        Modifier
+                            .offset(x = LineX - tree.width / 2)
+                            .layout { measurable, constraints ->
+                                val p = measurable.measure(Constraints.fixed(tree.width.roundToPx(), (constraints.maxHeight * line.value).roundToInt()))
+                                layout(p.width, p.height) { p.place(0, 0) }
+                            }
+                            .drawBehind { drawLine(tree.color, Offset(center.x, 0f), Offset(center.x, size.height), tree.width.toPx()) }
+                            .testTag("treeLine:${s.id}"),
+                    )
+                }
             }
         }
-    }
-    val shown by remember { derivedStateOf { grown.value > 0f } }
-    if (forks.isNotEmpty() && shown) {
-        Column(
-            Modifier
-                .testTag("forks:${s.id}")
-                .clipToBounds()
-                .layout { measurable, constraints ->
-                    val p = measurable.measure(constraints)
-                    layout(p.width, (p.height * grown.value).roundToInt()) { p.place(0, 0) }
-                }
-                .padding(start = ForkIndent),
-        ) {
-            forks.forEachIndexed { i, f ->
-                key(f.id) {
-                    val last = i == forks.lastIndex
-                    Leaving(
-                        f, acts,
-                        Modifier.drawBehind {
-                            val x = (lineX - ForkIndent).toPx()
-                            val y = spot.y.toPx()
-                            val r = tree.corner.toPx()
-                            val end = (spot.x - spot.half - 2.dp).toPx()
-                            val stroke = Stroke(tree.width.toPx())
-                            drawPath(
-                                Path().apply {
-                                    moveTo(x, 0f)
-                                    lineTo(x, y - r)
-                                    if (r > 0f) quadraticTo(x, y, x + r, y)
-                                    lineTo(end, y)
-                                },
-                                tree.color,
-                                style = stroke,
-                            )
-                            if (!last) drawLine(tree.color, Offset(x, y), Offset(x, size.height), tree.width.toPx())
-                        },
-                    ) {
-                        val agents = runningAgents(f)
-                        SessionRow(
-                            f, enabled = enabled, onOpen = { onOpen(f) }, acts = acts, tight = agents.isNotEmpty(),
-                            showBranch = showBranch, draft = drafts[f.id], indent = indent, dirPrefix = dirPrefix(f), cacheClock = cacheClock,
-                        )
-                        AgentRows(agents, enabled = enabled && !acts.isRemoving(f.id), spot = spot, tree = tree, onOpen = { onOpenAgent(f, it) }, indent = indent)
+        if (children) {
+            Column(
+                Modifier
+                    .testTag("forks:${s.id}")
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        val p = measurable.measure(constraints)
+                        layout(p.width, (p.height * grown.value).roundToInt()) { p.place(0, 0) }
+                    },
+            ) {
+                forks.forEachIndexed { i, f ->
+                    key(f.id) {
+                        val last = i == forks.lastIndex
+                        Leaving(f, acts) {
+                            SwipeBody(f, enabled, acts) {
+                                val forkTree = treeLine()
+                                Column(Modifier.drawBehind { drawElbow(forkTree, last) }) {
+                                    val agents = runningAgents(f)
+                                    val end: () -> Dp = { if (last) segment.after() else sp.sp2 }
+                                    SessionRow(
+                                        f, enabled = enabled, onOpen = { onOpen(f) }, acts = acts, agents = agents.isNotEmpty(),
+                                        tree = forkTree, top = { sp.sp2 }, bottom = end, fork = true,
+                                        showBranch = showBranch, draft = drafts[f.id], dirPrefix = dirPrefix(f), cacheClock = cacheClock,
+                                    )
+                                    AgentRows(agents, enabled && !acts.isRemoving(f.id), LineX + ForkIndent, end, tree = forkTree) {
+                                        acts.swipe.unlessOpen { onOpenAgent(f, it) }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1798,35 +1218,9 @@ private fun Leaving(id: String, exits: RowExits, modifier: Modifier = Modifier, 
     )
 }
 
-/**
- * [tight] leaves out most of the bottom gap, for the subagent rows that follow. A session with
- * [forks] moves its symbol left for the tree line and gets a button that folds them.
- *
- * Sliding the row left brings in 「停止」 for a running session or 「移出」 for a stopped one, a small
- * round button over a word; the status symbol stays where it is and only what is right of it moves, cut
- * off just after the symbol. Let go past half the button's width it stays open; else it slides back.
- * Pulled past the button it drags with a third of the finger's travel. A tap on any row while one is
- * open only closes it.
- */
+/** Only the contents move. The pressed rectangle stays inside the family's clip. */
 @Composable
-private fun SessionRow(
-    s: Session,
-    enabled: Boolean,
-    onOpen: () -> Unit,
-    acts: RowActs,
-    modifier: Modifier = Modifier,
-    tight: Boolean = false,
-    forks: Int = 0,
-    forksCollapsed: Boolean = false,
-    onToggleForks: () -> Unit = {},
-    showBranch: Boolean = false,
-    /** Text typed into the session and not sent: it takes the second line's place. */
-    draft: String? = null,
-    indent: Dp = DirIndent,
-    dirPrefix: String? = null,
-    cacheClock: CacheClock,
-) {
-    val sp = Clauderc.spacing
+private fun SwipeBody(s: Session, enabled: Boolean, acts: RowActs, content: @Composable BoxScope.() -> Unit) {
     val hub = acts.swipe
     val width = with(LocalDensity.current) { SwipeWidth.toPx() }
     val slide = remember { Animatable(0f) }
@@ -1836,6 +1230,10 @@ private fun SessionRow(
     val removing = acts.isRemoving(s.id)
     val canOpen = enabled && !removing
     val canSwipe = canOpen && s.id !in acts.stopping
+    // Folded away or gone while open: the list would wait for it for ever.
+    DisposableEffect(hub, s.id) {
+        onDispose { if (hub.open == s.id) hub.open = null }
+    }
     // Another row slid open, a tap closed this one, or a stop is now in flight: back it goes.
     LaunchedEffect(hub.open, canSwipe) {
         if (!canSwipe && hub.open == s.id) hub.open = null
@@ -1849,7 +1247,7 @@ private fun SessionRow(
     }
     val act = if (s.state == SessionState.Stopped) "移出" else "停止"
     Box(
-        modifier
+        Modifier
             .fillMaxWidth()
             .clipToBounds()
             .draggable(
@@ -1874,44 +1272,7 @@ private fun SessionRow(
                 })
             }),
     ) {
-        Row(Modifier.fillMaxWidth().padding(end = sp.sp2), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .listRowPress(enabled = canOpen) {
-                        if (!acts.isRemoving(s.id)) {
-                            if (hub.open != null) hub.open = null else onOpen()
-                        }
-                    }
-                    // Without the fold button the time keeps the page margin from the right edge.
-                    .padding(start = Clauderc.look.rowStart + indent, end = if (forks > 0) 0.dp else sp.page - sp.sp2, top = rowPad(), bottom = if (tight) 4.dp else rowPad()),
-                horizontalArrangement = Arrangement.spacedBy(rowGap()),
-            ) {
-                // A change of state crossfades: the old symbol leaves in durS while the new one comes in over durM.
-                AnimatedContent(
-                    if (needsReply(s)) Glyph.Need else glyphOf(s.state),
-                    Modifier.padding(top = glyphTop()).offset(x = if (forks > 0) -ForkShift else 0.dp),
-                    transitionSpec = { fadeIn(Motion.enter()) togetherWith fadeOut(Motion.exit()) using null },
-                    label = "glyph",
-                ) { StatusGlyph(it) }
-                Column(Modifier.weight(1f).clipToBounds()) {
-                    Column(Modifier.graphicsLayer { translationX = slide.value }, verticalArrangement = Arrangement.spacedBy(if (Clauderc.style == UiStyle.Ink) 0.dp else 3.dp)) {
-                        SessionRowText(s, showBranch, draft, dirPrefix, stopping = s.id in acts.stopping, cacheClock = cacheClock)
-                    }
-                }
-            }
-            if (forks > 0) {
-                val turn by animateFloatAsState(if (forksCollapsed) 0f else 180f, Motion.turn(), label = "forkFold")
-                SymbolButton(
-                    Symbols.ExpandMore,
-                    if (forksCollapsed) "展开 $forks 个 fork" else "收起 $forks 个 fork",
-                    onClick = onToggleForks,
-                    small = true,
-                    enabled = !removing,
-                    modifier = Modifier.graphicsLayer { translationX = slide.value }.rotate(turn),
-                )
-            }
-        }
+        Box(Modifier.fillMaxWidth().graphicsLayer { translationX = slide.value }, content = content)
         val sliding by remember { derivedStateOf { slide.value < 0f } }
         if (sliding && canSwipe) {
             Box(Modifier.matchParentSize()) {
@@ -1929,84 +1290,91 @@ private fun SessionRow(
     }
 }
 
+@Composable
+private fun SessionRow(
+    s: Session,
+    enabled: Boolean,
+    onOpen: () -> Unit,
+    acts: RowActs,
+    tree: TreeLine,
+    top: () -> Dp,
+    bottom: () -> Dp,
+    agents: Boolean,
+    sharedLine: Boolean = false,
+    fork: Boolean = false,
+    forkWait: Boolean = false,
+    forks: Int = 0,
+    forksCollapsed: Boolean = false,
+    onToggleForks: () -> Unit = {},
+    showBranch: Boolean = false,
+    /** Text typed into the session and not sent: it takes the second line's place. */
+    draft: String? = null,
+    dirPrefix: String? = null,
+    cacheClock: CacheClock,
+) {
+    val c = Clauderc.colors
+    val sp = Clauderc.spacing
+    val inset = CardPad + if (fork) ForkIndent else 0.dp
+    val hub = acts.swipe
+    val removing = acts.isRemoving(s.id)
+    val canOpen = enabled && !removing
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(null, PressIndication(c.surface2), enabled = canOpen, role = Role.Button) {
+                if (!acts.isRemoving(s.id)) hub.unlessOpen(onOpen)
+            }
+            .drawBehind {
+                if (agents && !sharedLine) {
+                    val x = (inset + GlyphWidth / 2).toPx()
+                    drawLine(tree.color, Offset(x, (tree.mid + tree.corner).toPx()), Offset(x, size.height),
+                        tree.width.toPx(), pathEffect = treeDash())
+                }
+            }
+            .layout { child, constraints ->
+                val row = child.measure(constraints)
+                if (fork || forks > 0 || sharedLine || agents) tree.mid = row[SessionMid].toDp()
+                layout(row.width, row.height) { row.place(0, 0) }
+            }
+            .rowInsets(top, { if (agents) sp.sp1 else bottom() })
+            .padding(start = inset, end = if (forks > 0) 0.dp else CardPad),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedContent(
+            if (needsReply(s)) Glyph.Need else glyphOf(s.state),
+            Modifier.alignBy { it.measuredHeight / 2 },
+            transitionSpec = { fadeIn(Motion.enter()) togetherWith fadeOut(Motion.exit()) using null },
+            label = "glyph",
+        ) { StatusGlyph(it) }
+        Column(Modifier.padding(start = RowGap).weight(1f).alignBy(SessionMid).clipToBounds()) {
+            SessionRowText(s, showBranch, draft, dirPrefix, stopping = s.id in acts.stopping, cacheClock = cacheClock)
+        }
+        if (forks > 0) {
+            val turn = animateFloatAsState(if (forksCollapsed) 0f else 180f, Motion.turn(), label = "forkFold")
+            Row(
+                Modifier.clickable(null, PressIndication(c.surface2, corner = sp.sp2), enabled = !removing, role = Role.Button) { hub.unlessOpen(onToggleForks) }
+                    .padding(10.dp), horizontalArrangement = Arrangement.spacedBy(sp.sp1), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (forksCollapsed && forkWait) WaitDot(Modifier.size(sp.sp2).testTag("forkWait:${s.id}"))
+                Icon(Symbols.ExpandMore, if (forksCollapsed) "展开 $forks 个 fork" else "收起 $forks 个 fork",
+                    Modifier.size(sp.sp5).graphicsLayer { rotationZ = turn.value }, c.faint)
+            }
+        }
+    }
+}
+
 /** A session row's title and time over its state line; the part of the row that slides. */
 @Composable
 private fun SessionRowText(s: Session, showBranch: Boolean, draft: String?, dirPrefix: String? = null, stopping: Boolean, cacheClock: CacheClock) {
-    val c = Clauderc.colors
-    val sp = Clauderc.spacing
-    val plate = Clauderc.style == UiStyle.Plate
     // A worktree session leads with the worktree mark and its branch; others name their branch when [showBranch].
     // A draft takes the whole line: 「草稿：」 and its first line (.draft).
     val branch = s.branch?.takeIf { s.worktree != null || showBranch }
     val drafted = draft?.trim()?.takeIf { it.isNotEmpty() }?.lineSequence()?.first()
-    if (Clauderc.style == UiStyle.Ink) {
-        val m = Clauderc.motion
-        AnimatedContent(
-            stopping,
-            transitionSpec = { fadeIn(m.enter()) togetherWith fadeOut(m.exit()) using null },
-            label = "stopping",
-        ) { inFlight -> Column { InkRowText(s, dirPrefix, branch, drafted, inFlight, cacheClock) } }
-        return
-    }
-    val rowCache = s.cache?.takeIf { s.state != SessionState.Working && !stopping }
-    val since = TimeText.relative(s.lastActiveAt)
-    val metaText = contextPercent(s.context)?.let { "上下文 $it% · $since" } ?: since
-    Row(
-        horizontalArrangement = Arrangement.Start,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            display(s),
-            modifier = Modifier.weight(1f),
-            fontSize = Clauderc.fontSizes.body,
-            color = if (s.state == SessionState.Stopped) c.fg2 else c.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (rowCache != null) {
-            CacheRowBadge(cache = rowCache, clock = cacheClock)
-        }
-    }
-    // The directory is the row above, so the second line is the state and Claude Code's one-line progress, as in its agent view.
-    Row(horizontalArrangement = Arrangement.spacedBy(sp.sp2), verticalAlignment = Alignment.CenterVertically) {
-        AnimatedContent(
-            stopping,
-            modifier = Modifier.weight(1f),
-            transitionSpec = { fadeIn(Motion.enter()) togetherWith fadeOut(Motion.exit()) using null },
-            label = "stopping",
-        ) { inFlight ->
-            Text(
-                buildAnnotatedString {
-                    if (!dirPrefix.isNullOrEmpty()) {
-                        append(dirPrefix)
-                        append(" · ")
-                    }
-                    if (drafted != null && !inFlight) {
-                        withStyle(SpanStyle(color = c.danger)) { append("草稿：") }
-                        append(drafted)
-                        return@buildAnnotatedString
-                    }
-                    if (branch != null) {
-                        if (s.worktree != null) appendInlineContent(WorktreeMark, "worktree")
-                        withStyle(SpanStyle(fontFamily = MonoFamily, fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.monoSm)) { append(branch) }
-                        append(" · ")
-                    }
-                    val word = if (inFlight) "正在停止" else sessionStateText(s)
-                    if (!inFlight && (s.state == SessionState.Pending || needsReply(s))) withStyle(SpanStyle(color = c.accent)) { append(word) } else append(word)
-                    // The detail still tells what the session was doing, which a stop in flight is ending.
-                    if (!inFlight) s.detail?.takeIf { it.isNotBlank() }?.let { append(" · ${it.trim()}") }
-                },
-                fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.label,
-                fontFamily = if (plate) MonoFamily else null,
-                color = c.fg2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                inlineContent = worktreeMark,
-            )
-        }
-        // 印版 sets the time and the second line in small monospace.
-        Text(metaText, fontSize = if (plate) 11.5.sp else Clauderc.fontSizes.caption, fontFamily = if (plate) MonoFamily else null, color = c.fg3, maxLines = 1)
-    }
+    val m = Clauderc.motion
+    AnimatedContent(
+        stopping,
+        transitionSpec = { fadeIn(m.enter()) togetherWith fadeOut(m.exit()) using null },
+        label = "stopping",
+    ) { inFlight -> Column { InkRowText(s, dirPrefix, branch, drafted, inFlight, cacheClock) } }
 }
 
 @Composable
@@ -2015,40 +1383,22 @@ private fun SwipeAction(
     icon: ImageVector,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
-    enabled: Boolean = true,
-    testTag: String = "swipeAction",
-    /** The 素卡 and 浮墨 fill at rest; null keeps the card or float colour. */
-    base: Color? = null,
 ) {
     val c = Clauderc.colors
     val press = remember { MutableInteractionSource() }
     val fill by pressProgress(press, PressKind.Stage)
-    val ui = Clauderc.style
-    val symbol = @Composable { size: Dp, tint: Color -> Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size)) }
     Box(
         modifier
             .pressShrink(press, PressKind.Stage)
-            .clickable(press, null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(press, null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = text }
-            .testTag(testTag),
+            .testTag("swipeAction"),
         contentAlignment = Alignment.Center,
     ) {
-        when (ui) {
-            UiStyle.Clear -> Box(Modifier.background(lerp(c.lens, c.fg, 0.08f).let { it.copy(alpha = it.alpha * fill) }, CircleShape)) { symbol(size / 2 + 4.dp, c.danger) }
-            UiStyle.Plate -> Box(
-                Modifier.size(size).plateHardShadow(c.danger, 1.5.dp, fill).background(lerp(c.bg, c.danger, fill)).border(1.5.dp, c.danger),
-                contentAlignment = Alignment.Center,
-            ) { symbol(size / 2, lerp(c.danger, Color.White, fill)) }
-            UiStyle.Tile -> Box(
-                Modifier.size(size).tileSurface(lerp(base ?: c.card, c.line, fill), size / 2),
-                contentAlignment = Alignment.Center,
-            ) { symbol(size / 2, c.danger) }
-            UiStyle.Ink -> Box(
-                Modifier.size(size).inkSurface(lerp(base ?: c.float, c.surface2, fill), c.edge, size / 2),
-                contentAlignment = Alignment.Center,
-            ) { symbol(size / 2, c.danger) }
-        }
+        Box(
+            Modifier.size(SwipeButton).testTag("swipeButton").inkSurface(lerp(c.float, c.surface2, fill), c.edge, SwipeButton / 2),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, null, Modifier.size(SwipeButton / 2), c.danger) }
     }
 }
 
@@ -2060,35 +1410,3 @@ internal val worktreeMark = mapOf(
         Icon(Symbols.AltRoute, contentDescription = "worktree", tint = Clauderc.colors.faint, modifier = Modifier.padding(end = 2.dp).size(14.dp))
     },
 )
-
-@Composable
-private fun RenameDialog(group: SessionGroup, machineName: String, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
-    var text by remember { mutableStateOf(group.title) }
-    ClaudercDialog(
-        onDismiss = onDismiss,
-        title = "档位名",
-        body = {
-            Column(verticalArrangement = Arrangement.spacedBy(Clauderc.spacing.sp2)) {
-                FieldLabel(if (group.profile.kind == clauderc.app.protocol.ProfileKind.Default) "不传 --settings 的档位" else group.profile.id, mono = group.profile.kind != clauderc.app.protocol.ProfileKind.Default)
-                UnderlineField(text, { text = it }, placeholder = group.profile.id)
-            }
-            Text(
-                "只保存在这台手机上，只对$machineName 生效。",
-                fontSize = Clauderc.fontSizes.label,
-                color = Clauderc.colors.fg2,
-            )
-        },
-        buttons = {
-            val close = LocalMorphClose.current
-            val confirm = panelConfirm()
-            fun save(name: String?) {
-                val apply = { onSave(name) }
-                if (confirm != null) confirm(apply) else { onDismiss(); apply() }
-            }
-            TextAction("恢复默认", onClick = { save(null) }, tone = TextTone.Quiet)
-            Spacer(Modifier.weight(1f))
-            TextAction("取消", onClick = { close?.invoke(null) ?: onDismiss() })
-            TextAction("保存", onClick = { save(text) })
-        },
-    )
-}

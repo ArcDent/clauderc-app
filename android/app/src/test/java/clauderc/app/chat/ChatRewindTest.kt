@@ -7,15 +7,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PixelMap
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -24,21 +17,19 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.DpRect
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import clauderc.app.ChatRoute
 import clauderc.app.ClaudercNavHost
 import clauderc.app.TermRoute
 import clauderc.app.data.Fleet
 import clauderc.app.navigateWhenResumed
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.ChatItem
 import clauderc.app.protocol.ChatOpenResponse
 import clauderc.app.protocol.ChatRewindRequest
@@ -59,8 +50,6 @@ import clauderc.app.testing.decode
 import clauderc.app.testing.machine
 import clauderc.app.testing.sampleSessions
 import clauderc.app.testing.session
-import clauderc.app.ui.theme.Clauderc
-import clauderc.app.ui.theme.ClaudercColors
 import clauderc.app.ui.theme.ClaudercTheme
 import java.io.ByteArrayOutputStream
 import java.util.Base64
@@ -174,15 +163,11 @@ class ChatRewindTest {
         compose.onNodeWithText("回溯到这条消息之前").assertDoesNotExist()
     }
 
-    @Test fun tileRewindSurvivesDisposalDuringClose() = rewindSurvivesDisposal(UiStyle.Tile)
-    @Test fun clearRewindSurvivesDisposalDuringClose() = rewindSurvivesDisposal(UiStyle.Clear)
-    @Test fun plateRewindSurvivesDisposalDuringClose() = rewindSurvivesDisposal(UiStyle.Plate)
-
-    private fun rewindSurvivesDisposal(style: UiStyle) {
+    @Test fun rewindSurvivesDisposalDuringClose() {
         var mounted by mutableStateOf(true)
         val vm = viewModel()
         compose.setContent {
-            if (mounted) ClaudercTheme(darkTheme = false, style = style) {
+            if (mounted) ClaudercTheme(darkTheme = false) {
                 ChatScreen(state(), ChatActions(onRewind = vm::rewind))
             }
         }
@@ -366,148 +351,6 @@ class ChatRewindTest {
         compose.waitForIdle()
         val bubble = compose.onNode(hasTestTag("userBubble") and hasAnyAncestor(hasTestTag("userRow:2"))).getBoundsInRoot()
         assertSameEdges("only text", openButton(2), bubble)
-    }
-
-    /** What the rewind button looks like in [style]: the page shot half open, fully open, and pressed. */
-    private class Looks(
-        val colors: ClaudercColors,
-        val density: Float,
-        val half: PixelMap,
-        val full: PixelMap,
-        val pressed: PixelMap,
-        /** The right edge of the row and the stretch of it the button takes, in pixels. */
-        val right: Float,
-        val top: Float,
-        val bottom: Float,
-    ) {
-        fun dp(v: Float) = v * density
-        val cy get() = (top + bottom) / 2
-        /** Where the button's middle is when fully open; half open it is at the row's right edge. */
-        val cx get() = right - dp(30f)
-    }
-
-    private fun looks(style: UiStyle): Looks {
-        var colors: ClaudercColors? = null
-        var slop = 0f
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style) {
-                colors = Clauderc.colors
-                slop = LocalViewConfiguration.current.touchSlop
-                ChatScreen(state(), ChatActions())
-            }
-        }
-        compose.waitForIdle()
-        val density = compose.density.density
-        val row = compose.onNodeWithTag("userRow:5")
-        val right = row.getBoundsInRoot().right.value * density
-        // Half open: the finger holds the row 30dp to the left, half the button's room.
-        row.performTouchInput {
-            down(Offset(width * 0.9f, height / 2f))
-            moveBy(Offset(-(slop + 30 * density), 0f))
-        }
-        compose.waitForIdle()
-        val half = compose.onRoot().captureToImage().toPixelMap()
-        row.performTouchInput { up() }
-        compose.waitForIdle()
-        val bounds = openButton(5)
-        val full = compose.onRoot().captureToImage().toPixelMap()
-        val button = compose.onNodeWithTag("rewindAction")
-        button.performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(400)
-        val pressed = compose.onRoot().captureToImage().toPixelMap()
-        button.performTouchInput { cancel() }
-        return Looks(colors!!, density, half, full, pressed, right, bounds.top.value * density, bounds.bottom.value * density)
-    }
-
-    private fun PixelMap.at(x: Float, y: Float) = this[x.toInt(), y.toInt()]
-
-    private fun distance(a: Color, b: Color) = (abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)) / 3
-
-    private fun assertNear(what: String, want: Color, got: Color, tolerance: Float = 0.04f) =
-        assertTrue("$what: $got, want $want", distance(want, got) < tolerance)
-
-    /** The pixel in [x0, x1) × [y0, y1) that stands out most from [back]. */
-    private fun PixelMap.strongest(x0: Float, x1: Float, y0: Float, y1: Float, back: Color): Color {
-        var best = back
-        for (x in x0.toInt() until x1.toInt()) for (y in y0.toInt() until y1.toInt()) {
-            if (distance(this[x, y], back) > distance(best, back)) best = this[x, y]
-        }
-        return best
-    }
-
-    /**
-     * The longest stretch, top to bottom, from the first to the last pixel standing out from [back] by more
-     * than [by], over the columns of [x0, x1) × [y0, y1); [across] measures left to right over its rows instead.
-     */
-    private fun PixelMap.tallest(x0: Float, x1: Float, y0: Float, y1: Float, back: Color, by: Float, across: Boolean = false): Int {
-        val xs = x0.toInt() until x1.toInt()
-        val ys = y0.toInt() until y1.toInt()
-        var most = 0
-        for (line in if (across) ys else xs) {
-            val hits = (if (across) xs else ys).filter { distance(if (across) this[it, line] else this[line, it], back) > by }
-            if (hits.isNotEmpty()) most = maxOf(most, hits.last() - hits.first() + 1)
-        }
-        return most
-    }
-
-    /** The left half of the button half open, at the row's edge, and fully open, 30dp in from it. */
-    private fun Looks.leftHalves(): Pair<FloatArray, FloatArray> =
-        floatArrayOf(right - dp(25f), right - 1, top, bottom) to floatArrayOf(cx - dp(25f), cx - 1, top, bottom)
-
-    @Test fun tilesButtonIsACardCircleThatGrowsAndFadesInWithTheSlide() {
-        val l = looks(UiStyle.Tile)
-        val c = l.colors
-        assertNear("the card inside", c.card, l.full.at(l.cx, l.cy - l.dp(13f)))
-        val (h, f) = l.leftHalves()
-        val grown = l.half.tallest(h[0], h[1], h[2], h[3], c.bg, 0.15f).toFloat() / l.full.tallest(f[0], f[1], f[2], f[3], c.bg, 0.15f)
-        assertTrue("half open it is ~0.8 of its size: $grown", grown in 0.72f..0.88f)
-        assertNear("pressed, the fill deepens to the line color", c.line, l.pressed.at(l.cx, l.cy - l.dp(13f)))
-        assertNear("pressed, the icon stays ink", c.fg, l.pressed.strongest(l.cx - l.dp(9f), l.cx + l.dp(9f), l.cy - l.dp(9f), l.cy + l.dp(9f), c.line), 0.1f)
-    }
-
-    @Test fun platesButtonSlidesInAndItsSquareSinksOnPress() {
-        val l = looks(UiStyle.Plate)
-        val c = l.colors
-        // A square as tall as the one-line bubble beside it, its 1.5dp grey line reaching into the corners.
-        val half = (l.bottom - l.top) / 2
-        val tall = l.full.tallest(l.cx - half, l.cx - half + l.dp(2f), l.top - l.dp(4f), l.bottom + l.dp(4f), c.bg, 0.06f)
-        val wide = l.full.tallest(l.cx - half - l.dp(4f), l.cx + half + l.dp(4f), l.top, l.top + l.dp(2f), c.bg, 0.06f, across = true)
-        assertTrue("the square and its shadow: $tall against ${2 * half}", abs(tall - 2 * half) <= l.dp(2f))
-        assertTrue("as wide as tall: $wide against $tall", abs(wide - tall) <= l.dp(1f))
-        val corner = l.full.strongest(l.cx + half - l.dp(2.5f), l.cx + half, l.cy + half - l.dp(2.5f), l.cy + half, c.bg)
-        assertNear("the line in the corner", c.surface2, corner)
-        assertNear("nothing fills it", c.bg, l.full.at(l.cx + l.dp(15f), l.cy))
-        val icon = l.full.strongest(l.cx - l.dp(10f), l.cx + l.dp(10f), l.cy - l.dp(10f), l.cy + l.dp(10f), c.bg)
-        assertTrue("the icon is the second grey, not the text colour: $icon", distance(icon, c.fg2) < distance(icon, c.fg))
-        // Half open it is the same, only further right.
-        val (h, f) = l.leftHalves()
-        val faded = distance(l.half.strongest(h[0], h[1], h[2], h[3], c.bg), c.bg) / distance(l.full.strongest(f[0], f[1], f[2], f[3], c.bg), c.bg)
-        assertTrue("half open it does not fade: $faded", faded > 0.9f)
-        val sink = l.dp(1.5f)
-        val x = l.cx + sink
-        val y = l.cy + sink
-        assertNear("pressed, the square fills with the text colour", c.fg, l.pressed.at(x + l.dp(15f), y))
-        assertNear("pressed, the left edge sinks to the right", c.bg, l.pressed.at(l.cx - half + l.dp(0.5f), y))
-        assertNear("pressed, the antialiased icon is the page colour", c.bg, l.pressed.strongest(x - l.dp(10f), x + l.dp(10f), y - l.dp(10f), y + l.dp(10f), c.fg), 0.09f)
-    }
-
-    @Test fun clearsButtonIsTheBareGreyIconFadingInWithTheSlide() {
-        val l = looks(UiStyle.Clear)
-        val c = l.colors
-        // No fill and no ring: round the icon the page shows.
-        for ((dx, dy) in listOf(14f to 0f, -14f to 0f, 0f to 14f, 0f to -14f, 14f to 14f, -14f to -14f)) {
-            assertNear("the page at ($dx, $dy)", c.bg, l.full.at(l.cx + l.dp(dx), l.cy + l.dp(dy)))
-        }
-        assertNear("the icon in the second grey", c.fg2, l.full.strongest(l.cx - l.dp(11f), l.cx + l.dp(11f), l.cy - l.dp(11f), l.cy + l.dp(11f), c.bg), 0.06f)
-        val (h, f) = l.leftHalves()
-        val faded = distance(l.half.strongest(h[0], h[1], h[2], h[3], c.bg), c.bg) / distance(l.full.strongest(f[0], f[1], f[2], f[3], c.bg), c.bg)
-        assertTrue("half open it is half faded: $faded", faded in 0.3f..0.75f)
-        assertNear("pressed, the icon is the text colour", c.fg, l.pressed.strongest(l.cx - l.dp(11f), l.cx + l.dp(11f), l.cy - l.dp(11f), l.cy + l.dp(11f), c.bg), 0.06f)
-        val tint = lerp(c.lens, c.fg, 0.08f).compositeOver(c.bg)
-        for ((dx, dy) in listOf(15f to 0f, -15f to 0f, 0f to 15f, 0f to -15f)) {
-            assertNear("pressed, the tint at ($dx, $dy)", tint, l.pressed.at(l.cx + l.dp(dx), l.cy + l.dp(dy)), 0.02f)
-        }
-        assertNear("pressed, the page past the tint", c.bg, l.pressed.at(l.cx + l.dp(21f), l.cy), 0.02f)
     }
 
     // ---------- the view model ----------

@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.InkMotion
 import clauderc.app.ui.theme.Motion
@@ -87,6 +86,7 @@ fun Modifier.captureAnchor(box: AnchorBox): Modifier = onGloballyPositioned { co
  */
 val LocalMorphClose = staticCompositionLocalOf<((after: (() -> Unit)?) -> Unit)?> { null }
 
+/** Closes the panel and then runs the action, exactly once; more taps meanwhile do nothing. */
 val LocalMorphConfirm = staticCompositionLocalOf<((action: () -> Unit) -> Unit)?> { null }
 
 /**
@@ -113,36 +113,6 @@ fun Modifier.pushEdge(): Modifier {
 
 /** True once the enclosing [MorphOverlay] has started closing. */
 internal val LocalMorphClosing = staticCompositionLocalOf<() -> Boolean> { { false } }
-
-/** Returns [LocalMorphClose] only in 浮墨 so the other three styles keep their existing behavior. */
-@Composable
-internal fun inkMorphClose(): (((() -> Unit)?) -> Unit)? =
-    if (Clauderc.style == UiStyle.Ink) LocalMorphClose.current else null
-
-@Composable
-internal fun inkMorphConfirm(): ((() -> Unit) -> Unit)? =
-    if (Clauderc.style == UiStyle.Ink) LocalMorphConfirm.current else null
-
-/** Commit and rename also wait for the panel to close in the other three styles. */
-@Composable
-internal fun panelConfirm(): ((() -> Unit) -> Unit)? {
-    inkMorphConfirm()?.let { return it }
-    val close = LocalMorphClose.current ?: return null
-    val closing = LocalMorphClosing.current
-    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
-    fun finish() {
-        val action = pending
-        pending = null
-        action?.invoke()
-    }
-    DisposableEffect(Unit) { onDispose { finish() } }
-    return { action ->
-        if (!closing() && pending == null) {
-            pending = action
-            close { finish() }
-        }
-    }
-}
 
 /**
  * 浮墨's signature floating panel (demo.html `morph()`):
@@ -342,7 +312,6 @@ fun MorphOverlay(
                         }
                     Column(bodyMod) {
                         CompositionLocalProvider(
-                            LocalOverlayActions provides true,
                             LocalMorphClose provides requestClose,
                             LocalMorphLeave provides leave,
                             LocalMorphConfirm provides { beginClose(it, true) },

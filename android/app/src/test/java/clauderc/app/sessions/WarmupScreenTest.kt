@@ -22,7 +22,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import clauderc.app.data.UiStyle
 import clauderc.app.protocol.Account
 import clauderc.app.protocol.UsageResponse
 import clauderc.app.protocol.UsageWindow
@@ -53,7 +52,7 @@ class WarmupScreenTest {
     private val account = Account("acc-1", "lin@example.com", "Max 5x")
     private val lastOk = WarmupResult(ZonedDateTime.now().withHour(22).withMinute(41).withSecond(0).toInstant(), WarmupOutcome.Sent)
 
-    @Test fun usageSheetShowsAccountAndWarmupAndHidesBothWhenAccountAbsent() {
+    @Test fun usagePanelShowsAccountAndWarmupAndHidesBothWhenAccountAbsent() {
         val toggled = mutableListOf<String>()
         var usage by mutableStateOf(
             UsageResponse(
@@ -65,7 +64,7 @@ class WarmupScreenTest {
             ),
         )
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+            ClaudercTheme(darkTheme = false) {
                 SessionsScreen(
                     state = SessionsUiState(
                         machine = machine("m-1", "工作室 Mac mini"),
@@ -80,9 +79,9 @@ class WarmupScreenTest {
             }
         }
 
-        compose.onNodeWithTag("tileUsageCard").performClick()
+        compose.onNodeWithTag("inkMachinePill").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("额度与用量").assertIsDisplayed()
+        compose.onNodeWithTag("inkStatusPanel").assertIsDisplayed()
         compose.onNodeWithText("lin@example.com").assertIsDisplayed()
         compose.onNodeWithText("Max 5x").assertIsDisplayed()
         compose.onNodeWithText("每周重置时预热").assertIsDisplayed()
@@ -110,7 +109,7 @@ class WarmupScreenTest {
     @Test fun narrowAccountRowKeepsBothEmailAndLongPlanVisible() {
         val plan = "Very long plan name ".repeat(8)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
+            ClaudercTheme(darkTheme = false) {
                 AccountMetaRow(account.copy(plan = plan), Modifier.width(210.dp))
             }
         }
@@ -124,7 +123,7 @@ class WarmupScreenTest {
         val snack = SnackState()
         val toggled = mutableListOf<String>()
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 SessionsScreen(
                     state = SessionsUiState(
                         machine = machine("m-2", "MacBook Pro"),
@@ -165,7 +164,7 @@ class WarmupScreenTest {
         compose.onNodeWithText("已在 工作室 Mac mini 开着").assertIsDisplayed()
     }
 
-    @Test fun clashShowsLocalSwitchesInAccentAndFallsBackToPeerAfterTurningOff() {
+    @Test fun clashNamesThePeerInStrongTextAndFallsBackToPeerAfterTurningOff() {
         val snack = SnackState()
         var warmup by mutableStateOf(
             WarmupUiState(
@@ -174,11 +173,11 @@ class WarmupScreenTest {
                 peerWarmup = Warmup(weekly = true, fiveHour = false, last = null),
             ),
         )
-        var accent = Color.Unspecified
+        var fg = Color.Unspecified
         var fg2 = Color.Unspecified
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
-                accent = Clauderc.colors.accent
+            ClaudercTheme(darkTheme = false) {
+                fg = Clauderc.colors.fg
                 fg2 = Clauderc.colors.fg2
                 SessionsScreen(
                     state = SessionsUiState(
@@ -213,12 +212,12 @@ class WarmupScreenTest {
             return out.first().layoutInput.style.color
         }
 
-        compose.onNodeWithTag("tileUsageCard").performClick()
+        compose.onNodeWithTag("inkMachinePill").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("warmupSwitchWeekly").assertIsOff()
         compose.onNodeWithTag("warmupSwitchFiveHour").assertIsOn()
         compose.onNodeWithText("在 工作室 Mac mini 上也开着，只能留一台 · 上次 22:41 成功").assertIsDisplayed()
-        assertEquals(accent, noteColor("在 工作室 Mac mini 上也开着，只能留一台 · 上次 22:41 成功"))
+        assertEquals(fg, noteColor("在 工作室 Mac mini 上也开着，只能留一台 · 上次 22:41 成功"))
 
         // Tapping the switch that is off locally shows the peer toast.
         compose.onNodeWithTag("warmupSwitchWeekly").performClick()

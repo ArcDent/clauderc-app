@@ -16,11 +16,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import clauderc.app.data.PlateInk
-import clauderc.app.data.PlateNavStyle
-import clauderc.app.data.UiStyle
-import clauderc.app.ui.components.AppBar
-import clauderc.app.ui.components.BarTitle
+import clauderc.app.ui.components.InkPageBar
+import clauderc.app.ui.components.InkTitlePill
 import clauderc.app.ui.components.Glyph
 import clauderc.app.ui.components.GlassNavBar
 import clauderc.app.ui.components.MenuItem
@@ -36,17 +33,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.GraphicsMode
 
-/** The 4-style theme and shared components render cleanly in both light and dark. */
+/** The theme and shared components render cleanly in both light and dark. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ThemeRenderTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun gallery(dark: Boolean, style: UiStyle = UiStyle.Ink, plateInk: PlateInk = PlateInk.Black, plateNav: PlateNavStyle = PlateNavStyle.Float) {
+    private fun gallery(dark: Boolean) {
         compose.setContent {
-            ClaudercTheme(darkTheme = dark, style = style, plateInk = plateInk, plateNav = plateNav) {
+            ClaudercTheme(darkTheme = dark) {
                 Column(Modifier.fillMaxSize().background(Clauderc.colors.bg).testTag("root")) {
-                    AppBar(title = { BarTitle("clauderc 协议") })
+                    InkPageBar(onBack = {}) { InkTitlePill("clauderc 协议", null) }
                     StatusGlyph(Glyph.On)
                     androidx.compose.material3.Text("relay.example.com")
                     StatusGlyph(Glyph.Need)
@@ -61,21 +58,20 @@ class ThemeRenderTest {
                     Box(Modifier.size(1.dp))
                     GlassNavBar(
                         tabs = listOf(
-                            NavTab("会话", Symbols.Forum, Symbols.ForumFilled, dot = true),
+                            NavTab("会话", Symbols.Forum, Symbols.ForumFilled),
                             NavTab("git", Symbols.AccountTree, Symbols.AccountTreeFilled),
                             NavTab("设置", Symbols.Settings, Symbols.SettingsFilled),
                         ),
                         selected = 0,
                         onSelect = {},
-                        hazeState = null,
                     )
                 }
             }
         }
     }
 
-    private fun assertRendered(dark: Boolean, style: UiStyle = UiStyle.Ink) {
-        gallery(dark, style)
+    private fun assertRendered(dark: Boolean) {
+        gallery(dark)
         compose.onNodeWithText("clauderc 协议").assertIsDisplayed()
         compose.onNodeWithText("relay.example.com").assertIsDisplayed()
         compose.onNodeWithText("允许").assertIsDisplayed()
@@ -83,32 +79,18 @@ class ThemeRenderTest {
         val image = compose.onNodeWithTag("root").captureToImage()
         val pixels = IntArray(1)
         image.readPixels(pixels, startX = image.width - 2, startY = 2, width = 1, height = 1)
-        val expected = palette(style, dark).bg.toArgb()
-        assertEquals("background pixel for $style dark=$dark", expected, pixels[0])
+        val expected = palette(dark).bg.toArgb()
+        assertEquals("background pixel for dark=$dark", expected, pixels[0])
     }
 
     @Test fun lightThemeRenders() = assertRendered(dark = false)
 
     @Test fun darkThemeRenders() = assertRendered(dark = true)
 
-    @Test fun allFourStylesRenderInLightAndDark() {
-        // Test each style via palette + rendered check for Plate dock & Tile.
-        assertRendered(dark = false, style = UiStyle.Tile)
-    }
-
-    @Test fun plateRendersWithCustomInkAndDockNav() {
-        gallery(dark = false, style = UiStyle.Plate, plateInk = PlateInk.Ultra, plateNav = PlateNavStyle.Dock)
-        compose.onNodeWithText("允许").assertIsDisplayed()
-        val image = compose.onNodeWithTag("root").captureToImage()
-        val pixels = IntArray(1)
-        image.readPixels(pixels, startX = image.width - 2, startY = 2, width = 1, height = 1)
-        assertEquals(PlateLightColors.bg.toArgb(), pixels[0])
-    }
-
-    /** Colour of the accent pill button's left end, inside the rounded/square part and away from its label. */
-    private fun accentButtonPixel(style: UiStyle, accent: Color?, plateInk: PlateInk = PlateInk.Black): Int {
+    /** Colour of the accent pill button's left end, inside the rounded part and away from its label. */
+    private fun accentButtonPixel(accent: Color?): Int {
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = style, accent = accent, plateInk = plateInk) {
+            ClaudercTheme(darkTheme = false, accent = accent) {
                 PillButton("允许", onClick = {}, modifier = Modifier.testTag("btn"), style = PillStyle.Accent)
             }
         }
@@ -118,19 +100,8 @@ class ThemeRenderTest {
         return pixels[0]
     }
 
-    @Test fun tileTakesThePickedAccent() {
-        assertEquals(Color(0xFF34C759).toArgb(), accentButtonPixel(UiStyle.Tile, Color(0xFF34C759)))
-    }
-
-    @Test fun clearKeepsCobaltByDefaultAndTakesPickedAccent() {
-        assertEquals(Color(0xFF2A45E0).toArgb(), accentButtonPixel(UiStyle.Clear, null))
-    }
-
     @Test fun inkUsesMonochromeInversePrimaryButton() {
-        assertEquals(InkLightColors.inverse.toArgb(), accentButtonPixel(UiStyle.Ink, Color(0xFF34C759)))
+        assertEquals(LightColors.inverse.toArgb(), accentButtonPixel(Color(0xFF34C759)))
     }
 
-    @Test fun plateUsesSelectedInkAndIgnoresAccentOverride() {
-        assertEquals(Color(0xFF163096).toArgb(), accentButtonPixel(UiStyle.Plate, Color(0xFF34C759), PlateInk.Ultra))
-    }
 }

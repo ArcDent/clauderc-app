@@ -14,7 +14,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,13 +41,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -68,7 +64,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import clauderc.app.data.UiStyle
 import clauderc.app.ui.theme.listRowPress
 import clauderc.app.ui.theme.PressRow
 import clauderc.app.ui.theme.Clauderc
@@ -101,11 +96,7 @@ internal fun FullScreenDialog(
     }
 }
 
-/**
- * Style-dispatched sheet overlay:
- * - 浮墨: [MorphOverlay] blooming elastically from [anchor] into a 30dp floating panel.
- * - 印版 / 清玻 / 素卡: style-specific modal sheet (deepened in their respective style steps).
- */
+/** A sheet: a [MorphOverlay] blooming elastically from [anchor] into a 30dp floating panel. */
 @Composable
 fun ClaudercSheet(
     onDismiss: () -> Unit,
@@ -115,58 +106,34 @@ fun ClaudercSheet(
     snack: SnackState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    when (Clauderc.style) {
-        UiStyle.Ink -> MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, tall = tall, snack = snack) {
-            Column(Modifier.fillMaxWidth().padding(top = Clauderc.spacing.sp4, bottom = Clauderc.spacing.sp4), content = content)
-        }
-        UiStyle.Plate -> PlateSlipPanel(onDismiss = onDismiss, snack = snack, content = content)
-        UiStyle.Clear -> ClearDropPanel(onDismiss = onDismiss, snack = snack, content = content)
-        UiStyle.Tile -> TileBottomSheet(onDismiss = onDismiss, snack = snack, content = content)
+    MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, tall = tall, snack = snack) {
+        Column(Modifier.fillMaxWidth().padding(top = Clauderc.spacing.sp4, bottom = Clauderc.spacing.sp4), content = content)
     }
 }
-
-/** True for the action buttons of a sheet or dialog. */
-internal val LocalOverlayActions = staticCompositionLocalOf { false }
 
 /** .sheet-head */
 @Composable
 fun SheetHead(title: String, text: String? = null, textContent: (@Composable () -> Unit)? = null) {
     val sp = Clauderc.spacing
     val c = Clauderc.colors
-    val ui = Clauderc.style
-    val slipRule = LocalPlateSlipLine.current
     Column(
         Modifier
             .fillMaxWidth()
             .padding(
-                start = if (ui == UiStyle.Plate) 16.dp else sp.page,
-                end = if (ui == UiStyle.Plate) 16.dp else sp.page,
+                start = sp.page,
+                end = sp.page,
                 bottom = sp.sp3,
             ),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             title,
-            fontSize = if (ui == UiStyle.Plate) 18.sp else Clauderc.fontSizes.headline,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontSize = Clauderc.fontSizes.headline,
+            fontWeight = FontWeight.SemiBold,
             lineHeight = 1.3.em,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (ui == UiStyle.Plate) {
-                        Modifier
-                            .drawBehind {
-                                val f = (slipRule?.invoke() ?: 1f).coerceIn(0f, 1f)
-                                if (f > 0f) {
-                                    val h = 2.dp.toPx()
-                                    drawRect(c.fg, androidx.compose.ui.geometry.Offset(0f, size.height - h), Size(size.width * f, h))
-                                }
-                            }
-                            .padding(bottom = 10.dp)
-                    } else {
-                        Modifier
-                    },
-                )
+
                 .semantics { heading() },
         )
         if (text != null) Text(text, fontSize = Clauderc.fontSizes.label, color = c.fg2, lineHeight = 1.6.em)
@@ -178,13 +145,12 @@ fun SheetHead(title: String, text: String? = null, textContent: (@Composable () 
 @Composable
 fun SheetSection(text: String) {
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
     Text(
         text,
         modifier = Modifier.padding(start = sp.page, end = sp.page, top = sp.sp4, bottom = sp.sp1),
         fontSize = Clauderc.fontSizes.caption,
-        fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.Medium,
-        fontFamily = if (ui == UiStyle.Plate) MonoFamily else null,
+        fontWeight = FontWeight.Medium,
+        fontFamily = null,
         color = Clauderc.colors.fg3,
     )
 }
@@ -206,27 +172,15 @@ fun MenuItem(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
     val fg = if (danger) c.danger else if (muted) c.fg2 else c.fg
     Row(
         modifier
             .fillMaxWidth()
-            .then(
-                if (ui == UiStyle.Plate) {
-                    Modifier
-                        .padding(horizontal = 16.dp)
-                        .drawBehind {
-                            val h = 1.dp.toPx()
-                            drawRect(c.line, androidx.compose.ui.geometry.Offset(0f, size.height - h), Size(size.width, h))
-                        }
-                } else {
-                    Modifier
-                },
-            )
-            .heightIn(min = if (ui == UiStyle.Plate) 52.dp else 56.dp)
+
+            .heightIn(min = 56.dp)
             .listRowPress(if (danger) PressRow.Danger else PressRow.Panel, enabled = enabled, onClick = onClick)
-            .padding(horizontal = if (ui == UiStyle.Plate) 4.dp else sp.page, vertical = sp.sp2),
-        horizontalArrangement = Arrangement.spacedBy(if (ui == UiStyle.Plate) 12.dp else sp.sp4),
+            .padding(horizontal = sp.page, vertical = sp.sp2),
+        horizontalArrangement = Arrangement.spacedBy(sp.sp4),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = if (danger) c.danger else c.fg2)
@@ -234,27 +188,27 @@ fun MenuItem(
             Text(
                 text,
                 color = if (enabled) fg else c.fg3,
-                fontSize = if (mono) 15.sp else if (ui == UiStyle.Plate) 15.sp else Clauderc.fontSizes.body,
-                fontWeight = if (ui == UiStyle.Plate) FontWeight.ExtraBold else FontWeight.Normal,
+                fontSize = if (mono) 15.sp else Clauderc.fontSizes.body,
+                fontWeight = FontWeight.Normal,
                 fontFamily = if (mono) MonoFamily else null,
             )
             if (supporting != null) {
                 Text(
                     supporting,
-                    color = if (ui == UiStyle.Plate) c.fg2 else c.fg3,
+                    color = c.fg3,
                     fontSize = if (supportingMono) 11.sp else Clauderc.fontSizes.caption,
-                    fontFamily = if (supportingMono || ui == UiStyle.Plate) MonoFamily else null,
+                    fontFamily = if (supportingMono) MonoFamily else null,
                     lineHeight = 1.45.em,
                     maxLines = if (supportingMono) 1 else 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (checked) Icon(Symbols.Check, contentDescription = "当前", tint = if (ui == UiStyle.Plate) c.fg else c.action)
+        if (checked) Icon(Symbols.Check, contentDescription = "当前", tint = c.fg)
     }
 }
 
-/** .dialog: style-dispatched confirmation/form dialog (浮墨 morphs from [anchor] into a floating panel). */
+/** .dialog: a confirmation or a form, in a [MorphOverlay] from [anchor]. */
 @Composable
 fun ClaudercDialog(
     onDismiss: () -> Unit,
@@ -269,10 +223,12 @@ fun ClaudercDialog(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val sheetContent: @Composable ColumnScope.() -> Unit = {
+    MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, dismissEnabled = dismissEnabled, onClosing = onClosing) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = sp.page, vertical = sp.sp2),
-            verticalArrangement = Arrangement.spacedBy(sp.sp3),
+            Modifier
+                .fillMaxWidth()
+                .padding(start = sp.sp6, end = sp.sp6, top = sp.sp5, bottom = sp.sp4),
+            verticalArrangement = Arrangement.spacedBy(sp.sp4),
         ) {
             Text(
                 title,
@@ -285,57 +241,12 @@ fun ClaudercDialog(
             if (text != null) Text(text, fontSize = Clauderc.fontSizes.label, lineHeight = 1.65.em, color = c.fg2)
             body?.invoke(this)
             Row(
-                Modifier.fillMaxWidth().padding(top = sp.sp1),
+                Modifier.fillMaxWidth().padding(top = sp.sp2),
                 horizontalArrangement = Arrangement.spacedBy(sp.sp1, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
                 content = buttons,
             )
         }
-    }
-    when (Clauderc.style) {
-        UiStyle.Ink -> MorphOverlay(onDismiss = onDismiss, anchor = anchor, fromTop = fromTop, dismissEnabled = dismissEnabled, onClosing = onClosing) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = sp.sp6, end = sp.sp6, top = sp.sp5, bottom = sp.sp4),
-                verticalArrangement = Arrangement.spacedBy(sp.sp4),
-            ) {
-                Text(
-                    title,
-                    fontSize = Clauderc.fontSizes.headline,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 1.3.em,
-                    color = c.fg,
-                    modifier = Modifier.semantics { heading() },
-                )
-                if (text != null) Text(text, fontSize = Clauderc.fontSizes.label, lineHeight = 1.65.em, color = c.fg2)
-                body?.invoke(this)
-                Row(
-                    Modifier.fillMaxWidth().padding(top = sp.sp2),
-                    horizontalArrangement = Arrangement.spacedBy(sp.sp1, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = buttons,
-                )
-            }
-        }
-        UiStyle.Plate -> PlateSlipPanel(onDismiss = onDismiss, tag = "plateDialogSlip", dismissEnabled = dismissEnabled) {
-            SheetHead(title, text)
-            if (body != null) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(sp.sp3),
-                    content = body,
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = sp.sp3, bottom = sp.sp1),
-                horizontalArrangement = Arrangement.spacedBy(sp.sp2, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-                content = buttons,
-            )
-        }
-        UiStyle.Clear -> ClearDropPanel(onDismiss = onDismiss, tag = "clearDialogDrop", dismissEnabled = dismissEnabled, content = sheetContent)
-        UiStyle.Tile -> TileBottomSheet(onDismiss = onDismiss, tag = "tileDialogSheet", dismissEnabled = dismissEnabled, content = sheetContent)
     }
 }
 
@@ -353,7 +264,6 @@ fun PopMenu(
     shown.targetState = open
     if (!shown.currentState && !shown.targetState && shown.isIdle) return
     val c = Clauderc.colors
-    val ui = Clauderc.style
     val density = LocalDensity.current
     val belowEnd = remember(density) { BelowEnd(with(density) { 4.dp.roundToPx() }, with(density) { 2.dp.roundToPx() }) }
     Popup(popupPositionProvider = place ?: belowEnd, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
@@ -361,12 +271,7 @@ fun PopMenu(
             val scale by transition.animateFloat({ if (targetState == EnterExitState.Visible) Motion.enter() else Motion.exit() }, label = "popMenuScale") {
                 if (it == EnterExitState.Visible) 1f else 0.86f
             }
-            val surface = when (ui) {
-                UiStyle.Plate -> Modifier.plateBox(c.bg, c.fg, 2.dp)
-                UiStyle.Ink -> Modifier.shadow(16.dp, RoundedCornerShape(22.dp)).inkSurface(c.float, c.edge, 22.dp).padding(vertical = 6.dp)
-                UiStyle.Tile -> Modifier.shadow(14.dp, RoundedCornerShape(20.dp)).tileSurface(c.sheet, 20.dp).padding(vertical = 6.dp)
-                UiStyle.Clear -> Modifier.shadow(18.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp)).background(c.pane.compositeOver(c.sheet)).topHighlight(c.rim).padding(vertical = 6.dp)
-            }
+            val surface = Modifier.shadow(16.dp, RoundedCornerShape(22.dp)).inkSurface(c.float, c.edge, 22.dp).padding(vertical = 6.dp)
             Column(
                 Modifier
                     .graphicsLayer {
@@ -385,14 +290,12 @@ fun PopMenu(
 
 /** A row of [PopMenu]. */
 @Composable
-fun PopMenuItem(text: String, icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true, first: Boolean = false) {
+fun PopMenuItem(text: String, icon: ImageVector, onClick: () -> Unit, enabled: Boolean = true) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (ui == UiStyle.Plate && !first) Modifier.drawBehind { drawRect(c.line, size = Size(size.width, 1.dp.toPx())) } else Modifier)
             .heightIn(min = 48.dp)
             .listRowPress(PressRow.Panel, enabled = enabled, onClick = onClick)
             .padding(start = sp.sp4, end = sp.sp6, top = 4.dp, bottom = 4.dp),
@@ -403,9 +306,9 @@ fun PopMenuItem(text: String, icon: ImageVector, onClick: () -> Unit, enabled: B
         Text(
             text,
             color = if (enabled) c.fg else c.fg3,
-            fontSize = if (ui == UiStyle.Plate) 14.sp else Clauderc.fontSizes.body,
-            fontFamily = if (ui == UiStyle.Plate) MonoFamily else null,
-            fontWeight = if (ui == UiStyle.Plate) FontWeight.Bold else null,
+            fontSize = Clauderc.fontSizes.body,
+            fontFamily = null,
+            fontWeight = null,
             maxLines = 1,
         )
     }
@@ -436,7 +339,6 @@ internal class AppNotice {
     }
 }
 
-
 @Stable
 class SnackState {
     var message by mutableStateOf<String?>(null)
@@ -455,7 +357,7 @@ class SnackState {
     internal val key get() = serial
 }
 
-/** .snackbar / .toast: inverse pill (or square framed stamp in 印版), auto-dismissed after 4s. */
+/** .snackbar / .toast: inverse pill, auto-dismissed after 4s. */
 @Composable
 fun SnackHost(
     state: SnackState,
@@ -466,7 +368,6 @@ fun SnackHost(
 ) {
     val c = Clauderc.colors
     val sp = Clauderc.spacing
-    val ui = Clauderc.style
     val bg = if (onCamera) OnCameraSnack else c.inverse
     if (autoDismiss) SnackTimeout(state)
     var shown by remember { mutableStateOf("") }
@@ -477,13 +378,7 @@ fun SnackHost(
                 .padding(start = sp.sp3, end = sp.sp3, bottom = bottom)
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .then(
-                    when (ui) {
-                        UiStyle.Plate -> Modifier.plateBox(bg, c.fg, 1.5.dp)
-                        UiStyle.Ink, UiStyle.Tile -> Modifier.clip(RoundedCornerShape(16.dp)).background(bg)
-                        UiStyle.Clear -> Modifier.clip(RoundedCornerShape(4.dp)).background(bg)
-                    },
-                )
+                .clip(RoundedCornerShape(16.dp)).background(bg)
                 .padding(horizontal = sp.sp4, vertical = sp.sp3),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -491,7 +386,7 @@ fun SnackHost(
                 shown,
                 color = if (onCamera) OnCameraSnackText else c.onInverse,
                 fontSize = Clauderc.fontSizes.label,
-                fontWeight = if (ui == UiStyle.Plate) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = FontWeight.Normal,
                 lineHeight = 1.45.em,
             )
         }

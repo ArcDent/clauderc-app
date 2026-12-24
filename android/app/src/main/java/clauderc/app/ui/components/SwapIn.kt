@@ -11,11 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import clauderc.app.data.UiStyle
-import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.Motion
 
-/** False while a top-level tab slide or grow swap is running so inner content does not double-animate. */
+/** False while a top-level tab slide or drawer selection is running so inner content does not double-animate. */
 internal val LocalSwapInEnabled = compositionLocalOf { true }
 
 @Stable
@@ -35,7 +33,7 @@ class SwapIn internal constructor(initialKey: Any?, shift: Boolean) {
 fun rememberSwapIn(key: Any?, shift: Boolean = true, enabled: Boolean = true): SwapIn {
     val state = remember { SwapIn(key, shift) }
     state.shift = shift
-    val active = enabled && LocalSwapInEnabled.current && Clauderc.style == UiStyle.Ink && Motion.animationsEnabled()
+    val active = enabled && LocalSwapInEnabled.current && Motion.animationsEnabled()
     if (!active) {
         state.lastKey = key
         if (state.running) {

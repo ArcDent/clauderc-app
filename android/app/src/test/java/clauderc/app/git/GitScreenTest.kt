@@ -28,6 +28,16 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import clauderc.app.protocol.Commit
 import clauderc.app.protocol.CommitFile
 import clauderc.app.protocol.Edge
@@ -58,7 +68,6 @@ import clauderc.app.testing.machine
 import clauderc.app.testing.mount
 import clauderc.app.testing.recreateDuringClose
 import clauderc.app.data.Fleet
-import clauderc.app.data.UiStyle
 import clauderc.app.AppNoticeHost
 import clauderc.app.ClaudercNavHost
 import clauderc.app.GitTabContent
@@ -67,7 +76,7 @@ import clauderc.app.InkDiffMorphHost
 import clauderc.app.InkDiffTarget
 import clauderc.app.net.RemoteException
 import clauderc.app.ui.theme.ClaudercTheme
-import clauderc.app.ui.theme.InkDarkColors
+import clauderc.app.ui.theme.DarkColors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,8 +115,8 @@ class GitScreenTest {
         )
     }
 
-    private fun show(state: GitUiState, actions: GitActions = GitActions(), style: UiStyle = UiStyle.Clear) {
-        compose.setContent { ClaudercTheme(darkTheme = false, style = style) { GitScreen(state, actions) } }
+    private fun show(state: GitUiState, actions: GitActions = GitActions()) {
+        compose.setContent { ClaudercTheme(darkTheme = false) { GitScreen(state, actions) } }
     }
 
     private val base = GitUiState(dir = "/Users/me/github/clauderc-app", dirs = listOf("/Users/me/github/clauderc-app", "/Users/me/notes"), status = status, commits = commits(30), hasMore = true)
@@ -115,23 +124,13 @@ class GitScreenTest {
     @Test fun timelineShowsRefsAndLoadsMoreAtTheBottom() {
         var more = 0
         show(base, GitActions(onLoadMore = { more++ }))
-        compose.onNodeWithText("~/github/clauderc-app").assertIsDisplayed()
-        compose.onNode(hasText("HEAD → dev", substring = true)).assertIsDisplayed()
-        compose.onNodeWithText("↑2 ↓0 origin/dev").assertIsDisplayed()
+        compose.onNodeWithTag("inkMachinePill").assertIsDisplayed()
+        compose.onNode(hasText("dev", substring = true) and hasAnyAncestor(hasTestTag("commitMeta:c000000")), useUnmergedTree = true).assertExists()
         assertEquals(0, more)
         compose.onNodeWithTag("timeline").performScrollToIndex(30)
         compose.waitForIdle()
         assertTrue(more >= 1)
         compose.onNodeWithText("继续加载更早的提交").assertIsDisplayed()
-    }
-
-    @Test fun repositoryCanBeSwitchedFromRecentDirectories() {
-        val picked = mutableListOf<String>()
-        show(base, GitActions(onPickDir = { picked += it }))
-        compose.onNodeWithText("~/github/clauderc-app").performClick()
-        compose.onNodeWithText("最近的目录").assertIsDisplayed()
-        compose.onNodeWithText("notes").performClick()
-        assertEquals(listOf("/Users/me/notes"), picked)
     }
 
     @Test fun notARepository() {
@@ -152,7 +151,7 @@ class GitScreenTest {
         compose.onNodeWithText("AGENTS.md").assertIsDisplayed()
         compose.onNodeWithText("根目录").assertIsDisplayed()
         compose.onNodeWithText("未跟踪").assertIsDisplayed()
-        compose.onNodeWithText("改动(3)").assertIsDisplayed()
+        compose.onNodeWithText("3").assertIsDisplayed()
         compose.onNodeWithContentDescription("取消暂存").performClick()
         compose.onNodeWithText("全部取消").performClick()
         compose.onNodeWithText("全部暂存").performClick()
@@ -168,7 +167,7 @@ class GitScreenTest {
 
     @Test fun cleanWorkspaceShowsDemoAlignedEmptyState() {
         val clean = status.copy(staged = emptyList(), unstaged = emptyList(), behind = 3, ahead = 0)
-        show(base.copy(tab = GitTab.Status, status = clean), style = UiStyle.Ink)
+        show(base.copy(tab = GitTab.Status, status = clean))
         compose.onNodeWithText("拉取 3").assertIsDisplayed()
         compose.onNodeWithText("推送").assertIsDisplayed()
         compose.onNodeWithTag("gitCleanEmpty").assertIsDisplayed()
@@ -184,6 +183,7 @@ class GitScreenTest {
         compose.onNodeWithText("claude 正在这个目录工作").assertIsDisplayed()
         compose.onNode(hasText("「clauderc 协议」正在改 clauderc-app", substring = true)).assertIsDisplayed()
         compose.onNodeWithText("仍然提交").performClick()
+        compose.waitForIdle()
         assertEquals(1, confirmed)
     }
 
@@ -209,10 +209,9 @@ class GitScreenTest {
         }
         val dir = requireNotNull(base.dir)
         val vm = GitViewModel("m-1", dir, relay, Fleet(relay, scope), appScope = scope)
-        var style by mutableStateOf(UiStyle.Ink)
         fun mount() = compose.mount {
             val state by vm.state.collectAsState()
-            ClaudercTheme(darkTheme = false, style = style) {
+            ClaudercTheme(darkTheme = false) {
                 GitScreen(
                     state, GitActions(
                         onLoadBranches = vm::loadBranches, onRequest = vm::request,
@@ -244,14 +243,10 @@ class GitScreenTest {
             }
             assertEquals(listOf(GitSwitchRequest(dir, "main"), GitSwitchRequest(dir, "feat")), relay.sent(Method.GIT_SWITCH).map { it.decode(GitSwitchRequest.serializer()) })
 
-            for ((i, look) in UiStyle.entries.withIndex()) {
-                compose.runOnUiThread { style = look }
-                compose.onNodeWithTag("gitCommitBar").performClick()
-                compose.onNodeWithTag("commitMessageInput").performTextInput("修复重连")
-                rotateAfter { compose.onNodeWithTag("commitSubmitButton").performClick() }
-                assertEquals("commit in $look", i + 1, relay.sent(Method.GIT_COMMIT).size)
-            }
-            compose.runOnUiThread { style = UiStyle.Ink }
+            compose.onNodeWithTag("gitCommitBar").performClick()
+            compose.onNodeWithTag("commitMessageInput").performTextInput("修复重连")
+            rotateAfter { compose.onNodeWithTag("commitSubmitButton").performClick() }
+            assertEquals(1, relay.sent(Method.GIT_COMMIT).size)
 
             compose.onNodeWithText("推送 2").performClick()
             rotateAfter { compose.onNodeWithText("推送").performClick() }
@@ -300,52 +295,10 @@ class GitScreenTest {
         (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
     }
 
-    @Test fun nonInkBackDuringPushConfirmationDoesNotSendAWriteOnTheWayOut() {
-        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
-        val relay = FakeRelay().apply {
-            respond(Method.MACHINES_LIST, MachinesListResponse.serializer(), MachinesListResponse(listOf(machine("m-1", "mac"))))
-            respond(Method.GIT_STATUS, GitStatusResponse.serializer(), status)
-        }
-        val vm = GitViewModel("m-1", base.dir, relay, Fleet(relay, scope), appScope = scope)
-        var style by mutableStateOf(UiStyle.Tile)
-        try {
-            vm.setTab(GitTab.Status)
-            compose.setContent {
-                val state by vm.state.collectAsState()
-                ClaudercTheme(darkTheme = false, style = style) {
-                    GitScreen(state, GitActions(onRequest = vm::request, onConfirm = vm::confirm, onDismissConfirm = vm::dismissConfirm))
-                }
-            }
-            for (look in listOf(UiStyle.Tile, UiStyle.Clear, UiStyle.Plate)) {
-                compose.runOnIdle { style = look }
-                for (busy in listOf(true, false)) {
-                    relay.respond(Method.DIR_BUSY, DirBusyResponse.serializer(), DirBusyResponse(busy))
-                    relay.fail(Method.GIT_PUSH, ErrorCode.NEEDS_CONFIRMATION, "没有上游")
-                    compose.onNodeWithText("推送 2").performClick()
-                    val confirm = compose.onNodeWithText(if (busy) "仍然推送" else "推送")
-                    confirm.assertIsDisplayed()
-                    val sentBeforeBack = relay.sent(Method.GIT_PUSH).size
-                    compose.mainClock.autoAdvance = false
-                    pressDialogBack()
-                    compose.mainClock.advanceTimeBy(100)
-                    confirm.performClick()
-                    compose.mainClock.advanceTimeBy(600)
-                    compose.mainClock.autoAdvance = true
-                    confirm.assertDoesNotExist()
-                    assertEquals("$look, busy=$busy", sentBeforeBack, relay.sent(Method.GIT_PUSH).size)
-                }
-            }
-        } finally {
-            compose.mainClock.autoAdvance = true
-            vm.viewModelScope.cancel()
-            scope.cancel()
-        }
-    }
-
     @Test fun branchSheetListsOccupiedWorktreeBranchesWithoutAllowingSwitch() {
         val requested = mutableListOf<GitOp>()
         val branches = GitBranchesResponse("dev", listOf("dev", "occupied", "free"), worktreeBranches = listOf("occupied"))
-        show(base.copy(tab = GitTab.Status, branches = branches), GitActions(onRequest = { op, _ -> requested += op }), style = UiStyle.Ink)
+        show(base.copy(tab = GitTab.Status, branches = branches), GitActions(onRequest = { op, _ -> requested += op }))
         compose.onNodeWithText("dev").performClick()
         compose.onNodeWithText("occupied").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("free").performClick()
@@ -358,7 +311,7 @@ class GitScreenTest {
         val uncached = base.copy(tab = GitTab.Status)
         var state by mutableStateOf(uncached.copy(branches = GitBranchesResponse("dev", listOf("dev"))))
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 GitScreen(state, GitActions(), currentMachineId = machineId)
             }
         }
@@ -390,11 +343,11 @@ class GitScreenTest {
         val vm = GitViewModel("m-1", base.dir, relay, Fleet(relay, scope), appScope = scope)
         try {
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = false) {
                     val nav = rememberNavController()
                     AppNoticeHost(nav, remember { emptyFlow<String>() }) {
                         ClaudercNavHost(nav, startDestination = HomeRoute) {
-                            composable<HomeRoute> { GitTabContent(vm, relay, "m-1", nav) }
+                            composable<HomeRoute> { GitTabContent(vm, relay, "m-1") }
                         }
                     }
                 }
@@ -443,10 +396,10 @@ class GitScreenTest {
         try {
             vm.setTab(GitTab.Status)
             compose.setContent {
-                ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+                ClaudercTheme(darkTheme = false) {
                     val state by vm.state.collectAsState()
                     GitScreen(state, GitActions(
-                        onOpenDiffAt = { path, staged, rect -> target = InkDiffTarget(dir, path, null, staged, rect, false) },
+                        onOpenDiff = { path, staged, rect -> target = InkDiffTarget(dir, path, null, staged, rect, false) },
                         onDismissFailure = vm::dismissFailure, onDismissConfirm = vm::dismissConfirm,
                     ))
                     target?.let {
@@ -527,9 +480,9 @@ class GitScreenTest {
                 CommitFile("design/ui-mockup/preview.png", binary = true),
             ),
         )
-        compose.setContent { ClaudercTheme(darkTheme = false) { CommitScreen("7c2e0d4aa", Loadable(show), onBack = {}, onOpenFile = { opened += it.path }) } }
+        compose.setContent { ClaudercTheme(darkTheme = false) { CommitMorphPanel("", "7c2e0d4aa", canGoBack = false, Loadable(show), anchor = null, onBackParent = {}, onClose = {}, onOpenParent = {}, onOpenFileAt = { f, _ -> opened += f.path }) } }
         compose.onNodeWithText("定义协议信封").assertIsDisplayed()
-        compose.onNodeWithText("2 个文件").assertIsDisplayed()
+        compose.onNodeWithText("2 个改动文件").assertIsDisplayed()
         compose.onAllNodesWithText("+112").assertCountEquals(2)
         compose.onAllNodesWithText("−3").assertCountEquals(2)
         compose.onNodeWithText("二进制文件已更改").assertIsDisplayed()
@@ -543,7 +496,7 @@ class GitScreenTest {
         val patch = "@@ -0,0 +1,1284 @@\n" + (1..1284).joinToString("\n") { "+line $it" }
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                DiffScreen("internal/protocol/testdata/chat_items.json", "7c2e0d4", Loadable(GitDiffResponse("chat_items.json", patch = patch, collapsed = true)), onBack = {})
+                DiffMorphPanel("internal/protocol/testdata/chat_items.json", "7c2e0d4", Loadable(GitDiffResponse("chat_items.json", patch = patch, collapsed = true)), anchor = null, onClose = {})
             }
         }
         compose.onNodeWithText("1,284 行差异，已折叠").assertIsDisplayed()
@@ -556,7 +509,7 @@ class GitScreenTest {
         val patch = "@@ -1,2 +1,2 @@\n import (\n-\t\"testing\"\n+\t\"errors\"\n"
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                DiffScreen("internal/protocol/envelope_test.go", "7c2e0d4", Loadable(GitDiffResponse("envelope_test.go", patch = patch)), onBack = {})
+                DiffMorphPanel("internal/protocol/envelope_test.go", "7c2e0d4", Loadable(GitDiffResponse("envelope_test.go", patch = patch)), anchor = null, onClose = {})
             }
         }
         compose.onNodeWithText("    \"testing\"").assertIsDisplayed()
@@ -567,7 +520,7 @@ class GitScreenTest {
     @Test fun binaryDiffShowsAHintOnly() {
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                DiffScreen("preview.png", "7c2e0d4", Loadable(GitDiffResponse("preview.png", binary = true)), onBack = {})
+                DiffMorphPanel("preview.png", "7c2e0d4", Loadable(GitDiffResponse("preview.png", binary = true)), anchor = null, onClose = {})
             }
         }
         compose.onNodeWithText("二进制文件已更改，不显示内容").assertIsDisplayed()
@@ -580,12 +533,12 @@ class GitScreenTest {
         val add = blocks.filterIsInstance<DiffBlock.Group>().first { it.kind == DiffKind.Add }
         assertTrue("adjacent Del joins Add", del.joinNext && !del.joinPrev)
         assertTrue("adjacent Add joins Del", add.joinPrev && !add.joinNext)
-        assertEquals(InkDarkColors.delFg, diffLineColor(DiffKind.Del, InkDarkColors))
-        assertEquals(InkDarkColors.addFg, diffLineColor(DiffKind.Add, InkDarkColors))
+        assertEquals(DarkColors.delFg, diffLineColor(DiffKind.Del, DarkColors))
+        assertEquals(DarkColors.addFg, diffLineColor(DiffKind.Add, DarkColors))
 
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
-                DiffScreen("envelope.go", "7c2e0d4", Loadable(GitDiffResponse("envelope.go", patch = patch)), onBack = {})
+            ClaudercTheme(darkTheme = true) {
+                DiffMorphPanel("envelope.go", "7c2e0d4", Loadable(GitDiffResponse("envelope.go", patch = patch)), anchor = null, onClose = {})
             }
         }
         compose.onNodeWithTag("diffHeader").assertIsDisplayed()
@@ -596,17 +549,6 @@ class GitScreenTest {
         compose.onNodeWithTag("diffAddGroup").assertIsDisplayed()
     }
 
-    @Test fun plateGitShowsPendingStampSeal() {
-        var jumped = 0
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                GitScreen(base, GitActions(), pendingCount = 2, onOpenPending = { jumped++ })
-            }
-        }
-        compose.onNodeWithTag("pendingJumpBadge").assertIsDisplayed().performClick()
-        assertEquals(1, jumped)
-    }
-
     @Test fun inkGitShowsFloatingTopBarBrushTabsAndMachineDirSwitcher() {
         var drawerOpened = 0
         val pickedDirs = mutableListOf<String>()
@@ -615,13 +557,13 @@ class GitScreenTest {
         val m1 = clauderc.app.testing.machine("m-1", "工作室 Mac mini")
         val m2 = clauderc.app.testing.machine("m-2", "家里的 iMac")
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 GitScreen(
                     base,
                     GitActions(
                         onTab = { tabs += it },
                         onPickDir = { pickedDirs += it },
-                        onOpenCommitAt = { hash, _ -> openedCommits += hash },
+                        onOpenCommit = { hash, _ -> openedCommits += hash },
                     ),
                     onOpenDrawer = { drawerOpened++ },
                     machines = listOf(m1, m2),
@@ -635,6 +577,7 @@ class GitScreenTest {
         compose.onNodeWithTag("inkBrushTabs").assertIsDisplayed()
         compose.onNodeWithText("3").assertIsDisplayed()
         compose.onNodeWithTag("brushTab:1").performClick()
+        compose.waitForIdle()
         assertEquals(listOf(GitTab.Status), tabs)
 
         // Center pill opens recent directory morph panel (without machine switcher).
@@ -664,7 +607,7 @@ class GitScreenTest {
         val patch = "@@ -1,2 +1,2 @@\n-old\n+new\n"
         var showDiff by androidx.compose.runtime.mutableStateOf(false)
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 if (!showDiff) {
                     CommitMorphPanel(
                         dir = "/Users/me/github/clauderc-app",
@@ -707,82 +650,6 @@ class GitScreenTest {
         assertEquals(1, stageToggled)
     }
 
-    @Test fun plateGitShowsHeaderTabs2BranchPillAndOpensSlipPanel() {
-        val tabs = mutableListOf<GitTab>()
-        val pickedDirs = mutableListOf<String>()
-        var refreshed = 0
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Plate) {
-                GitScreen(
-                    base.copy(dirs = listOf("/Users/me/github/clauderc-app", "/Users/me/github/api")),
-                    GitActions(
-                        onRefresh = { refreshed++ },
-                        onTab = { tabs += it },
-                        onPickDir = { pickedDirs += it },
-                    ),
-                    pendingCount = 2,
-                )
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("plateGitHeader").assertIsDisplayed()
-        compose.onNodeWithTag("plateTabs2").assertIsDisplayed()
-        compose.onNodeWithTag("plateBranchPill").assertIsDisplayed()
-        compose.onNodeWithContentDescription("刷新").performClick()
-        assertEquals(1, refreshed)
-        compose.onNodeWithText("改动").performClick()
-        assertEquals(listOf(GitTab.Status), tabs)
-        compose.onNodeWithTag("plateGitWhere").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("plateSlip").assertIsDisplayed()
-        compose.onNodeWithText("api").performClick()
-        assertEquals(listOf("/Users/me/github/api"), pickedDirs)
-    }
-
-    @Test fun clearGitShowsSegLensAndOpensDropPanel() {
-        val pickedDirs = mutableListOf<String>()
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Clear) {
-                GitScreen(
-                    base.copy(dirs = listOf("/Users/me/github/clauderc-app", "/Users/me/github/api")),
-                    GitActions(onPickDir = { pickedDirs += it }),
-                )
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("clearGitHeader").assertIsDisplayed()
-        compose.onNodeWithTag("clearSegLens").assertIsDisplayed()
-        compose.onNodeWithTag("clearGitWhere").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("clearDrop").assertIsDisplayed()
-        compose.onNodeWithText("api").performClick()
-        assertEquals(listOf("/Users/me/github/api"), pickedDirs)
-    }
-
-    @Test fun tileGitShowsGroupedHeaderPendingCookieAndOpensBottomSheet() {
-        val pickedDirs = mutableListOf<String>()
-        var jumped = 0
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Tile) {
-                GitScreen(
-                    base.copy(dirs = listOf("/Users/me/github/clauderc-app", "/Users/me/github/api")),
-                    GitActions(onPickDir = { pickedDirs += it }),
-                    pendingCount = 3,
-                    onOpenPending = { jumped++ },
-                )
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("tileGitHeader").assertIsDisplayed()
-        compose.onNodeWithTag("pendingJumpBadge").assertIsDisplayed().performClick()
-        assertEquals(1, jumped)
-        compose.onNodeWithTag("tileGitWhere").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("tileSheet").assertIsDisplayed()
-        compose.onNodeWithText("api").performClick()
-        assertEquals(listOf("/Users/me/github/api"), pickedDirs)
-    }
-
     @Test fun inkCommitAndDiffMorphPanelsExpandSmoothlyFromLoadingAndAcrossParentSwitch() {
         val show1 = GitShowResponse(
             hash = "7c2e0d4aa",
@@ -805,7 +672,7 @@ class GitScreenTest {
         var canBack by mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 CommitMorphPanel(
                     dir = "/Users/me/github/clauderc-app",
                     hash = hash,
@@ -847,14 +714,50 @@ class GitScreenTest {
         compose.onNodeWithText("初始提交").assertIsDisplayed()
     }
 
-    @Test fun commitCapsuleBarShowsHintWhenNothingStagedAndOpensModalWithDraftAcrossAllStyles() {
+    @Test fun stagingAllRightAfterTheSwitchTakesInFilesThatJustArrived() {
+        val asked = mutableListOf<GitOp>()
+        fun files(vararg names: String) = status.copy(staged = emptyList(), unstaged = names.map { FileStatus(it, change = FileChange.Modified) })
+        var state by mutableStateOf(GitUiState(dir = "/x/app", status = files("A.kt")))
+        compose.setContent {
+            ClaudercTheme(darkTheme = false) { GitScreen(state, GitActions(onTab = { state = state.copy(tab = it) }, onRequest = { op, _ -> asked += op })) }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("brushTab:1").performClick()
+        compose.mainClock.advanceTimeBy(140)
+        state = state.copy(status = files("A.kt", "B.kt"))
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithText("全部暂存").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf("A.kt", "B.kt"), asked.filterIsInstance<GitOp.StageAll>().single().paths)
+    }
+
+    @Test fun theLastFileStaysClearOfTheCommitBarAboveTheSystemButtons() {
+        lateinit var view: android.view.View
+        val files = (1..30).map { FileStatus("src/File$it.kt", change = FileChange.Modified) }
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            ClaudercTheme(darkTheme = false) { GitScreen(GitUiState(dir = "/x/app", tab = GitTab.Status, status = status.copy(unstaged = files)), GitActions()) }
+        }
+        compose.runOnIdle {
+            val bars = WindowInsetsCompat.Type.navigationBars()
+            val inset = Insets.of(0, 0, 0, with(compose.density) { 48.dp.roundToPx() })
+            ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder().setInsets(bars, inset).setVisible(bars, true).build())
+        }
+        compose.onNodeWithTag("changes").performScrollToNode(hasText("File30.kt"))
+        compose.onNodeWithTag("changes").performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        val file = compose.onNodeWithText("File30.kt").getUnclippedBoundsInRoot()
+        val bar = compose.onNodeWithTag("gitCommitBar").getUnclippedBoundsInRoot()
+        assertTrue("${file.bottom} under ${bar.top}", file.bottom <= bar.top)
+    }
+
+    @Test fun commitCapsuleBarShowsHintWhenNothingStagedAndOpensModalWithDraft() {
         // 0 staged -> tapping commit bar shows guidance snackbar without opening modal.
         val noStaged = status.copy(staged = emptyList())
-        var curStyle by mutableStateOf(UiStyle.Ink)
         var uiState by mutableStateOf(base.copy(tab = GitTab.Status, status = noStaged))
         val ops = mutableListOf<GitOp>()
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = curStyle) {
+            ClaudercTheme(darkTheme = false) {
                 GitScreen(
                     uiState,
                     GitActions(
@@ -874,30 +777,18 @@ class GitScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("gitCommitBar").assertDoesNotExist()
 
-        // With staged files: opens style-specific overlay for all 4 styles, keeps draft on cancel, and submits when non-blank.
+        // With staged files: opens the commit panel, keeps draft on cancel, and submits when non-blank.
         uiState = base.copy(tab = GitTab.Status)
         compose.waitForIdle()
-        val expectedTagByStyle = listOf(
-            UiStyle.Ink to "morphPanel",
-            UiStyle.Plate to "plateSlip",
-            UiStyle.Clear to "clearDrop",
-            UiStyle.Tile to "tileSheet",
-        )
-        expectedTagByStyle.forEach { (style, overlayTag) ->
-            curStyle = style
-            compose.waitForIdle()
-            compose.onNodeWithTag("gitCommitBar").assertIsDisplayed().performClick()
-            compose.waitForIdle()
-            compose.onNodeWithTag(overlayTag).assertIsDisplayed()
-            compose.onNodeWithText("提交改动").assertIsDisplayed()
-            compose.onNodeWithTag("commitSubmitButton").assertIsNotEnabled()
-            compose.onNodeWithText("取消").performClick()
-            compose.waitForIdle()
-        }
+        compose.onNodeWithTag("gitCommitBar").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("morphPanel").assertIsDisplayed()
+        compose.onNodeWithText("提交改动").assertIsDisplayed()
+        compose.onNodeWithTag("commitSubmitButton").assertIsNotEnabled()
+        compose.onNodeWithText("取消").performClick()
+        compose.waitForIdle()
 
         // Draft persists after cancel and displays in the compact bottom capsule; submitting dispatches GitOp.Commit.
-        curStyle = UiStyle.Ink
-        compose.waitForIdle()
         compose.onNodeWithTag("gitCommitBar").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("commitMessageInput").performTextInput("对齐改动页与提交底栏")
@@ -918,9 +809,9 @@ class GitScreenTest {
         val bigGroupPatch = "@@ -0,0 +1,5000 @@\n" + (1..5000).joinToString("\n") { "+row $it" }
         var mode by mutableStateOf(0)
         compose.setContent {
-            ClaudercTheme(darkTheme = false, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = false) {
                 when (mode) {
-                    0 -> DiffScreen("reports/icon-redesign/index.html", "未暂存", Loadable(GitDiffResponse("index.html", patch = longLinePatch)), onBack = {})
+                    0 -> DiffMorphPanel("reports/icon-redesign/index.html", "未暂存", Loadable(GitDiffResponse("index.html", patch = longLinePatch)), anchor = null, onClose = {})
                     1 -> DiffMorphPanel(
                         path = "reports/icon-redesign/index.html",
                         subtitle = "未暂存",
@@ -930,7 +821,7 @@ class GitScreenTest {
                         onToggleStage = {},
                         onClose = {},
                     )
-                    else -> DiffScreen("big.txt", "未暂存", Loadable(GitDiffResponse("big.txt", patch = bigGroupPatch, collapsed = true)), onBack = {})
+                    else -> DiffMorphPanel("big.txt", "未暂存", Loadable(GitDiffResponse("big.txt", patch = bigGroupPatch, collapsed = true)), anchor = null, onClose = {})
                 }
             }
         }

@@ -1,5 +1,14 @@
 package clauderc.app.ui
 
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.buildJsonObject
+import clauderc.app.testing.session
+import clauderc.app.protocol.SessionState
+import clauderc.app.protocol.PendingKind
+import clauderc.app.protocol.Pending
+import clauderc.app.chat.ChatUiState
+import clauderc.app.chat.ChatScreen
+import clauderc.app.chat.ChatActions
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +32,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import clauderc.app.data.UiStyle
 import clauderc.app.machines.InkHubSheet
 import clauderc.app.sessions.SlidingColumn
 import clauderc.app.testing.machine
@@ -55,7 +63,7 @@ class InkStillTest {
         var order by mutableStateOf(listOf("a", "b"))
         var waiting by mutableIntStateOf(0)
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 Box(Modifier.fillMaxSize()) {
                     SlidingColumn(order) { order.forEach { id -> key(id) { Box(Modifier.layoutId(id).fillMaxWidth().height(60.dp).testTag(id)) } } }
                     InkOrb(waiting) {}
@@ -79,10 +87,37 @@ class InkStillTest {
         compose.onNodeWithText("2", useUnmergedTree = true).assertDoesNotExist()
     }
 
+    /** The guard against a tap meant for what was there before is no animation: it lasts all the same. */
+    @Test fun aNewRequestIsNotAnsweredByATapMeantForTheSendButton() {
+        var pending by mutableStateOf<Pending?>(null)
+        val allowed = mutableListOf<String>()
+        compose.setContent {
+            ClaudercTheme(darkTheme = true) {
+                ChatScreen(
+                    ChatUiState(session = session("a", "甲", SessionState.Working, "default"), loading = false, pending = pending),
+                    ChatActions(onAllow = { allowed += it }),
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        for (id in listOf("t-1", "t-2")) {
+            pending = Pending(id, PendingKind.PERMISSION, "Bash", buildJsonObject { put("command", "go test $id") })
+            frames(6)
+            compose.onNodeWithText("允许").performClick()
+            frames(1)
+            assertFalse("$id was allowed after 100ms", id in allowed)
+            compose.mainClock.advanceTimeBy(300)
+            compose.onNodeWithText("允许").performClick()
+            frames(1)
+            assertEquals(id, allowed.last())
+        }
+    }
+
     @Test fun aPanelIsGoneAtOnce() {
         var open by mutableStateOf(true)
         compose.setContent {
-            ClaudercTheme(darkTheme = true, style = UiStyle.Ink) {
+            ClaudercTheme(darkTheme = true) {
                 if (open) InkHubSheet(emptyList(), listOf(machine("m-1", "工作室 Mac mini"), machine("m-2", "MacBook Pro")), "m-1", { open = false }, {}, {}, {})
             }
         }

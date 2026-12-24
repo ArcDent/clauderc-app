@@ -74,8 +74,13 @@ func deleteAsset(id string) ghCall {
 	return call("api", "-X", "DELETE", releases+"/assets/"+id)
 }
 
-func publish(prerelease string) ghCall {
-	return call("api", "-X", "PATCH", releases+"/42", "-F", "draft=false", "-F", "prerelease="+prerelease)
+// others lists the published releases, to see whether a higher one is the latest.
+func others(releases ...string) ghCall {
+	return list("[[" + strings.Join(append(releases, `{"id":42,"tag_name":"v1.4.0","draft":true,"prerelease":false}`), ",") + "]]")
+}
+
+func publish(prerelease string, latest ...string) ghCall {
+	return call(append([]string{"api", "-X", "PATCH", releases + "/42", "-F", "draft=false", "-F", "prerelease=" + prerelease}, latest...)...)
 }
 
 func assetList(names ...string) string {
@@ -101,7 +106,7 @@ func TestFirstRelease(t *testing.T) {
 		stillDraft(tag), assets(assetList("SHA256SUMS", agent, "clauderc.apk")), upload("compose.yaml"),
 		stillDraft(tag), assets(assetList("SHA256SUMS", agent, "clauderc.apk", "compose.yaml")), upload(relay),
 		assets(assetList(agent, relay, "clauderc.apk", "compose.yaml", "SHA256SUMS")),
-		stillDraft(tag), publish("false"),
+		others(), stillDraft(tag), publish("false", "-f", "make_latest=true"),
 	)
 }
 
@@ -122,7 +127,7 @@ func TestInterruptedUploadResumesDraft(t *testing.T) {
 		stillDraft(tag), assets(`[[{"id":7,"name":"agent-linux-amd64","state":"uploaded"}]]`), deleteAsset("7"), upload(agent),
 		stillDraft(tag), assets(assetList(agent)), upload(relay),
 		assets(assetList(agent, relay)),
-		stillDraft(tag), publish("false"),
+		others(), stillDraft(tag), publish("false", "-f", "make_latest=true"),
 	)
 }
 
@@ -132,7 +137,7 @@ func TestDraftOverwriteRereadsAssetIDs(t *testing.T) {
 		view(tag, draft),
 		stillDraft(tag), assets(`[[{"id":7,"name":"agent-linux-amd64"},{"id":8,"name":"relay-linux-amd64"}]]`), deleteAsset("7"), upload(agent),
 		stillDraft(tag), assets(`[[{"id":8,"name":"renamed-relay"},{"id":9,"name":"agent-linux-amd64"}]]`), upload(relay),
-		assets(assetList(agent, relay, "renamed-relay")), stillDraft(tag), publish("false"),
+		assets(assetList(agent, relay, "renamed-relay")), others(), stillDraft(tag), publish("false", "-f", "make_latest=true"),
 	)
 }
 
@@ -161,7 +166,7 @@ func TestRetaggedDraftDoesNotPublishAnotherDraft(t *testing.T) {
 		view(tag, draft),
 		stillDraft(tag), assets(assetList()), upload(agent),
 		stillDraft(tag), assets(assetList(agent)), upload(relay),
-		assets(assetList(agent, relay)), stillDraft("v1.4.1"),
+		assets(assetList(agent, relay)), others(), stillDraft("v1.4.1"),
 	)
 }
 
@@ -172,7 +177,7 @@ func TestWebDraftKeepsNotes(t *testing.T) {
 		list(`[[{"id":99,"tag_name":"v1.3.8","draft":false}],[{"id":42,"tag_name":"v1.4.0","draft":true,"name":"自写标题","body":"自写说明"}]]`),
 		stillDraft(tag), assets(`[[{"id":8,"name":"custom.txt"}]]`), upload(agent),
 		assets(`[[{"name":"custom.txt"}],[{"name":"agent-linux-amd64","digest":"`+digest+`"}]]`),
-		stillDraft(tag), publish("false"),
+		others(), stillDraft(tag), publish("false", "-f", "make_latest=true"),
 	)
 }
 
@@ -185,6 +190,34 @@ func TestWebDraftBecomesPrerelease(t *testing.T) {
 		assets(assetList(agent)),
 		stillDraft(beta), publish("true"),
 	)
+}
+
+// A tag run again after newer releases must not take the latest mark from them.
+func TestOnlyTheHighestReleaseBecomesLatest(t *testing.T) {
+	release := func(tag string, draft, prerelease bool) string {
+		return fmt.Sprintf(`{"id":7,"tag_name":%q,"draft":%t,"prerelease":%t}`, tag, draft, prerelease)
+	}
+	for _, tc := range []struct {
+		name, latest string
+		others       []string
+	}{
+		{"older ones only", "true", []string{release("v1.3.10", false, false), release("v0.9.0", false, false)}},
+		{"higher patch", "false", []string{release("v1.4.10", false, false)}},
+		{"higher major", "false", []string{release("v1.3.9", false, false), release("v10.0.0", false, false)}},
+		{"higher ones not released", "true", []string{release("v1.5.0-beta.1", false, true), release("v1.5.0", true, false)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runPublish(t, attachmentDir(t, agent), tag, "false", "",
+				view(tag, draft), stillDraft(tag), assets(assetList()), upload(agent), assets(assetList(agent)),
+				others(tc.others...), stillDraft(tag), publish("false", "-f", "make_latest="+tc.latest),
+			)
+		})
+	}
+	t.Run("unknown", func(t *testing.T) {
+		runPublish(t, attachmentDir(t, agent), tag, "false", "无法列出 owner/repo 的 Release",
+			view(tag, draft), stillDraft(tag), assets(assetList()), upload(agent), assets(assetList(agent)), list(""),
+		)
+	})
 }
 
 func TestDraftVerificationFailureDoesNotPublish(t *testing.T) {
