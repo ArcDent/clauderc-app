@@ -34,17 +34,17 @@
       <h3>对话与待确认</h3>
       <ul>
         <li>实时看记录、发文字和图片，批准权限请求并回答单题或多题提问</li>
-        <li>完整渲染 Markdown、表格、排版公式，点链接打开或复制，代码块一键复制，长按气泡选字</li>
+        <li>渲染 Markdown、表格和排版公式，点链接可打开或复制，代码块点一下就能复制，长按气泡选字</li>
         <li>左滑自己发过的消息可回溯到它之前，与电脑端 <code>/rewind</code> 一致，支持只回对话、只回代码或都回</li>
-        <li>Claude Code 建了任务清单时输入框上方显示进度条，点开看全部（设了 <code>CLAUDE_CODE_TASK_LIST_ID</code>、多代理团队及 <code>TodoWrite</code> 会话不显示）</li>
+        <li>Claude Code 建了任务清单时，输入框上方会显示进度条，点开看全部。设了 <code>CLAUDE_CODE_TASK_LIST_ID</code>、多代理团队及 <code>TodoWrite</code> 的会话不显示</li>
       </ul>
     </td>
     <td width="50%" valign="top">
       <h3>会话与多机管理</h3>
       <ul>
-        <li>底栏为「会话 / git / 设置」，页内随时切换多台目标机，跨机待确认一步直达</li>
-        <li>可以打开「等你时通知」：锁屏时有会话等你就弹系统通知，点开直接进那个会话</li>
-        <li>按启动档位（接口地址）与工作目录双层分组，支持活跃筛选、分支标记与折叠</li>
+        <li>底栏有「会话 / git / 设置」三页，页内可以切换多台目标机，别的目标机有会话待确认时也能直接跳过去</li>
+        <li>打开「等你时通知」后，锁屏时有会话等你就弹系统通知，点开直接进那个会话</li>
+        <li>先按接口地址分成不同启动档位，再按工作目录分组，可以只看活跃会话、显示分支并折叠分组</li>
         <li>新建会话可沿用已有档位、使用账户登录或自填接口地址与 API key，各档模型均可修改</li>
         <li>支持停止、移出、Fork 当前会话，或照当前会话在新的 worktree 中开启独立分支会话</li>
       </ul>
@@ -52,10 +52,10 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>子代理、终端与额度</h3>
+      <h3>子代理、终端与用量</h3>
       <ul>
-        <li>查看每个后台子代理正在做什么与执行详情，随时切入实时终端视图直接按键</li>
-        <li>展示 Claude 账号的 5 小时额度、每周额度与每个会话的上下文占用</li>
+        <li>查看每个后台子代理正在做什么，也能看执行详情，随时切进实时终端视图直接按键</li>
+        <li>展示 Claude 账号的 5 小时和每周用量，以及每个会话的上下文占用</li>
         <li>撞到限额时显示重置倒计时，支持设置到点自动发一句话继续会话</li>
       </ul>
     </td>
@@ -64,7 +64,7 @@
       <ul>
         <li>浏览多分支提交时间线，查看提交详情与文件差异，支持沿父提交逐层回看</li>
         <li>在工作区按已暂存 / 未暂存管理改动，直接暂存、取消暂存与填写说明提交</li>
-        <li>一键切换本地或远端分支、拉取与推送，目录选择器快速切换目标机上的最近目录</li>
+        <li>切换本地或远端分支、拉取和推送，也能在目录选择器里切到目标机上最近用过的目录</li>
       </ul>
     </td>
   </tr>
@@ -125,7 +125,7 @@ scripts/deploy-relay.sh <ssh 主机> wss://relay.example.com
 | `.env` 的 `PUBLIC_URL` | 必填 | 手机和目标机使用的 `wss://` 地址 |
 | `.env` 的 `RELAY_BIND` | `127.0.0.1:8787` | 服务在宿主机上监听的地址 |
 | `.env` 的 `RELAY_IMAGE` | `ghcr.io/arcdent/clauderc-relay:latest` | 要运行的镜像，可以换成镜像站的地址，或固定版本如 `ghcr.io/arcdent/clauderc-relay:1.2.3` |
-| `.env` 的 `TRUSTED_PROXIES` | `172.30.87.1/32` | 信任哪些地址发来的 `X-Forwarded-For`，多个网段用逗号或空格分开，单个地址写成 `/32`。默认是 Compose 网络的网关，宿主机上的反向代理从这个地址连进容器；设为空就不信任任何代理 |
+| `.env` 的 `TRUSTED_PROXIES` | `172.30.87.1/32` | 信任哪些地址发来的 `X-Forwarded-For`，多个网段用逗号或空格分开，单个地址写成 `/32`。默认是 Compose 网络的网关，宿主机上的反向代理从这个地址连进容器。设为空就不信任任何代理 |
 | 本机环境变量 `SSH` | `ssh` | 部署脚本用的 ssh 命令，可以带参数，如 `SSH="ssh -p 2222"` |
 | 本机环境变量 `REMOTE_DIR` | `/opt/clauderc-relay` | 部署脚本在服务器上用的目录 |
 | 本机环境变量 `RELAY_IMAGE` | 不设置 | 设置后部署脚本把它写进服务器的 `.env` |
@@ -179,7 +179,7 @@ clauderc --version
 
 npm 只装本机系统和架构对应的程序包，支持 macOS、Linux 的 x64 和 arm64。不用 npm 时，用 Releases 里的 `agent-<系统>-<架构>`，把下面命令里的 `clauderc` 换成它的文件名即可。
 
-下面这条对应 Compose 部署在 `/opt/clauderc-relay`，用 `docker run` 部署时，把引号里的命令换成 `docker exec clauderc-relay cat /data/enroll.key`：
+先把服务器上的注册密钥拉到本机。下面这条对应 Compose 部署在 `/opt/clauderc-relay`，用 `docker run` 部署时，把引号里的命令换成 `docker exec clauderc-relay cat /data/enroll.key`：
 
 ```sh
 mkdir -p ~/.config/clauderc && (umask 077; ssh <ssh 主机> 'cd /opt/clauderc-relay && docker compose exec -T relay cat /data/enroll.key' > ~/.config/clauderc/enroll.key)
@@ -284,7 +284,7 @@ clauderc revoke <id>     # 吊销一台手机，它的连接会立即断开
 
 - `machine-id` 是这台目标机的标识，首次运行时生成。把配置拷到别的电脑时不要带上它，否则后运行的那台会被中转服务器拒绝
 - `profiles.json` 记着见过的启动档位和每个档位最近一次的启动参数，会话全部移出后分组仍然显示，手机选档位新建时也从这里取接口和模型，权限 600
-- `forks.json` 记着目标机替账户登录的会话 fork 出的副本各自的来源，会话页靠它把副本挂在来源下面
+- `forks.json` 记着目标机替账户登录的会话 Fork 出的新会话分别来自哪一条，会话页靠它把新会话挂在原会话下面
 - `launch/` 放新建会话用的文件
   - 账户登录用的设置副本和自定义接口的 API key，权限 600
   - `launch/user-skills/` 里只有一个指向 `~/.claude/skills` 的软链，账户登录的会话靠它用上个人技能
