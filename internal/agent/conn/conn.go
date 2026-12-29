@@ -49,12 +49,13 @@ type Options struct {
 	// with a path prefix.
 	RelayURL  string
 	EnrollKey string
-	// MachineID, Name, AgentVersion and ClaudeVersion identify this
+	// MachineID, Name, AgentVersion, ClaudeVersion and OS identify this
 	// machine to the relay.
 	MachineID     string
 	Name          string
 	AgentVersion  string
 	ClaudeVersion string
+	OS            string
 
 	// MinBackoff and MaxBackoff default to DefaultMinBackoff and
 	// DefaultMaxBackoff.
@@ -129,6 +130,9 @@ func agentURL(relay string, opts Options) (string, error) {
 	q.Set(protocol.AgentParamName, opts.Name)
 	q.Set(protocol.AgentParamAgentVersion, opts.AgentVersion)
 	q.Set(protocol.AgentParamClaudeVersion, opts.ClaudeVersion)
+	if opts.OS != "" {
+		q.Set(protocol.AgentParamOS, opts.OS)
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

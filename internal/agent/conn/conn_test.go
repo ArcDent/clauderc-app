@@ -39,6 +39,7 @@ type testRelay struct {
 	mu    sync.Mutex
 	dials []time.Time
 	conns []net.Conn
+	hasOS bool
 }
 
 // Accept records each TCP connection so a test can cut them all.
@@ -89,6 +90,7 @@ func startRelayWithHeartbeat(t *testing.T, interval time.Duration) *testRelay {
 		if req.URL.Path == protocol.PathAgentWS {
 			r.mu.Lock()
 			r.dials = append(r.dials, time.Now())
+			r.hasOS = req.URL.Query().Has("os")
 			r.mu.Unlock()
 		}
 		r.srv.ServeHTTP(w, req)
@@ -271,6 +273,24 @@ func TestNewRefusesPlainURLs(t *testing.T) {
 		if _, err := conn.New(conn.Options{RelayURL: u, MachineID: "m-1"}); err == nil {
 			t.Errorf("New accepted %q", u)
 		}
+	}
+}
+
+func TestAgentOSQuery(t *testing.T) {
+	for _, want := range []string{"debian", ""} {
+		t.Run("os="+want, func(t *testing.T) {
+			r := startRelay(t)
+			runConn(t, r, func(o *conn.Options) { o.OS = want })
+			eventually(t, "machine online", func() bool { return r.online("m-1") })
+			if got := r.srv.Machines()[0].OS; got != want {
+				t.Errorf("machine OS = %q, want %q", got, want)
+			}
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.hasOS != (want != "") {
+				t.Errorf("/ws/agent has os parameter = %t for OS %q", r.hasOS, want)
+			}
+		})
 	}
 }
 

@@ -211,6 +211,12 @@ func TestPhoneDrivesAgentThroughRelay(t *testing.T) {
 		var machines protocol.MachinesListResponse
 		decode(t, p.call(protocol.MethodMachinesList, protocol.Empty{}), &machines)
 		if len(machines.Machines) == 1 && machines.Machines[0].Online && machines.Machines[0].Name == "e2e 目标机" {
+			switch runtime.GOOS {
+			case "darwin", "windows", "linux":
+				if machines.Machines[0].OS == "" {
+					t.Fatalf("machines.list returned an empty OS on %s", runtime.GOOS)
+				}
+			}
 			break
 		}
 		if time.Now().After(deadline) {

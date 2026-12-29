@@ -77,6 +77,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		Name:          q.Get(protocol.AgentParamName),
 		AgentVersion:  q.Get(protocol.AgentParamAgentVersion),
 		ClaudeVersion: q.Get(protocol.AgentParamClaudeVersion),
+		OS:            q.Get(protocol.AgentParamOS),
 	}
 	if m.ID == "" {
 		writeError(w, http.StatusBadRequest, protocol.CodeInvalidParams, "缺少目标机 id")

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.semantics.selected
 import clauderc.app.protocol.UsageWindow
 import clauderc.app.ui.components.LocalMorphLeave
@@ -33,6 +34,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import clauderc.app.net.ConnectionState
@@ -66,7 +69,9 @@ import kotlin.math.roundToInt
 import clauderc.app.ui.needsYou
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.MonoFamily
+import clauderc.app.ui.theme.OsIcons
 import clauderc.app.ui.theme.Symbols
+import clauderc.app.ui.theme.resolveMachineOs
 
 /** Bottom space so the last row clears the floating nav bar (.screen.has-nav .content). */
 val NavClearance @Composable get() = 92.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -200,31 +205,73 @@ private fun WaitingRow(entry: PendingEntry, onClick: () -> Unit) {
     }
 }
 
-/** One machine: its name, whether it is online, and a tick on the current one (demo.html .mc). */
+/** One machine: its OS, name, online status and a tick on the current one (demo.html .mc). */
 @Composable
 private fun MachineRow(m: Machine, current: Boolean, onClick: () -> Unit) {
     val c = Clauderc.colors
+    val nameColor = if (m.online) c.fg else c.fg2
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .listRowPress(PressRow.Panel, onClick = onClick)
-            .padding(horizontal = 20.dp)
+            .padding(start = 18.dp, end = 20.dp, top = 6.dp, bottom = 6.dp)
             .semantics { selected = current }
             .testTag("machineRow:${m.id}"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            m.name,
-            Modifier.weight(1f),
-            fontSize = 16.sp,
-            fontWeight = if (m.online) FontWeight.Medium else FontWeight.Normal,
-            color = if (m.online) c.fg else c.fg2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(if (m.online) "在线" else "离线 · ${TimeText.clock(m.lastSeenAt)}", fontSize = 14.sp, color = c.fg2, maxLines = 1)
+        Box(Modifier.size(34.dp).testTag("machineOs:${m.id}"), contentAlignment = Alignment.Center) {
+            Icon(OsIcons.forOs(resolveMachineOs(m.os)), contentDescription = null, tint = nameColor, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        // Keep name and status on one row when room allows; on narrow screens or large fonts where a long
+        // offline timestamp would squeeze the machine name unreadable, drop the status onto a second line.
+        Layout(
+            modifier = Modifier.weight(1f),
+            content = {
+                Text(
+                    m.name,
+                    fontSize = 16.sp,
+                    fontWeight = if (m.online) FontWeight.Medium else FontWeight.Normal,
+                    color = nameColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (m.online) "在线" else "离线 · ${TimeText.clock(m.lastSeenAt)}",
+                    fontSize = 14.sp,
+                    color = c.fg2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+        ) { measurables, constraints ->
+            val maxW = constraints.maxWidth
+            val hGap = 10.dp.roundToPx()
+            val vGap = 2.dp.roundToPx()
+            val statusMeasurable = measurables[1]
+            val nameMeasurable = measurables[0]
+            val status = statusMeasurable.measure(Constraints(maxWidth = maxW))
+            val nameNatural = nameMeasurable.maxIntrinsicWidth(Constraints.Infinity)
+            val minName = minOf(nameNatural, 72.dp.roundToPx())
+            val oneLineNameMax = (maxW - status.width - hGap).coerceAtLeast(0)
+            if (oneLineNameMax >= minName) {
+                val name = nameMeasurable.measure(Constraints(maxWidth = oneLineNameMax))
+                val height = maxOf(name.height, status.height)
+                layout(maxW, height) {
+                    name.placeRelative(0, (height - name.height) / 2)
+                    status.placeRelative(maxW - status.width, (height - status.height) / 2)
+                }
+            } else {
+                val name = nameMeasurable.measure(Constraints(maxWidth = maxW))
+                val height = name.height + vGap + status.height
+                layout(maxW, height) {
+                    name.placeRelative(0, 0)
+                    status.placeRelative(0, name.height + vGap)
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
         Box(Modifier.size(20.dp)) {
             if (current) Icon(Symbols.Check, contentDescription = "当前", tint = c.fg, modifier = Modifier.size(20.dp))
         }
