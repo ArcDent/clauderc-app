@@ -1,6 +1,7 @@
 package relay_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"clauderc/internal/protocol"
 	"clauderc/internal/relay"
+	"clauderc/internal/relay/store"
 )
 
 func listMachines(t *testing.T, p *wsClient) (protocol.Envelope, map[string]protocol.Machine) {
@@ -46,7 +48,7 @@ func TestMachinesListOnlineAndOffline(t *testing.T) {
 		m, _ := r.machine("m-gone")
 		return !m.Online
 	})
-	c, status := r.dial(t, agentQuery, enrollKey)
+	c, status := r.dial(t, agentQuery+"&os=macos", enrollKey)
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("status %d", status)
 	}
@@ -62,7 +64,7 @@ func TestMachinesListOnlineAndOffline(t *testing.T) {
 		t.Fatalf("machines = %+v, want m-gone and m-1", got)
 	}
 	m1 := got["m-1"]
-	if !m1.Online || m1.Name != "mac-mini" || m1.AgentVersion != "0.1.0" || m1.ClaudeVersion != "2.1.323" {
+	if !m1.Online || m1.Name != "mac-mini" || m1.AgentVersion != "0.1.0" || m1.ClaudeVersion != "2.1.323" || m1.OS != "macos" {
 		t.Fatalf("m-1 = %+v", m1)
 	}
 	g := got["m-gone"]
@@ -80,14 +82,14 @@ func TestMachineStatusBroadcast(t *testing.T) {
 		listMachines(t, p) // The upgrade alone does not confirm registration.
 	}
 
-	c, status := r.dial(t, agentQuery, enrollKey)
+	c, status := r.dial(t, agentQuery+"&os=macos", enrollKey)
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("status %d", status)
 	}
 	newClient(t, c)
 	for i, p := range phones {
 		m := statusEvent(t, p)
-		if m.ID != "m-1" || !m.Online || m.Name != "mac-mini" || m.ClaudeVersion != "2.1.323" {
+		if m.ID != "m-1" || !m.Online || m.Name != "mac-mini" || m.ClaudeVersion != "2.1.323" || m.OS != "macos" {
 			t.Fatalf("phone %d online event = %+v", i, m)
 		}
 	}
@@ -95,9 +97,32 @@ func TestMachineStatusBroadcast(t *testing.T) {
 	c.Close(websocket.StatusNormalClosure, "")
 	for i, p := range phones {
 		m := statusEvent(t, p)
-		if m.ID != "m-1" || m.Online || m.LastSeenAt.IsZero() {
+		if m.ID != "m-1" || m.Online || m.LastSeenAt.IsZero() || m.OS != "macos" {
 			t.Fatalf("phone %d offline event = %+v", i, m)
 		}
+	}
+	reopened, err := store.Open(r.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Machines(); len(got) != 1 || got[0].OS != "macos" {
+		t.Fatalf("machines after disconnect and reopen = %+v", got)
+	}
+}
+
+func TestLegacyAgentOmitsOS(t *testing.T) {
+	r := startRelay(t, nil)
+	r.pairDevice(t, "d-1", "tok-1")
+	p := r.phone(t, "tok-1")
+	listMachines(t, p)
+	r.agent(t, "m-old")
+	evt := p.next()
+	if evt.Method != protocol.EventMachineStatus || bytes.Contains(evt.Body, []byte(`"os"`)) {
+		t.Fatalf("want machine.status without os, got %+v", evt)
+	}
+	res, machines := listMachines(t, p)
+	if !machines["m-old"].Online || bytes.Contains(res.Body, []byte(`"os"`)) {
+		t.Fatalf("want machines.list without os, got %s", res.Body)
 	}
 }
 

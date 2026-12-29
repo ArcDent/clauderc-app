@@ -52,6 +52,7 @@ func Run(ctx context.Context, o Options) error {
 		Name:          cfg.Name,
 		AgentVersion:  o.Version,
 		ClaudeVersion: claudeVersion(ctx, cfg.ClaudePath),
+		OS:            detectOS(),
 		HTTPClient:    o.HTTPClient,
 		Logger:        log,
 	})

@@ -163,7 +163,7 @@ func (s *Server) Machines() []protocol.Machine {
 func machineInfo(m store.Machine, online bool, connID string) protocol.Machine {
 	return protocol.Machine{
 		ID: m.ID, Name: m.Name, Online: online, LastSeenAt: m.LastSeenAt,
-		AgentVersion: m.AgentVersion, ClaudeVersion: m.ClaudeVersion,
+		AgentVersion: m.AgentVersion, ClaudeVersion: m.ClaudeVersion, OS: m.OS,
 		ConnID: connID,
 	}
 }

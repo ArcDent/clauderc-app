@@ -1236,9 +1236,9 @@ class ScreensTest {
             ),
         )
         val machineList = listOf(
-            machine("m-1", "工作室 Mac mini"),
-            machine("m-2", "MacBook Pro"),
-            machine("m-3", "dev-linux", online = false, lastSeen = T0.minusSeconds(36_000)),
+            machine("m-1", "工作室 Mac mini", os = "macos"),
+            machine("m-2", "MacBook Pro", os = "wsl"),
+            machine("m-3", "dev-linux", online = false, lastSeen = T0.minusSeconds(36_000), os = "debian"),
         )
         val relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected))
         val samplePending = listOf(

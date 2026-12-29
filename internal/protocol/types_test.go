@@ -29,6 +29,8 @@ var bodyCases = []bodyCase{
 		`{"machines":[{"id":"m1","name":"mac-mini","online":true,"lastSeenAt":` + ts + `,"agentVersion":"0.1.0","claudeVersion":"2.1.323"}]}`},
 	{protocol.EventMachineStatus, "machine.status", protocol.KindEvent, func() any { return &protocol.Machine{} },
 		`{"id":"m1","name":"mac-mini","online":false,"lastSeenAt":` + ts + `,"agentVersion":"0.1.0","claudeVersion":"2.1.323"}`},
+	{protocol.EventMachineStatus, "machine.status", protocol.KindEvent, func() any { return &protocol.Machine{} },
+		`{"id":"m2","name":"linux-box","online":true,"lastSeenAt":` + ts + `,"agentVersion":"0.1.0","claudeVersion":"2.1.320","os":"debian"}`},
 	{protocol.EventClientGone, "client.gone", protocol.KindEvent, func() any { return &protocol.Empty{} }, `{}`},
 
 	// Session list.

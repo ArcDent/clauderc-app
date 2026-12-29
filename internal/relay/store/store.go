@@ -24,6 +24,7 @@ type Machine struct {
 	Name          string    `json:"name"`
 	AgentVersion  string    `json:"agentVersion"`
 	ClaudeVersion string    `json:"claudeVersion"`
+	OS            string    `json:"os,omitempty"`
 	LastSeenAt    time.Time `json:"lastSeenAt"`
 }
 

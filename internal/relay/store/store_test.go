@@ -50,9 +50,23 @@ func TestOpenCorruptFileFails(t *testing.T) {
 	}
 }
 
+func TestOpenMachineWithoutOS(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"machines":[{"id":"m-old"}],"devices":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Machines(); len(got) != 1 || got[0].OS != "" {
+		t.Fatalf("Machines = %+v, want one machine with unknown OS", got)
+	}
+}
+
 func TestReopenReadsBack(t *testing.T) {
 	s, path := openTemp(t)
-	m := store.Machine{ID: "m-7f3a", Name: "mac-mini", AgentVersion: "0.1.0", ClaudeVersion: "2.1.323", LastSeenAt: t0}
+	m := store.Machine{ID: "m-7f3a", Name: "mac-mini", AgentVersion: "0.1.0", ClaudeVersion: "2.1.323", OS: "macos", LastSeenAt: t0}
 	if err := s.SaveMachine(m); err != nil {
 		t.Fatalf("SaveMachine: %v", err)
 	}
@@ -75,7 +89,7 @@ func TestReopenReadsBack(t *testing.T) {
 	}
 	got := machines[0]
 	if got.ID != "m-7f3a" || got.Name != "mac-mini" || got.AgentVersion != "0.1.0" ||
-		got.ClaudeVersion != "2.1.323" || !got.LastSeenAt.Equal(t1) {
+		got.ClaudeVersion != "2.1.323" || got.OS != "macos" || !got.LastSeenAt.Equal(t1) {
 		t.Fatalf("machine = %+v", got)
 	}
 	devices := r.Devices()

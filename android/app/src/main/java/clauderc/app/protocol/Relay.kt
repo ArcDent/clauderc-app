@@ -29,6 +29,8 @@ data class Machine(
     val claudeVersion: String = "",
     /** Fresh id for each agent WebSocket connection; null when offline or from older relays. */
     val connId: String? = null,
+    /** OS or Linux distribution reported by the agent; null with older agents or relays. */
+    val os: String? = null,
 )
 
 @Serializable

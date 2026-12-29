@@ -77,6 +77,7 @@ const (
 	AgentParamName          = "name"
 	AgentParamAgentVersion  = "agentVersion"
 	AgentParamClaudeVersion = "claudeVersion"
+	AgentParamOS            = "os"
 )
 
 // AppParamBackground is "1" on the /ws/app upgrade request of a phone that
@@ -99,6 +100,9 @@ type Machine struct {
 	// last connection; empty when unknown.
 	AgentVersion  string `json:"agentVersion"`
 	ClaudeVersion string `json:"claudeVersion"`
+	// OS is the system identifier reported by the agent, empty when
+	// unknown or omitted by an older agent or relay.
+	OS string `json:"os,omitempty"`
 	// ConnID identifies the agent's live WebSocket connection; a fresh id
 	// is issued on every connect, and empty when offline or from older relays.
 	ConnID string `json:"connId,omitempty"`
