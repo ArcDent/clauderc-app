@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -88,9 +87,9 @@ class ThemeRenderTest {
     @Test fun darkThemeRenders() = assertRendered(dark = true)
 
     /** Colour of the accent pill button's left end, inside the rounded part and away from its label. */
-    private fun accentButtonPixel(accent: Color?): Int {
+    private fun accentButtonPixel(): Int {
         compose.setContent {
-            ClaudercTheme(darkTheme = false, accent = accent) {
+            ClaudercTheme(darkTheme = false) {
                 PillButton("允许", onClick = {}, modifier = Modifier.testTag("btn"), style = PillStyle.Accent)
             }
         }
@@ -101,7 +100,7 @@ class ThemeRenderTest {
     }
 
     @Test fun inkUsesMonochromeInversePrimaryButton() {
-        assertEquals(LightColors.inverse.toArgb(), accentButtonPixel(Color(0xFF34C759)))
+        assertEquals(LightColors.inverse.toArgb(), accentButtonPixel())
     }
 
 }

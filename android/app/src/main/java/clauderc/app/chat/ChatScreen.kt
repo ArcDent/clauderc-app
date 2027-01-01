@@ -45,6 +45,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import clauderc.app.ui.theme.LOOP_FRAME_MILLIS
 import clauderc.app.ui.theme.LocalLoopClock
@@ -72,6 +73,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationSource
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -135,6 +142,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.TextFieldValue
@@ -215,6 +223,7 @@ class ChatActions(
     val onLoadOlder: () -> Unit = {},
     val onSend: (String) -> Boolean = { true },
     val onInterrupt: () -> Unit = {},
+    val onSendNow: () -> Unit = {},
     /** The panel's answers carry the tool_use id of the request the panel was drawn for. */
     val onAllow: (String) -> Unit = {},
     val onDeny: (String) -> Unit = {},
@@ -401,8 +410,10 @@ fun ChatScreen(
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to c.bg)),
         ) {
-            InkHints(next, latest, next?.machineId) { actions.onOpenNextPending(it) }
+            val keyboard = keyboardProgress()
+            InkHints(next, latest, keyboard, keyboardUp(), actions.onOpenNextPending)
             InkChatIsland(
+                keyboard = keyboard,
                 state = state,
                 actions = actions,
                 input = input,
@@ -419,30 +430,27 @@ fun ChatScreen(
     CompositionLocalProvider(LocalThumbSpots provides thumbSpots) {
     Box(Modifier.fillMaxSize().page()) {
         var barHeight by remember { mutableIntStateOf(0) }
-        var dockHeight by remember { mutableIntStateOf(0) }
-        val density = LocalDensity.current
         Box(Modifier.fillMaxSize().imePadding()) {
-            Box(Modifier.fillMaxSize().then(behindViewer)) {
-                if (initialLoading) {
-                    Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() }, bottom = with(density) { dockHeight.toDp() }), contentAlignment = Alignment.Center) {
-                        PageSpinner()
+            // Measure the dock first: a frame-old bottom padding would move the last bubble during IME motion.
+            SubcomposeLayout(Modifier.fillMaxSize().then(behindViewer)) { constraints ->
+                val island = subcompose("dock", dock).single().measure(
+                    constraints.copy(minHeight = 0, maxHeight = (constraints.maxHeight - barHeight).coerceAtLeast(0)),
+                )
+                val top = barHeight.toDp()
+                val bottom = island.height.toDp()
+                val messages = subcompose("messages") {
+                    if (initialLoading) {
+                        Box(Modifier.fillMaxSize().padding(top = top, bottom = bottom), contentAlignment = Alignment.Center) { PageSpinner() }
+                    } else {
+                        MessageList(
+                            state, actions, openImage, Modifier.fillMaxSize(), padTop = top, padBottom = bottom,
+                            snack = snack, onRewind = { rewindPanel = RewindPanel(it.seq) }, reveal = loadReveal, latest = latest,
+                        )
                     }
-                } else {
-                    MessageList(
-                        state, actions, openImage,
-                        Modifier.fillMaxSize(),
-                        padTop = with(density) { barHeight.toDp() },
-                        padBottom = with(density) { dockHeight.toDp() },
-                        snack = snack,
-                        onRewind = { rewindPanel = RewindPanel(it.seq) },
-                        reveal = loadReveal,
-                        latest = latest,
-                    )
-                }
-                Box(Modifier.fillMaxSize().padding(top = with(density) { barHeight.toDp() })) {
-                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().onSizeChanged { dockHeight = it.height }) {
-                        dock()
-                    }
+                }.single().measure(constraints)
+                layout(messages.width, messages.height) {
+                    messages.place(0, 0)
+                    island.place(0, messages.height - island.height)
                 }
             }
             Column(
@@ -777,6 +785,7 @@ private fun InkCtlActionRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InkChatIsland(
+    keyboard: Float,
     state: ChatUiState,
     actions: ChatActions,
     input: MutableState<TextFieldValue>,
@@ -820,17 +829,22 @@ private fun InkChatIsland(
                 .shadow(if (c.isDark) 0.dp else 10.dp, RoundedCornerShape(trayRadius), ambientColor = c.scrim, spotColor = c.scrim)
                 .inkSurface(c.float, c.edge, trayRadius)
                 // 浮墨's island keeps its bottom edge and changes its height once, whatever is swapped in it.
-                .animateContentSize(tween(InkMotion.durS, easing = Motion.inkEase), Alignment.BottomStart)
+                .then(if (keyboard > 0f) Modifier else Modifier.animateContentSize(InkMotion.change(), Alignment.BottomStart))
                 .testTag("inkChatIsland"),
         ) {
             var hasAbove = false
-            if (state.tasks.isNotEmpty()) {
-                TaskBar(state.tasks)
-                hasAbove = true
+            if (state.tasks.isNotEmpty() && keyboard < 1f) {
+                Column(Modifier.clipToBounds().layout { child, constraints ->
+                    val row = child.measure(constraints)
+                    val height = (row.height * (1f - keyboard)).roundToInt()
+                    layout(row.width, height) { row.place(0, height - row.height) }
+                }) {
+                    TaskBar(state.tasks)
+                    HorizontalDivider(thickness = 1.dp, color = divColor)
+                }
             }
             if (state.state == SessionState.Working) {
-                if (hasAbove) HorizontalDivider(thickness = 1.dp, color = divColor)
-                WorkingRow(state.workingSinceMillis, enabled, actions.onInterrupt, state.activity, inIsland = true)
+                WorkingRow(state.workingSinceMillis, enabled && !state.sendingNow, actions.onInterrupt, state.activity, inIsland = true)
                 hasAbove = true
             }
             if (state.unknownDialog && state.pending == null && !state.rewinding) {
@@ -940,6 +954,15 @@ private const val PANEL_ARM_MS = 300L
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun keyboardUp() = WindowInsets.isImeVisible
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun keyboardProgress(): Float {
+    val density = LocalDensity.current
+    val current = WindowInsets.ime.getBottom(density)
+    val full = maxOf(current, WindowInsets.imeAnimationSource.getBottom(density), WindowInsets.imeAnimationTarget.getBottom(density))
+    return if (full > 0) current.toFloat() / full else if (keyboardUp()) 1f else 0f
+}
 
 @Composable
 private fun ClearFocusOnKeyboardHide() {
@@ -1208,8 +1231,10 @@ internal fun MessageList(
     // The reply drawn on the computer's screen sits under the last item as a reply of its own, under its
     // own key; the written reply takes that key over, so it carries on typing in the same bubble.
     val partial = state.partial
-    val items = remember(state.items, partial?.text) {
-        if (partial == null) state.items else state.items + ChatItem(PARTIAL_SEQ, ItemKind.ASSISTANT, text = partial.text)
+    val queue = remember(state.items, state.outgoing) { state.queue }
+    val transcript = remember(state.items) { state.items.filterNot { it.queued == true } }
+    val items = remember(transcript, partial?.text) {
+        if (partial == null) transcript else transcript + ChatItem(PARTIAL_SEQ, ItemKind.ASSISTANT, text = partial.text)
     }
     val keys = remember(state.keys, partial?.key) {
         if (partial == null) state.keys else state.keys + (PARTIAL_SEQ to partial.key)
@@ -1257,7 +1282,19 @@ internal fun MessageList(
     val entries = remember(prepared, visibleCounts) {
         prepared.buildEntries(visibleCounts)
     }
-    val outgoingReversed = remember(state.outgoing) { state.outgoing.asReversed() }
+    val outgoingReversed = remember(state.outgoing, queue) {
+        state.outgoing.filterNot { out -> queue.any { it.local == out } }.asReversed()
+    }
+    val history = remember { QueueHistory() }
+    val atBottom by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 } }
+    val animate = atBottom && Motion.animationsEnabled()
+    val before = remember(queue, animate) { if (history.opened && animate && queue.isNotEmpty()) history.previous else queue }
+    val lastDelivered = state.deliveredBatch.lastOrNull()
+    val after = remember(lastDelivered, entries) {
+        if (lastDelivered == null) null else entries.getOrNull(entries.indexOfFirst { it.key == lastDelivered } - 1)?.key
+    }
+    val delivery = rememberDelivery(history, state, queue, animate, after)
+    val replyKey = delivery?.replyKey ?: after
     for ((baseKey, typer) in prepared.activeTypers) {
         androidx.compose.runtime.key(baseKey) {
             if (typer.typing) LaunchedEffect(typer) { typer.typeOut() }
@@ -1273,7 +1310,7 @@ internal fun MessageList(
     }
     // If a reply the user is reading away from the bottom changes chunk boundaries (e.g. a partial
     // crossing 6000 chars), map the anchored passage to the new chunk in the same frame so reading stays put.
-    val prefixCount = (if (note != null) 1 else 0) + outgoingReversed.size
+    val prefixCount = (if (note != null) 1 else 0) + outgoingReversed.size + if (queue.isEmpty()) 0 else 1
     val restoredScroll = restoreSplitScroll(list, chunkLayouts, prepared.layoutSnapshots, entries, prefixCount)
     if (latest != null) {
         // Back from another page the list knows only how many items were below; what came in since moves that.
@@ -1284,18 +1321,27 @@ internal fun MessageList(
             val i = entries.indexOfFirst { it.key == key }
             if (i >= 0) list.requestScrollToItem(prefixCount + i, (room - height).roundToInt())
         }
-        SideEffect {
-            // What comes and goes over the input must not move the text being read further up. From nothing it
-            // is the input being measured for the first time, which moves a place just gone back to only.
-            val grown = room - spot.room
-            if (grown != 0f && (spot.room != 0f || spot.restored) && !latest.atEnd(1f)) list.dispatchRawDelta(grown)
-            spot.room = room
+        // What comes and goes over the input must not move the text being read further up, so the list takes the
+        // room and the place in one layout. A scroll under way would stop at that; it is moved a frame later.
+        Snapshot.withoutReadObservation {
+            val grown = if (list.isScrollInProgress) 0f else spot.grow(room, latest.atEnd(1f))
+            if (grown != 0f) {
+                val first = list.firstVisibleItemIndex
+                val key = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }?.key
+                val i = if (restoredScroll) -1 else entries.indexOfFirst { it.key == key }
+                list.requestScrollToItem(if (i < 0) first else prefixCount + i, (list.firstVisibleItemScrollOffset + grown).roundToInt())
+            }
+        }
+        LaunchedEffect(room) {
+            val grown = spot.grow(room, latest.atEnd(1f))
+            if (grown != 0f) list.dispatchRawDelta(grown)
         }
         WatchLatest(latest, "${state.items.lastOrNull()?.seq}:${partial?.text?.length}:${state.outgoing.size}")
     }
     val bottomKey: Any? = when {
+        queue.isNotEmpty() -> "queue"
         note != null -> "notice"
-        state.outgoing.isNotEmpty() -> outgoingKey(state.outgoing.last())
+        outgoingReversed.isNotEmpty() -> outgoingKey(outgoingReversed.first())
         else -> entries.firstOrNull()?.key
     }
     if (bottomKey != pin.key) {
@@ -1354,6 +1400,16 @@ internal fun MessageList(
         // Spacing lives on individual message items instead of spacedBy so chunks of one split reply touch seamlessly.
         verticalArrangement = Arrangement.Bottom,
     ) {
+        if (queue.isNotEmpty()) {
+            item(key = "queue") {
+                val gap = when {
+                    outgoingReversed.isNotEmpty() || (entries.firstOrNull() as? ChatEntry.Run)?.mine == true -> 16.dp
+                    entries.isNotEmpty() || note != null || hasOlder -> 24.dp
+                    else -> 0.dp
+                }
+                QueueGroup(queue, state, history, gap, animate, before, delivery, openImage, actions.onSendNow)
+            }
+        }
         if (note != null) {
             item(key = "notice") {
                 val topGap = outgoingReversed.isNotEmpty() || entries.isNotEmpty() || hasOlder
@@ -1368,36 +1424,31 @@ internal fun MessageList(
         itemsIndexed(outgoingReversed, key = { _, out -> outgoingKey(out) }, contentType = { _, _ -> ItemKind.USER }) { i, out ->
             val topGap = i < outgoingReversed.lastIndex || entries.isNotEmpty() || hasOlder
             val turn = i == outgoingReversed.lastIndex && (entries.firstOrNull() as? ChatEntry.Run)?.mine != true
-            Box(
-                Modifier
-                    .animateItem(fadeInSpec = Clauderc.motion.enter(), placementSpec = null, fadeOutSpec = Clauderc.motion.exit())
-                    .padding(top = if (topGap) messageGap(turn) else 0.dp),
-            ) { OutgoingBubble(out) }
+            val motion = if (outgoingKey(out) in state.deliveredBatch) Modifier else
+                Modifier.animateItem(fadeInSpec = Clauderc.motion.enter(), placementSpec = null, fadeOutSpec = Clauderc.motion.exit())
+            DeliveredRow(delivery, outgoingKey(out), motion.padding(top = if (topGap) messageGap(turn) else 0.dp)) { OutgoingBubble(out) }
         }
-        items(
-            entries,
-            key = { it.key },
-            contentType = { it.contentType },
-        ) { entry ->
+        items(entries, key = { it.key }, contentType = { it.contentType }) { entry ->
             val working = state.state == SessionState.Working
+            val firstReply = delivery != null && delivery.all && entry.key == replyKey
+            val motion = when {
+                firstReply -> delivery.replyGrowth()
+                entry.key in state.deliveredBatch -> Modifier
+                else -> Modifier.animateItem(
+                    fadeInSpec = if (entry is ChatEntry.ReplyChunk && (entry.grow || !entry.first)) null else Clauderc.motion.enter(),
+                    placementSpec = null, fadeOutSpec = Clauderc.motion.exit(),
+                )
+            }
             when (entry) {
                 is ChatEntry.Run -> {
-                    Box(
-                        Modifier
-                            .animateItem(fadeInSpec = Clauderc.motion.enter(), placementSpec = null, fadeOutSpec = Clauderc.motion.exit())
-                            .padding(top = if (entry.topGap) messageGap(entry.turn) else 0.dp),
-                    ) {
+                    DeliveredRow(delivery, entry.key, motion.padding(top = if (entry.topGap) messageGap(entry.turn) else 0.dp)) {
                         if (entry.items.size > 1) ToolGroupRow(entry.items, working, tools)
                         else ChatItemView(entry.items.first(), working, tools)
                     }
                 }
                 is ChatEntry.ReplyChunk -> {
-                    val grow = remember { entry.grow }
-                    Box(
-                        Modifier
-                            .animateItem(fadeInSpec = if (grow || !entry.first) null else Clauderc.motion.enter(), placementSpec = null, fadeOutSpec = Clauderc.motion.exit())
-                            .padding(top = if (entry.topGap) sp.sp2 else 0.dp),
-                    ) {
+                    val grow = remember { entry.grow && !firstReply && animate }
+                    Box(motion.padding(top = if (entry.topGap) sp.sp2 else 0.dp)) {
                         if (grow) GrowIn { AssistantChunk(entry) } else AssistantChunk(entry)
                     }
                 }
@@ -1430,10 +1481,16 @@ internal fun MessageList(
 /** Where the user was reading when the page left: the lowest item in view, by its key, and how high over the page's bottom edge it began. */
 private class ReadingSpot(private var at: Pair<Any, Float>? = null) {
     var list: LazyListState? = null
-    val restored = at != null
 
     /** The room under the messages that the list was last drawn with. */
-    var room = 0f
+    private var room = 0f
+
+    /** Takes in the [now] room and returns how far the text being read must scroll to stay put; the first one is already in the restored place. */
+    fun grow(now: Float, atEnd: Boolean): Float {
+        val grown = if (room == 0f || atEnd) 0f else now - room
+        room = now
+        return grown
+    }
 
     fun take() = at.also { at = null }
 
@@ -1959,7 +2016,7 @@ private fun UserBubble(item: ChatItem, onOpen: OpenImage) {
     val radiusPx = with(LocalDensity.current) { (16.dp).toPx() }
     // The whole row slides left to lay bare the rewind button (ChatRewind.kt).
     RewindRow(item) { slid ->
-        UserBubbleLayout(item.text.orEmpty(), images.size, faded = false, queued = item.queued == true, modifier = slid) { i ->
+        UserBubbleLayout(item.text.orEmpty(), images.size, modifier = slid) { i ->
             val image = images[i]
             val thumbKey = if (image.id == null) LegacyImageThumb(image.data) else image.data
             val bitmap = rememberChatImage(thumbKey) { Base64.getDecoder().decode(image.data) }
@@ -1970,38 +2027,65 @@ private fun UserBubble(item: ChatItem, onOpen: OpenImage) {
     }
 }
 
-/**
- * A message on its way: faded until delivered, then marked queued until the transcript shows it. A panel
- * command shows in the transcript only once its panel closes, so a delivered one is drawn plainly meanwhile.
- */
 @Composable
 private fun OutgoingBubble(out: Outgoing) {
-    UserBubbleLayout(out.text, out.attachments.size, faded = !out.queued && !out.delivered, queued = out.queued) { i ->
+    UserBubbleLayout(out.text, out.attachments.size, opacity = if (out.delivered) 1f else 0.5f) { i ->
         val a = out.attachments[i]
         ChatPicture(rememberChatImage(a) { a.jpeg })
     }
 }
 
+/** The side of each of [count] pictures in a message up to [width] wide: 96dp, or less when three do not fit on a line. */
+private fun Density.pictureSide(count: Int, width: Int): Int {
+    val side = 96.dp.roundToPx()
+    return if (count < 3) side else minOf(side, (width - 2 * 6.dp.roundToPx()) / 3)
+}
+
+/** How high [count] pictures are together, three to a line. */
+internal fun Density.picturesHeight(count: Int, width: Int): Int {
+    val lines = (count + 2) / 3
+    return lines * pictureSide(count, width) + (lines - 1) * 6.dp.roundToPx()
+}
+
 @Composable
-private fun UserBubbleLayout(text: String, pictures: Int, faded: Boolean, queued: Boolean = false, modifier: Modifier = Modifier, picture: @Composable (Int) -> Unit) {
+private fun PictureGrid(modifier: Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { children, constraints ->
+    val gap = 6.dp.roundToPx()
+    val side = pictureSide(children.size, constraints.maxWidth)
+    val pictures = children.map { it.measure(Constraints(maxWidth = side, maxHeight = side)) }
+    layout(minOf(children.size, 3) * (side + gap) - gap, picturesHeight(children.size, constraints.maxWidth)) {
+        pictures.forEachIndexed { i, picture -> picture.place(i % 3 * (side + gap), i / 3 * (side + gap)) }
+    }
+}
+
+@Composable
+internal fun UserBubbleLayout(
+    text: String, pictures: Int, modifier: Modifier = Modifier, opacity: Float = 1f,
+    maxLines: Int = Int.MAX_VALUE, onBubbleLayout: ((TextLayoutResult) -> Unit)? = null,
+    stack: Modifier = Modifier, picture: @Composable (Int) -> Unit,
+) {
     val c = Clauderc.colors
-    val userFg = c.fg
-    Box(modifier.fillMaxWidth().padding(top = 0.dp).alpha(if (faded) 0.5f else 1f), contentAlignment = Alignment.CenterEnd) {
-        Column(Modifier.fillMaxWidth(0.82f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val compact = maxLines == 2 && pictures > 0
+    val shell = Modifier.testTag("userBubble").bubble(mine = true).padding(horizontal = 16.dp, vertical = 12.dp)
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            Modifier.fillMaxWidth(0.82f).wrapContentWidth(Alignment.End).then(stack).then(if (compact) shell else Modifier),
+            horizontalAlignment = if (compact) Alignment.Start else Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 6.dp),
+        ) {
             if (pictures > 0) {
-                Row(if (text.isEmpty()) Modifier.rewindBand() else Modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(pictures) { picture(it) } }
+                val row = (if (text.isEmpty()) Modifier.rewindBand() else Modifier).alpha(opacity)
+                if (compact) Row(row, horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(pictures) { picture(it) } }
+                else PictureGrid(row) { repeat(pictures) { picture(it) } }
             }
             if (text.isNotEmpty()) {
                 val runs = remember(text) { linkRuns(text) }
                 BubbleSelection(enabled = true, mine = true) {
                     RunsText(
-                        runs, Int.MAX_VALUE, userFg,
-                        Modifier.rewindBand().testTag("userBubble").bubble(mine = true).padding(horizontal = 16.dp, vertical = 12.dp),
+                        runs, Int.MAX_VALUE, c.fg,
+                        Modifier.rewindBand().then(if (compact) Modifier else shell).alpha(opacity),
+                        maxLines = maxLines, onBubbleLayout = onBubbleLayout,
                     )
                 }
-            }
-            if (queued) {
-                Text("排队中", Modifier.padding(end = Clauderc.spacing.sp2), fontSize = Clauderc.fontSizes.caption, color = c.fg3)
             }
         }
     }
@@ -2079,11 +2163,11 @@ private fun Modifier.inkChunkBorder(color: Color, first: Boolean, last: Boolean)
     }
 }
 
-/** A 96dp picture, a blank tile while it decodes; [onOpen], when set, opens it from where it sits on screen. */
+/** A picture of 96dp at most, a blank tile while it decodes; [onOpen], when set, opens it from where it sits on screen. */
 @Composable
-private fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, onOpen: ((Rect?) -> Unit)? = null) {
+internal fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, compact: Boolean = false, onOpen: ((Rect?) -> Unit)? = null) {
     val c = Clauderc.colors
-    val corner = 16.dp
+    val corner = if (compact) 12.dp else 16.dp
     val cornerPx = with(LocalDensity.current) { corner.toPx() }
     val thumbSpots = LocalThumbSpots.current
     val spotSlot = remember { ThumbSpots.Slot() }
@@ -2103,7 +2187,7 @@ private fun ChatPicture(bitmap: ImageBitmap?, place: String? = null, onOpen: ((R
         .clickable(press, null, role = Role.Button, onClickLabel = "查看图片") { onOpen(spotSlot.coords?.takeIf { it.isAttached }?.boundsInRoot()) }
         .testTag("userPicture")
     val pose = if (onOpen != null) Modifier.pressShrink(press, kind) else Modifier
-    Box(pose.size(96.dp).clip(RoundedCornerShape(corner)).background(lerp(c.surface, fill, hit)).then(open)) {
+    Box(pose.size(if (compact) 44.dp else 96.dp).clip(RoundedCornerShape(corner)).background(lerp(c.surface, fill, hit)).then(open)) {
         if (bitmap != null) Image(bitmap, contentDescription = "图片", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
@@ -2235,7 +2319,7 @@ private const val TYPE_JUMP_TAIL = 400
 private fun CommandView(tool: ToolCall) {
     val output = tool.result?.content.orEmpty().trim()
     Column(Modifier.fillMaxWidth()) {
-        UserBubbleLayout(tool.summary, 0, faded = false) {}
+        UserBubbleLayout(tool.summary, 0) {}
         if (output.isNotEmpty()) {
             val fg = Clauderc.colors.fg
             FoldRow(tool.toolUseId, "输出", output.lineSequence().first { it.isNotBlank() }) {
@@ -2497,7 +2581,9 @@ internal fun WorkingRow(sinceMillis: Long?, enabled: Boolean, onInterrupt: (() -
             }
         }
         if (onInterrupt != null) {
+            val opacity by animateFloatAsState(if (enabled) 1f else 0.4f, tween(InkMotion.durFade, easing = Motion.inkEase), label = "interrupt")
             TextAction("中断", onClick = onInterrupt, tone = TextTone.Ink, enabled = enabled,
+                modifier = Modifier.alpha(if (Motion.animationsEnabled()) opacity else if (enabled) 1f else 0.4f),
                 pressKind = PressKind.Attach)
         }
     }

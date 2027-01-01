@@ -870,14 +870,14 @@ func (h *Handler) findHandback(t *attach.Term, target discovery.Target, f *trans
 }
 
 func interruptQueued(screen string, f *transcript.Follower) bool {
+	return screenQueued(screen) || f != nil && len(f.Queued()) != 0
+}
+
+func screenQueued(screen string) bool {
 	for _, line := range strings.Split(screen, "\n") {
 		if text, ok := strings.CutPrefix(strings.TrimSpace(line), "⎿"); ok && strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "queued ·") {
 			return true
 		}
-	}
-	if f != nil {
-		items, _ := f.Page(0, protocol.ChatPageSize)
-		return slices.ContainsFunc(items, func(it transcript.Item) bool { return it.Queued })
 	}
 	return false
 }

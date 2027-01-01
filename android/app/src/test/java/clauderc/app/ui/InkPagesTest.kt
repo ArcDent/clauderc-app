@@ -216,7 +216,7 @@ class InkPagesTest {
         compose.setContent {
             ClaudercTheme(darkTheme = true) {
                 SettingsScreen(
-                    Appearance(), false, { _, _ -> }, { _, _ -> }, versionName = "1.4.0",
+                    Appearance(), { _, _ -> }, versionName = "1.4.0",
                     machines = listOf(machine("m-1", "工作室 Mac mini"), machine("m-2", "MacBook Pro", online = false).copy(claudeVersion = "2.1.356")),
                 )
             }

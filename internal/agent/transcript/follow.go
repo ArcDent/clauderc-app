@@ -186,6 +186,17 @@ func (f *Follower) Pending(blocked bool) *protocol.Pending {
 	return f.t.Pending(blocked)
 }
 
+// Queued returns the queued chat items, oldest first, even outside the latest page.
+func (f *Follower) Queued() []Item {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	items := make([]Item, 0, len(f.t.queued))
+	for _, i := range f.t.queued {
+		items = append(items, f.t.items[i])
+	}
+	return items
+}
+
 // QueuedCommands is Transcript.QueuedCommands on the current state.
 func (f *Follower) QueuedCommands() int {
 	f.mu.Lock()

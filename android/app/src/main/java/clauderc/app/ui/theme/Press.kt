@@ -117,7 +117,6 @@ enum class PressKind(val scale: Float) {
     Key(0.95f),
     Card(0.97f),
     Preview(0.95f),
-    Swatch(0.88f),
     ToolImage(0.975f),
     Attachment(0.95f),
     Chip(0.94f),

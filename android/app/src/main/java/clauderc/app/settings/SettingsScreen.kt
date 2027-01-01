@@ -1,7 +1,5 @@
 package clauderc.app.settings
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.graphicsLayer
 import clauderc.app.protocol.UsageResponse
 import clauderc.app.ui.components.WarmupUiState
 import clauderc.app.ui.theme.inkText
@@ -44,11 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -62,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import clauderc.app.data.AccentChoice
 import clauderc.app.data.Appearance
 import clauderc.app.data.ThemeMode
 import clauderc.app.machines.InkStatusPanel
@@ -97,25 +90,8 @@ import clauderc.app.ui.theme.PressRow
 import clauderc.app.ui.theme.MonoFamily
 import clauderc.app.ui.theme.PressKind
 import clauderc.app.ui.theme.Symbols
-import clauderc.app.ui.theme.accentColor
 import clauderc.app.ui.theme.page
-import clauderc.app.ui.theme.palette
 import clauderc.app.ui.theme.pressShrink
-
-/** Names of the accents, in the order of the swatches. */
-val AccentChoice.label: String
-    get() = when (this) {
-        AccentChoice.Default -> "默认"
-        AccentChoice.Wallpaper -> "跟随壁纸"
-        AccentChoice.Blue -> "蓝色"
-        AccentChoice.Purple -> "紫色"
-        AccentChoice.Pink -> "粉色"
-        AccentChoice.Red -> "红色"
-        AccentChoice.Orange -> "橙色"
-        AccentChoice.Yellow -> "黄色"
-        AccentChoice.Green -> "绿色"
-        AccentChoice.Gray -> "灰色"
-    }
 
 private sealed interface SettingsOverlay {
     data class Relay(val anchor: Rect? = null) : SettingsOverlay
@@ -131,9 +107,7 @@ private sealed interface SettingsOverlay {
 @Composable
 fun SettingsScreen(
     look: Appearance,
-    wallpaperAvailable: Boolean,
     onMode: (ThemeMode, Offset) -> Unit,
-    onAccent: (AccentChoice, Offset) -> Unit,
     relays: List<RelayLink> = emptyList(),
     onPair: (Rect?) -> Unit = {},
     onClearAll: () -> Unit = {},
@@ -162,8 +136,6 @@ fun SettingsScreen(
     onUpdateBannerAction: () -> Unit = {},
     onDismissUpdateBanner: () -> Unit = {},
 ) {
-    val c = Clauderc.colors
-    val dark = c.isDark
     val context = LocalContext.current
     val resolvedVersion = versionName ?: remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty().ifEmpty { "dev" }
@@ -182,8 +154,6 @@ fun SettingsScreen(
 
     InkSettingsContent(
         look = look,
-        wallpaperAvailable = wallpaperAvailable,
-        dark = dark,
         relays = relays,
         machine = machine,
         resolvedVersion = resolvedVersion,
@@ -191,7 +161,6 @@ fun SettingsScreen(
         updateRow = updateRow,
         updateBanner = updateBanner,
         onMode = onMode,
-        onAccent = onAccent,
         onOpenDrawer = { onOpenDrawer?.invoke() },
         onOpenMachineStatus = { rect ->
             if (machine != null) overlay = SettingsOverlay.MachineStatus(rect)
@@ -309,8 +278,6 @@ private fun AboutMetaRow(label: String, value: String, mono: Boolean) {
 @Composable
 private fun InkSettingsContent(
     look: Appearance,
-    wallpaperAvailable: Boolean,
-    dark: Boolean,
     relays: List<RelayLink>,
     machine: Machine?,
     resolvedVersion: String,
@@ -318,7 +285,6 @@ private fun InkSettingsContent(
     updateRow: @Composable () -> Unit,
     updateBanner: @Composable BoxScope.(Dp) -> Unit,
     onMode: (ThemeMode, Offset) -> Unit,
-    onAccent: (AccentChoice, Offset) -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenMachineStatus: (Rect?) -> Unit,
     onOpenRelay: (Rect?) -> Unit,
@@ -381,18 +347,11 @@ private fun InkSettingsContent(
 
             // No boxes: the sections stand apart by their titles and the space over them.
             InkSettingsSectionLabel("外观", first = true)
-            InkSettingLabel("深浅色")
+            Text(
+                "深浅色", Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
+                fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg,
+            )
             ModeSegmentRow(look.mode, onMode)
-            InkSettingLabel("点缀色", look.accent.label)
-            val choices = AccentChoice.entries.filter { it != AccentChoice.Wallpaper || wallpaperAvailable }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).selectableGroup().testTag("inkSwatches")) {
-                choices.chunked(5).forEach { line ->
-                    Row(Modifier.fillMaxWidth()) {
-                        line.forEach { choice -> Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) { InkSwatch(choice, choice == look.accent, dark, onAccent) } }
-                        repeat(5 - line.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
 
             InkSettingsSectionLabel("连接")
             Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
@@ -458,51 +417,6 @@ private fun InkSettingsSectionLabel(text: String, first: Boolean = false) {
         fontSize = 13.sp,
         color = Clauderc.colors.fg2,
     )
-}
-
-/** .set-l: one setting's name over its control, with what it stands at on the right. */
-@Composable
-private fun InkSettingLabel(text: String, value: String? = null) {
-    val c = Clauderc.colors
-    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp)) {
-        Text(text, Modifier.weight(1f).alignByBaseline(), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.fg)
-        if (value != null) Text(value, Modifier.alignByBaseline(), fontSize = 14.sp, color = c.fg2)
-    }
-}
-
-/** .sw: an accent colour, the picked one with a tick and a ring around it. */
-@Composable
-private fun InkSwatch(choice: AccentChoice, selected: Boolean, dark: Boolean, onPick: (AccentChoice, Offset) -> Unit) {
-    val color = accentColor(choice, dark) ?: palette(dark).accent
-    val ring = Clauderc.colors.fg
-    val m = Clauderc.motion
-    var center by remember { mutableStateOf(Offset.Zero) }
-    val press = remember { MutableInteractionSource() }
-    val on by animateFloatAsState(if (selected) 1f else 0f, tween(m.durFade, easing = m.easeEmph), label = "swatch")
-    val size by animateFloatAsState(if (selected) 1f else 0f, tween(m.durS, easing = m.easeSpring), label = "swatchSize")
-    Box(
-        Modifier
-            .size(38.dp)
-            .onGloballyPositioned { center = it.boundsInRoot().center }
-            .semantics { contentDescription = choice.label }
-            .pressShrink(press, PressKind.Swatch)
-            .selectable(selected, press, indication = null, role = Role.RadioButton) { onPick(choice, center) }
-            .drawBehind {
-                if (on > 0f) drawCircle(ring.copy(alpha = on), radius = (this.size.minDimension / 2 - 0.75.dp.toPx()) * (0.7f + 0.3f * size), style = Stroke(1.5.dp.toPx()))
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-            val tint = palette(dark, color).onAccent
-            if (choice == AccentChoice.Wallpaper && on < 1f) Icon(Symbols.Wallpaper, contentDescription = null, tint = tint.copy(alpha = 1f - on), modifier = Modifier.size(14.dp))
-            if (on > 0f) {
-                Icon(
-                    Symbols.Check, contentDescription = null, tint = tint,
-                    modifier = Modifier.size(18.dp).graphicsLayer { alpha = on; scaleX = 0.6f + 0.4f * size; scaleY = scaleX },
-                )
-            }
-        }
-    }
 }
 
 @Composable

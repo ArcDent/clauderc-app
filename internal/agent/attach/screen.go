@@ -71,25 +71,29 @@ func (s *Screen) withoutSuggestion(lines []string) string {
 	const prompt = "❯ "
 	row := s.r
 	if s.c != 2 || row == 0 || row >= len(lines) || !strings.HasPrefix(lines[row-1], "─") ||
-		!strings.HasPrefix(lines[row], prompt) || !dimText(s.row(row)[2:]) {
+		!strings.HasPrefix(lines[row], prompt) || !dimText(s.row(row)[2:], 0) {
 		return ""
 	}
 	lines = append([]string(nil), lines...)
 	lines[row] = prompt
-	for i := row + 1; i < len(lines) && !strings.HasPrefix(lines[i], "─") && dimText(s.row(i)); i++ {
+	for i := row + 1; i < len(lines) && !strings.HasPrefix(lines[i], "─") && dimText(s.row(i), -1); i++ {
 		lines[i] = ""
 	}
 	return strings.Join(lines, "\n")
 }
 
-func dimText(cells []rune) bool {
+func dimText(cells []rune, cursor int) bool {
 	found := false
-	for _, cell := range cells {
+	for i, cell := range cells {
 		switch cell &^ dimCell {
 		case 0, ' ', '\u00a0':
 			continue
 		}
 		if cell&dimCell == 0 {
+			// Claude Code draws the cursor over the first letter in reverse video instead of dim.
+			if i == cursor {
+				continue
+			}
 			return false
 		}
 		found = true

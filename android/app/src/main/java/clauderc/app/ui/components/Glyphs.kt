@@ -78,16 +78,11 @@ fun StatusGlyph(glyph: Glyph, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * 浮墨's dot of a session waiting for the user, 8dp and still. Where the picked accent is too close to the
- * page it gets a thin ring in the main colour (demo.html [data-accring]).
- */
 @Composable
 fun WaitDot(modifier: Modifier = Modifier.size(8.dp)) {
     val c = Clauderc.colors
     Canvas(modifier) {
         drawCircle(c.accent, radius = 4.dp.toPx())
-        if (c.ringedAccent) drawCircle(c.fg, radius = 4.625.dp.toPx(), style = Stroke(1.25.dp.toPx()))
     }
 }
 

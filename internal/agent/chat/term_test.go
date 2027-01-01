@@ -202,6 +202,31 @@ func TestSendPanelCommand(t *testing.T) {
 	}
 }
 
+func TestSendPanelCommandQueued(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, onEnter, want string }{
+		{"queued", `printf '{"type":"queue-operation","operation":"enqueue"}\n' >> "$TRANSCRIPT"; printf '\033[2;3H\033[K'`, `{"queued":true}`},
+		{"opens at once", `printf '\033[2J\033[H\033[?25l   Manage MCP servers'`, `{}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := running()
+			var f *fixture
+			s.opts = func(o *chat.Options) {
+				echoAttach(c.onEnter)(o)
+				command := o.Attach.Command
+				o.Attach.Command = func(id string) []string {
+					return append([]string{"env", "TRANSCRIPT=" + f.transcript}, command(id)...)
+				}
+			}
+			f = newFixture(t, s)
+			if res := f.ok(t, "c1", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "/mcp"}); string(res) != c.want {
+				t.Fatalf("chat.send /mcp = %s, want %s", res, c.want)
+			}
+		})
+	}
+}
+
 func TestSendPanelCommandNotDelivered(t *testing.T) {
 	t.Parallel()
 	// Enter leaves the command in the input.

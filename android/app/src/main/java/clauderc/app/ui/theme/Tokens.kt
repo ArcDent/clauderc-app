@@ -5,7 +5,6 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -57,22 +56,12 @@ data class ClaudercColors(
     val faint: Color,
     val isDark: Boolean,
 ) {
-    /** The accent is too close to the page to be seen as a small dot, so the dot gets a ring in the main colour. */
-    val ringedAccent: Boolean get() = contrast(accent, bg) < 3f
-
     /** Lane colors of the git timeline cycle through --c-lane-1..3. */
     fun lane(index: Int): Color = when (index.mod(3)) {
         0 -> lane1
         1 -> lane2
         else -> lane3
     }
-}
-
-/** WCAG contrast of two opaque colours, 1 to 21. */
-fun contrast(a: Color, b: Color): Float {
-    val x = a.luminance()
-    val y = b.luminance()
-    return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
 }
 
 private fun hex(rgb: Long) = Color(0xFF000000 or rgb)

@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "kind": "evt",
+  "method": "chat.items",
+  "machine": "m-7f3a",
+  "client": "c-12",
+  "body": {
+    "sessionId": "a1b2c3",
+    "items": [
+      {"seq": 256, "kind": "removed"},
+      {"seq": 257, "kind": "user", "queued": true},
+      {"seq": 259, "kind": "assistant", "text": "先把重试次数改成 5"},
+      {"seq": 260, "kind": "user", "text": "顺便把 README 也改了", "uuid": "5c1d9a40-7b9e-4c39-9f0e-2d8a6f3b1c77"}
+    ]
+  }
+}

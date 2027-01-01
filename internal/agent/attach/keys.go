@@ -103,6 +103,11 @@ func DenyKeys() []Step { return []Step{{Keys: keyEsc}} }
 // InterruptKeys interrupts the current turn.
 func InterruptKeys() []Step { return []Step{{Keys: keyEsc}} }
 
+// SendNowKeys sends the first batch of queued messages with Ctrl+X Ctrl+S.
+func SendNowKeys() []Step {
+	return []Step{{Keys: []byte("\x18"), Wait: 100 * time.Millisecond}, {Keys: []byte("\x13")}}
+}
+
 // CycleModeKeys moves to the next permission mode (Shift+Tab).
 func CycleModeKeys() []Step { return []Step{{Keys: keyShiftTab, Wait: keyWait}} }
 

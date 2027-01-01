@@ -131,27 +131,6 @@ class GlyphsTest {
         }
     }
 
-    @Test fun inkMiddleDotFollowsTheCustomAccent() {
-        compose.mainClock.autoAdvance = false
-        var accent by mutableStateOf(Color.Blue)
-        compose.setContent {
-            ClaudercTheme(darkTheme = false, accent = accent) {
-                Spinner(Modifier.testTag("dots"), size = 24.dp, color = Color.Black)
-            }
-        }
-        fun checkColors() {
-            val image = compose.onNodeWithTag("dots").captureToImage().asAndroidBitmap()
-            for ((cx, color) in listOf(5 to Color.Black, 12 to accent, 19 to Color.Black)) {
-                val x = cx * image.width / 24
-                assertTrue("dot at $cx has $color", (0 until image.height).any { image.getPixel(x, it) == color.toArgb() })
-            }
-        }
-        checkColors()
-        accent = Color.Magenta
-        compose.mainClock.advanceTimeByFrame()
-        checkColors()
-    }
-
     @Test fun redrawingTheSameHandSpinFrameDoesNotRebuildItsPaths() {
         for (kind in listOf(SpinKind.Dots, SpinKind.Burst)) {
             val cache = HandSpinPaths(kind, 14.dp)
@@ -169,7 +148,7 @@ class GlyphsTest {
     @Test fun onlyThe24DpMiddleDotHasAForegroundOutlineAroundItsAccentFill() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, accent = Color.Magenta) {
+            ClaudercTheme(darkTheme = false) {
                 // Magnify the 0.7-unit outline enough to sample its solid color.
                 CompositionLocalProvider(LocalDensity provides Density(4f)) {
                     Row {
@@ -183,10 +162,10 @@ class GlyphsTest {
         for (dp in listOf(18, 24)) {
             val image = compose.onNodeWithTag("dots$dp").captureToImage().asAndroidBitmap()
             val column = (0 until image.height).map { image.getPixel(image.width / 2, it) }
-            val fill = column.indexOf(Color.Magenta.toArgb())
+            val fill = column.indexOf(clauderc.app.ui.theme.LightColors.accent.toArgb())
             assertTrue("the center of the dot keeps its accent", fill >= 0)
             assertEquals(dp == 24, Color.Blue.toArgb() in column.take(fill))
-            assertEquals(dp == 24, Color.Blue.toArgb() in column.drop(column.lastIndexOf(Color.Magenta.toArgb()) + 1))
+            assertEquals(dp == 24, Color.Blue.toArgb() in column.drop(column.lastIndexOf(clauderc.app.ui.theme.LightColors.accent.toArgb()) + 1))
         }
     }
 

@@ -718,7 +718,7 @@ func TestMethodsListsAllChatMethods(t *testing.T) {
 	h := chat.New(chat.Options{})
 	defer h.Close()
 	want := map[protocol.Method]bool{
-		protocol.MethodChatOpen: true, protocol.MethodChatClose: true, protocol.MethodChatSend: true,
+		protocol.MethodChatOpen: true, protocol.MethodChatClose: true, protocol.MethodChatSend: true, protocol.MethodChatSendNow: true,
 		protocol.MethodChatAnswer: true, protocol.MethodChatInterrupt: true, protocol.MethodChatModels: true,
 		protocol.MethodChatHandback: true, protocol.MethodChatKeepAlive: true,
 		protocol.MethodChatSetModel: true, protocol.MethodChatSetPermissionMode: true, protocol.MethodChatCommands: true,

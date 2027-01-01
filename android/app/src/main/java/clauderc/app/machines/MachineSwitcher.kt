@@ -81,6 +81,7 @@ data class PendingEntry(
     val machineId: String,
     val machineName: String,
     val session: Session,
+    val os: String? = null,
 )
 
 /**
@@ -96,7 +97,7 @@ fun collectPendingOnline(
     val online = machines.filter { it.online }.associateBy { it.id }
     return sessions.entries.flatMap { (id, list) ->
         val m = online[id] ?: return@flatMap emptyList()
-        list.sessions.filter(::needsYou).map { s -> PendingEntry(m.id, m.name, s) }
+        list.sessions.filter(::needsYou).map { s -> PendingEntry(m.id, m.name, s, m.os) }
     }.sortedWith(
         compareByDescending<PendingEntry> { it.machineId == preferredMachineId }
             .thenByDescending { it.session.lastActiveAt },
