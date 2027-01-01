@@ -59,8 +59,10 @@ class FakeRelay(initial: ConnectionState = ConnectionState.Connected) : RelayLin
 
     override suspend fun request(method: String, machine: String?, body: JsonElement?, timeoutMillis: Long?): JsonElement {
         val sent = Sent(method, machine, body, timeoutMillis)
+        // Picked before the request shows: a test that waits for it may then change the answer for the next one.
+        val handler = handlers[method]
         requests += sent
-        return handlers[method]?.invoke(sent) ?: JsonObject(emptyMap())
+        return handler?.invoke(sent) ?: JsonObject(emptyMap())
     }
 }
 

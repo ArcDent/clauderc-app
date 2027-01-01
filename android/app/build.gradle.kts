@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
     alias(libs.plugins.android.application)
@@ -70,6 +71,8 @@ android {
                 // both fit next to the 4 GB Gradle daemon on a CI runner.
                 it.maxParallelForks = 2
                 it.maxHeapSize = "1g"
+                // By default a failure shows no line of the test itself, such as which wait timed out.
+                it.testLogging { exceptionFormat = TestExceptionFormat.FULL }
                 // Robolectric touches FileDescriptor internals, closed by default on JDK 21.
                 it.jvmArgs(
                     "--add-opens=java.base/java.io=ALL-UNNAMED",
