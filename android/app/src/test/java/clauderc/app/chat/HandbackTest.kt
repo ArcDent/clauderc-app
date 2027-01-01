@@ -124,6 +124,12 @@ class HandbackTest {
         return store to vm
     }
 
+    /** A page done opening. One still at it claims what an interrupt just stored too, so the counts of [claims] vary. */
+    private suspend fun openedPage(): Pair<ViewModelStore, ChatViewModel> {
+        val before = relay.sent(Method.CHAT_COMMANDS).size
+        return page().also { until { relay.sent(Method.CHAT_COMMANDS).size > before } }
+    }
+
     private suspend fun restartApp() {
         appScope.coroutineContext[Job]!!.cancelAndJoin()
         pages.forEach { it.clear() }
@@ -199,8 +205,7 @@ class HandbackTest {
             else throw RemoteException(ErrorCode.INTERNAL, "图片找不到")
         }
         answer(HandbackResult.PENDING)
-        val (_, vm) = page()
-        until { relay.sent(Method.CHAT_COMMANDS).isNotEmpty() }
+        val (_, vm) = openedPage()
         vm.interrupt()
         assertEquals("原话还在电脑输入框里", message(vm))
         val query = claims().single()
@@ -223,8 +228,7 @@ class HandbackTest {
 
     @Test fun disconnectAfterInterruptFindsTheOfferOnReopen() = runTest(dispatcher) {
         relay.on(Method.CHAT_INTERRUPT) { throw NotConnectedException() }
-        val (_, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (_, vm) = openedPage()
         vm.interrupt()
         relay.state.value = ConnectionState.Waiting(1, 0)
         eventually { vm.state.first { !it.online } }
@@ -378,7 +382,7 @@ class HandbackTest {
         val confirmed = CompletableDeferred<Unit>()
         relay.on(Method.CHAT_SEND) { send.await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
         relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
-        val (_, vm) = page()
+        val (_, vm) = openedPage()
         assertTrue(vm.send(original.text))
         until { relay.sent(Method.CHAT_SEND).isNotEmpty() }
         vm.interrupt()
@@ -403,8 +407,7 @@ class HandbackTest {
                 result(HandbackResult.TAKEN, "没能清空电脑上的输入框")
             }
         }
-        val (_, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (_, vm) = openedPage()
         vm.interrupt()
         assertEquals("没能清空电脑上的输入框", vm.messages.first())
         assertEquals(listOf(2_000L, 2_000L, 2_000L), attempts.zipWithNext { a, b -> b - a })
@@ -420,8 +423,7 @@ class HandbackTest {
                 throw RemoteException(ErrorCode.NOT_DELIVERED, "没能清空电脑上的输入框")
             }
         }
-        val (_, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (_, vm) = openedPage()
         vm.interrupt()
         assertEquals("未确认交还，可重新打开会话核对", vm.messages.first())
         assertEquals(List(3) { 2_000L }, attempts.zipWithNext { a, b -> b - a })
@@ -436,8 +438,7 @@ class HandbackTest {
             if (it.decode(ChatHandbackRequest.serializer()).query == true) throw NotConnectedException()
             throw RemoteException(ErrorCode.NOT_DELIVERED, "没能清空电脑上的输入框")
         }
-        val (store, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (store, vm) = openedPage()
         vm.interrupt()
         until { claims().size == 2 }
         assertEquals(listOf(null, true), claims().map { it.query })
@@ -456,8 +457,7 @@ class HandbackTest {
             image("image/jpeg", image)
         }
         offer(pictures)
-        val (store, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (store, vm) = openedPage()
         vm.addImage("已有.jpg", image.size.toLong()) { image }
         val attached = eventually { vm.state.first { it.attachments.isNotEmpty() } }.attachments.single()
         vm.interrupt()
@@ -481,8 +481,7 @@ class HandbackTest {
         offer(original.copy(images = listOf(HandbackImage("jpg", "image/jpeg"))))
         relay.on(Method.CHAT_IMAGE) { image("image/jpeg", image) }
         relay.on(Method.CHAT_HANDBACK) { confirm.await(); result(HandbackResult.TAKEN) }
-        val (store, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (store, vm) = openedPage()
         vm.interrupt()
         until { claims().size == 1 }
         store.clear()
@@ -510,8 +509,7 @@ class HandbackTest {
         offer(original.copy(images = listOf(HandbackImage("jpg", "image/jpeg"))))
         relay.on(Method.CHAT_IMAGE) { image("image/jpeg", bytes) }
         relay.on(Method.CHAT_HANDBACK) { confirm.await(); result(HandbackResult.TAKEN) }
-        val (store, vm) = page()
-        until { relay.sent(Method.CHAT_COMMANDS).isNotEmpty() }
+        val (store, vm) = openedPage()
         vm.addImage("发失败的.jpg", bytes.size.toLong()) { bytes }
         eventually { vm.state.first { it.attachments.isNotEmpty() } }
         assertTrue(vm.send("发失败的消息"))
@@ -538,8 +536,7 @@ class HandbackTest {
         val claim = CompletableDeferred<Unit>()
         relay.on(Method.CHAT_SEND) { send.await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
         relay.on(Method.CHAT_HANDBACK) { claim.await(); result(HandbackResult.VOID) }
-        val (store, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (store, vm) = openedPage()
         assertTrue(vm.send(original.text))
         until { relay.sent(Method.CHAT_SEND).isNotEmpty() }
         vm.interrupt()
@@ -558,8 +555,7 @@ class HandbackTest {
     @Test fun aVoidAfterProcessDeathRemovesOnlyThePersistedSendPrefix() = runTest(dispatcher) {
         relay.on(Method.CHAT_SEND) { CompletableDeferred<Unit>().await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
         relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
-        val (store, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (store, vm) = openedPage()
         assertTrue(vm.send(original.text))
         until { relay.sent(Method.CHAT_SEND).isNotEmpty() }
         vm.interrupt()
@@ -583,8 +579,7 @@ class HandbackTest {
         relay.on(Method.CHAT_IMAGE) { image("image/jpeg", offered) }
         val send = CompletableDeferred<Unit>()
         relay.on(Method.CHAT_SEND) { send.await(); kotlinx.serialization.json.JsonObject(emptyMap()) }
-        val (_, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (_, vm) = openedPage()
         vm.addImage("local.jpg", 3) { byteArrayOf(1, 2, 3) }
         eventually { vm.state.first { it.attachments.isNotEmpty() } }
         assertTrue(vm.send(""))
@@ -599,8 +594,7 @@ class HandbackTest {
 
     @Test fun successiveInterruptsKeepTheOlderRecordEvenWhenOpenOnlyAdvertisesTheNewOne() = runTest(dispatcher) {
         relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
-        val (_, vm) = page()
-        until { relay.sent(Method.CHAT_COMMANDS).isNotEmpty() }
+        val (_, vm) = openedPage()
         vm.interrupt()
         until { claims().size == 1 }
         val old = claims().first()
@@ -641,10 +635,9 @@ class HandbackTest {
     @Test fun aStoppedSessionCanReturnPendingTextBeforeTheNextMessageWakesIt() = runTest(dispatcher) {
         open(state = SessionState.Stopped)
         relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
-        val (_, vm) = page()
+        val (_, vm) = openedPage()
         vm.interrupt()
         until { claims().size == 1 }
-        eventually { vm.state.first { it.opened && it.state == SessionState.Stopped } }
         answer(HandbackResult.TAKEN)
         assertTrue(vm.send("继续"))
         assertEquals(original.text, draft(original.text))
@@ -655,7 +648,7 @@ class HandbackTest {
 
     @Test fun anotherDeviceCanHaveTakenTheOldRecordEvenWhenANewOneIsOffered() = runTest(dispatcher) {
         relay.on(Method.CHAT_HANDBACK) { throw NotConnectedException() }
-        val (_, vm) = page()
+        val (_, vm) = openedPage()
         vm.interrupt()
         until { claims().size == 1 }
         val next = Handback("boot-2", "下一段原话")
@@ -713,8 +706,7 @@ class HandbackTest {
             if (++calls == 1) throw RemoteException(ErrorCode.SESSION_NOT_FOUND, "missing")
             result(HandbackResult.VOID)
         }
-        val (_, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (_, vm) = openedPage()
         vm.interrupt()
         assertEquals("这条原话已经处理过了", message(vm))
         assertEquals(listOf(claims().first(), claims().first()), claims())
@@ -814,8 +806,7 @@ class HandbackTest {
 
     @Test fun longOriginalWithNoticeIsNotMovedAndLegacyRestoredStillAppends() = runTest(dispatcher) {
         relay.respond(Method.CHAT_INTERRUPT, ChatInterruptResponse.serializer(), ChatInterruptResponse(notice = "原话还在电脑输入框里"))
-        val (_, vm) = page()
-        eventually { vm.state.first { it.opened } }
+        val (_, vm) = openedPage()
         vm.typed("先补一句")
         vm.interrupt()
         assertEquals("原话还在电脑输入框里", message(vm))
