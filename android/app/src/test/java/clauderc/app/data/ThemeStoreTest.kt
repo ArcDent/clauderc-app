@@ -24,25 +24,27 @@ class ThemeStoreTest {
         val job = Job()
         val first = ThemeStore(PreferenceDataStoreFactory.create(scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + job), produceFile = { file }))
 
-        assertEquals(Appearance(ThemeMode.System, AccentChoice.Default), first.appearance.first())
+        assertEquals(Appearance(ThemeMode.System), first.appearance.first())
 
         first.setMode(ThemeMode.Dark)
-        first.setAccent(AccentChoice.Green)
         job.cancelAndJoin()
 
         // A new data store on the same file, as after the app restarts.
         val second = ThemeStore(PreferenceDataStoreFactory.create(scope = backgroundScope, produceFile = { file }))
-        assertEquals(Appearance(ThemeMode.Dark, AccentChoice.Green), second.appearance.first())
+        assertEquals(Appearance(ThemeMode.Dark), second.appearance.first())
     }
 
     /** Earlier versions had more looks to pick from; what they left in the file changes nothing. */
     @Test fun aLookPickedInAnEarlierVersionIsPassedOver() = runTest {
         val store = PreferenceDataStoreFactory.create(scope = backgroundScope, produceFile = { File(tmp.root, "old.preferences_pb") })
         store.edit {
+            it[stringPreferencesKey("appearance|accent")] = "Green"
             it[stringPreferencesKey("appearance|style")] = "Tile"
             it[stringPreferencesKey("appearance|plateInk")] = "Blue"
             it[stringPreferencesKey("appearance|mode")] = "Dark"
         }
-        assertEquals(Appearance(ThemeMode.Dark), ThemeStore(store).appearance.first())
+        val mode = ThemeStore(store).appearance.first().mode
+        assertEquals(ThemeMode.Dark, mode)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFD97757), clauderc.app.ui.theme.palette(mode == ThemeMode.Dark).accent)
     }
 }

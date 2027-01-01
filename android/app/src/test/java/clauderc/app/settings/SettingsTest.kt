@@ -12,23 +12,19 @@ import clauderc.app.testing.sampleSessions
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -41,7 +37,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import clauderc.app.ClaudercApp
 import clauderc.app.MainActivity
-import clauderc.app.data.AccentChoice
 import clauderc.app.data.Appearance
 import clauderc.app.data.Credential
 import clauderc.app.data.CredentialStore
@@ -71,7 +66,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The 设置 tab in the real app: light/dark, accents, animation, and connection/pairing. */
+/** The 设置 tab in the real app: light/dark and connection/pairing. */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w390dp-h844dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -79,12 +74,10 @@ class SettingsTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     private val theme get() = (compose.activity.application as ClaudercApp).container.theme
-    private val swatchNames = AccentChoice.entries.map { it.label }
 
     private fun resetLook() {
         runBlocking {
             theme.setMode(ThemeMode.System)
-            theme.setAccent(AccentChoice.Default)
         }
     }
 
@@ -117,10 +110,6 @@ class SettingsTest {
     }
 
     private val tabs = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-    private val swatches = SemanticsMatcher("is a swatch") { node ->
-        node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it in swatchNames } == true
-    }
-
     private fun backgroundPixel(): Int {
         val image = compose.onRoot().captureToImage()
         val px = IntArray(1)
@@ -138,37 +127,12 @@ class SettingsTest {
     @Test fun lightAndDarkRetintTheApp() {
         openSettings()
         compose.onNodeWithText("外观").assertIsDisplayed()
-        compose.onNodeWithText("点缀色").assertIsDisplayed()
 
         pick("浅色")
         compose.waitUntil("light background", 5_000) { backgroundPixel() == LightColors.bg.toArgb() }
 
         pick("深色")
         compose.waitUntil("dark background", 5_000) { backgroundPixel() == DarkColors.bg.toArgb() }
-    }
-
-    @Config(sdk = [30])
-    @Test fun noWallpaperAccentBeforeAndroid12() {
-        openSettings()
-        compose.onAllNodes(swatches).assertCountEquals(9)
-        compose.onAllNodes(hasContentDescription("跟随壁纸")).assertCountEquals(0)
-    }
-
-    @Test fun wallpaperAccentFollowsTheSystemColours() {
-        openSettings()
-        compose.onAllNodes(swatches).assertCountEquals(10)
-        compose.onNodeWithContentDescription("跟随壁纸").performClick()
-        waitForSelection(hasContentDescription("跟随壁纸"))
-        assertEquals(AccentChoice.Wallpaper, runBlocking { theme.appearance.first().accent })
-        val expected = dynamicLightColorScheme(compose.activity).primary.toArgb()
-        // The Wallpaper swatch itself renders the system dynamic primary colour.
-        val px = IntArray(1)
-        compose.waitUntil("跟随壁纸 swatch colour", 5_000) {
-            val swatch = compose.onNodeWithContentDescription("跟随壁纸").captureToImage()
-            swatch.readPixels(px, startX = swatch.width / 2, startY = swatch.height / 3, width = 1, height = 1)
-            px[0] == expected
-        }
-        assertEquals(expected, px[0])
     }
 
     @Test fun animationSectionIsRemovedFromSettings() {
@@ -178,23 +142,14 @@ class SettingsTest {
         compose.onAllNodes(hasText("动画")).assertCountEquals(0)
     }
 
-    @Test fun inkSettingsNamesTheAccentAndMorphsItsPanelsFromTheRows() {
+    @Test fun inkSettingsMorphsItsPanelsFromTheRows() {
         openSettings()
         compose.onNodeWithText("外观").assertIsDisplayed()
         compose.onNodeWithText("深浅色").assertIsDisplayed()
-        // Three equal parts across the page, and ten colours in two lines of five.
+        // Three equal parts across the page.
         val modes = listOf("跟随系统", "浅色", "深色").map { compose.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.width }
         assertEquals(modes[0], modes[1], 1f)
         assertEquals(modes[0], modes[2], 1f)
-        compose.onNodeWithTag("inkSwatches").performScrollTo()
-        compose.onAllNodes(swatches).assertCountEquals(10)
-        val lines = compose.onAllNodes(swatches).fetchSemanticsNodes().groupBy { it.boundsInRoot.top }
-        assertEquals(listOf(5, 5), lines.values.map { it.size })
-        compose.onNodeWithText(AccentChoice.Default.label).assertIsDisplayed()
-        compose.onNode(hasContentDescription(AccentChoice.Yellow.label)).performClick()
-        waitForSelection(hasContentDescription(AccentChoice.Yellow.label))
-        compose.onNodeWithText(AccentChoice.Yellow.label).assertIsDisplayed()
-
         // At the end of the page every row stands clear of the bar at the bottom.
         repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }
         compose.waitForIdle()
@@ -231,14 +186,10 @@ class SettingsTest {
     @Test fun picksSurviveRecreatingTheActivity() {
         openSettings()
         pick("深色")
-        compose.onNodeWithContentDescription("绿色").performClick()
-        waitForSelection(hasContentDescription("绿色"))
-        assertEquals(AccentChoice.Green, runBlocking { theme.appearance.first().accent })
 
         compose.activityRule.scenario.recreate()
         waitFor("深浅色")
         compose.onNodeWithText("深色").assertIsSelected()
-        compose.onNodeWithContentDescription("绿色").assertIsSelected()
     }
 }
 
@@ -255,9 +206,7 @@ class ConnectionSettingsTest {
             clauderc.app.ui.theme.ClaudercTheme(darkTheme = false) {
                 SettingsScreen(
                     look = clauderc.app.data.Appearance(),
-                    wallpaperAvailable = false,
                     onMode = { _, _ -> },
-                    onAccent = { _, _ -> },
                     relays = listOf(clauderc.app.net.RelayLink("wss://relay.example.com", "relay.example.com", clauderc.app.net.ConnectionState.Connected)),
                     onClearAll = { cleared++ },
                 )
@@ -282,7 +231,7 @@ class ConnectionSettingsTest {
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
                 SettingsScreen(
-                    Appearance(), false, { _, _ -> }, { _, _ -> }, machine = m, groups = groupSessions(list, names),
+                    Appearance(), { _, _ -> }, machine = m, groups = groupSessions(list, names),
                     onRenameProfile = { id, name -> saved += id to name; names = names + (id to name!!) },
                 )
             }
@@ -319,7 +268,7 @@ class ConnectionSettingsTest {
         val snack = SnackState()
         compose.setContent {
             ClaudercTheme(darkTheme = false) {
-                SettingsScreen(Appearance(), false, { _, _ -> }, { _, _ -> }, machine = machine("m-1", "工作室 Mac mini"), snack = snack)
+                SettingsScreen(Appearance(), { _, _ -> }, machine = machine("m-1", "工作室 Mac mini"), snack = snack)
             }
         }
         snack.show("预热没存上")
@@ -347,7 +296,7 @@ class ConnectionSettingsTest {
                 val links by hub.links.collectAsState()
                 ClaudercTheme(darkTheme = false) {
                     SettingsScreen(
-                        Appearance(), false, { _, _ -> }, { _, _ -> },
+                        Appearance(), { _, _ -> },
                         relays = links,
                         onClearAll = {
                             scope.launch {

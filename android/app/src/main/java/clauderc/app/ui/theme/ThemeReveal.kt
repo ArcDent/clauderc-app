@@ -142,10 +142,7 @@ fun ClaudercRoot(look: Appearance, content: @Composable () -> Unit) {
         ThemeMode.Dark -> true
     }
     CompositionLocalProvider(LocalAppearance provides look) {
-        ClaudercTheme(
-            darkTheme = dark,
-            accent = accentColor(look.accent, dark),
-        ) {
+        ClaudercTheme(darkTheme = dark) {
             ThemeRevealHost(key = look, content = content)
         }
     }

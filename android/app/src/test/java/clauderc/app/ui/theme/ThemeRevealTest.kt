@@ -3,7 +3,6 @@ package clauderc.app.ui.theme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,21 +15,17 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import clauderc.app.data.AccentChoice
 import clauderc.app.data.Appearance
 import clauderc.app.data.ThemeMode
 import clauderc.app.settings.SettingsScreen
@@ -56,7 +51,7 @@ class ThemeRevealTest {
     private val motion = ClaudercMotion()
     private lateinit var reveal: ThemeReveal
 
-    private val start = Appearance(ThemeMode.Light, AccentChoice.Blue)
+    private val start = Appearance(ThemeMode.Light)
 
     /** The nav bar's tabs picked, in order. */
     private val picked = mutableListOf<Int>()
@@ -71,12 +66,8 @@ class ThemeRevealTest {
                 Box(Modifier.fillMaxSize().background(Clauderc.colors.bg)) {
                     SettingsScreen(
                         look = look,
-                        wallpaperAvailable = false,
                         onMode = { m, at -> r.start(at) { look = look.copy(mode = m) } },
-                        onAccent = { a, at -> r.start(at) { look = look.copy(accent = a) } },
                     )
-                    // Something in the accent colour, far from the swatches.
-                    Box(Modifier.padding(4.dp).size(12.dp).background(Clauderc.colors.accent).testTag("accentProbe"))
                     GlassNavBar(
                         tabs = listOf(
                             NavTab("会话", Symbols.Forum, Symbols.ForumFilled),
@@ -150,26 +141,6 @@ class ThemeRevealTest {
         image = shot()
         assertClose("the far corner is dark at the end", DarkColors.bg.toArgb(), image.at(corner))
         assertFalse(reveal.running)
-    }
-
-    @Test fun accentSpreadsFromTheSwatch() {
-        app()
-        val green = compose.onNodeWithContentDescription("绿色")
-        val swatch = bounds(green)
-        // The ring round the picked swatch, a little inside its 38dp box.
-        val ring = Offset(swatch.center.x, swatch.center.y - with(compose.density) { 18.25.dp.toPx() })
-        val probe = bounds(compose.onNodeWithTag("accentProbe")).center
-        tapAndWaitForTheCircle(green)
-
-        val reach = with(compose.density) { 30.dp.toPx() }
-        while (reveal.radius.value < reach) compose.mainClock.advanceTimeByFrame()
-        var image = shot()
-        assertClose("the far accent is still blue", Color(0xFF007AFF).toArgb(), image.at(probe))
-        assertClose("the picked swatch already has its ring", LightColors.fg.toArgb(), image.at(ring))
-
-        compose.mainClock.advanceTimeBy(motion.durReveal.toLong())
-        image = shot()
-        assertClose("the far accent is green at the end", Color(0xFF34C759).toArgb(), image.at(probe))
     }
 
     /** The old page's picture covers the nav bar while the circle grows: a tap on a tab there switches nothing. */

@@ -1407,9 +1407,7 @@ class UpdateTest {
             ClaudercTheme(darkTheme = false) {
                 SettingsScreen(
                     look = Appearance(),
-                    wallpaperAvailable = false,
                     onMode = { _, _ -> },
-                    onAccent = { _, _ -> },
                     updateState = state,
                     onCheckUpdate = { clicks++ },
                     onDownloadUpdate = { clicks += 10 },
@@ -1549,8 +1547,8 @@ class UpdateTest {
             BigFont {
                 ClaudercTheme(darkTheme = false) {
                     SettingsScreen(
-                        look = Appearance(), wallpaperAvailable = false,
-                        onMode = { _, _ -> }, onAccent = { _, _ -> },
+                        look = Appearance(),
+                        onMode = { _, _ -> },
                         updateState = UpdateState(banner = banner),
                     )
                 }

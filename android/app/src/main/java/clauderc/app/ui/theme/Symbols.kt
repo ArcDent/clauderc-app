@@ -76,7 +76,6 @@ object Symbols {
     val Upload by lazy { symbol("upload", SymbolPaths.upload) }
     val Visibility by lazy { symbol("visibility", SymbolPaths.visibility) }
     val VisibilityOff by lazy { symbol("visibility_off", SymbolPaths.visibilityOff) }
-    val Wallpaper by lazy { symbol("wallpaper", SymbolPaths.wallpaper) }
 }
 
 // Material Symbols SVGs use viewBox "0 -960 960 960".

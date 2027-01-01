@@ -65,7 +65,6 @@ import clauderc.app.chat.ImageViewer
 import clauderc.app.chat.ToolThumb
 import clauderc.app.chat.ViewerImages
 import clauderc.app.chat.Viewing
-import clauderc.app.data.AccentChoice
 import clauderc.app.data.Appearance
 import clauderc.app.data.ThemeMode
 import clauderc.app.machines.InkHubSheet
@@ -1247,7 +1246,7 @@ class ScreensTest {
         )
         val patch = "@@ -1,14 +1,32 @@\n package protocol\n \n import (\n-\t\"testing\"\n+\t\"errors\"\n+\t\"testing\"\n )\n \n-func TestEnvelope(t *testing.T) {\n+func TestEnvelopeRoundTrip(t *testing.T) {\n"
         for ((tail, isDark) in brightness) {
-            val look = Appearance(if (isDark) ThemeMode.Dark else ThemeMode.Light, AccentChoice.Default)
+            val look = Appearance(if (isDark) ThemeMode.Dark else ThemeMode.Light)
             shot("page-02-sessions$tail", isDark, nav = 0, fresh = true) {
                 SessionsScreen(sessions, {}, {}, {}, { _, _ -> }, {}, {})
             }
@@ -1321,9 +1320,7 @@ class ScreensTest {
             shot("page-10-settings$tail", isDark, nav = 2) {
                 SettingsScreen(
                     look,
-                    wallpaperAvailable = true,
                     onMode = { _, _ -> },
-                    onAccent = { _, _ -> },
                     relays = relays,
                     versionName = "1.4.0",
                     machine = machineList.first(),

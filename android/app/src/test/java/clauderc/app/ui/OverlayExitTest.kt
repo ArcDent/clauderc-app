@@ -217,8 +217,7 @@ class OverlayExitTest {
             ClaudercTheme(darkTheme = false) {
                 SettingsScreen(
                     look = Appearance(),
-                    wallpaperAvailable = false,
-                    onMode = { _, _ -> }, onAccent = { _, _ -> },
+                    onMode = { _, _ -> },
                     relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
                     onClearAll = { cleared++ },
                 )
@@ -628,8 +627,7 @@ class OverlayExitTest {
                 if (showDisposeTest) {
                     SettingsScreen(
                         look = Appearance(),
-                        wallpaperAvailable = false,
-                        onMode = { _, _ -> }, onAccent = { _, _ -> },
+                        onMode = { _, _ -> },
                         relays = listOf(RelayLink("wss://relay.example.com", "relay.example.com", ConnectionState.Connected)),
                         onClearAll = { disposedActions++ },
                     )

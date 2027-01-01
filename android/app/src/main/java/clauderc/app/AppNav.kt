@@ -16,7 +16,6 @@ import clauderc.app.ui.theme.page
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
@@ -726,9 +725,7 @@ private fun SettingsTab(container: AppContainer) {
     val snack = tabSnack(container.selection, machineVm?.messages, MainTab.Settings)
     SettingsScreen(
         look = look,
-        wallpaperAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
         onMode = { mode, at -> pick(mode != look.mode, at) { store.setMode(mode) } },
-        onAccent = { accent, at -> pick(accent != look.accent, at) { store.setAccent(accent) } },
         relays = relays,
         onPair = { rect -> inkShell.openPair(rect, false) },
         onClearAll = { container.scope.launch { clearPairings(container.credentials::clear, container::notice) } },
@@ -1122,6 +1119,7 @@ private fun ChatRouteContent(container: AppContainer, r: ChatRoute, nav: NavHost
             onLoadOlder = vm::loadOlder,
             onSend = vm::send,
             onInterrupt = vm::interrupt,
+            onSendNow = vm::sendNow,
             onAllow = vm::allow,
             onDeny = vm::deny,
             onAnswer = vm::answerQuestions,
