@@ -84,7 +84,8 @@ class InkChatTest {
         ChatUiState(session = session("a", "甲", SessionState.Idle, "default"), loading = false, items = items)
 
     private fun entry(id: String, name: String, machineId: String = "m-1") =
-        PendingEntry(machineId, if (machineId == "m-1") "工作室 Mac mini" else "MacBook Pro", session(id, name, SessionState.Pending, "default"))
+        PendingEntry(machineId, if (machineId == "m-1") "工作室 Mac mini" else "MacBook Pro", session(id, name, SessionState.Pending, "default"),
+            os = if (machineId == "m-1") "darwin" else "ubuntu")
 
     /** Exactly these wait from now on. */
     private fun wait(vararg entries: PendingEntry) {
@@ -124,21 +125,25 @@ class InkChatTest {
 
     // ---- 「下一个」 ----
 
-    @Test fun theBarNamesTheMachineOnlyWhenItIsAnotherOneAndATapCountsOnce() {
+    @Test fun theBarUsesBothMachinesIconsAndOnlyNamesThemForAccessibility() {
         show()
         wait(entry("b", "重构路由层"))
         compose.waitForIdle()
         compose.onNodeWithText("下一个 · 重构路由层").assertIsDisplayed()
         compose.onNodeWithText("工作室 Mac mini").assertDoesNotExist()
         val one = bounds("nextBar").height
-        assertEquals(dp(52), one, 1f)
+        assertEquals(dp(48), one, 1f)
+        compose.onNodeWithContentDescription("下一个，工作室 Mac mini 上的 重构路由层").assertIsDisplayed()
+        compose.onNodeWithTag("nextOs:macos", useUnmergedTree = true).assertIsDisplayed()
         wait()
         compose.waitForIdle()
         assertEquals(0, bars())
         wait(entry("c", "实验数据表", "m-2"))
         compose.waitForIdle()
-        compose.onNodeWithText("MacBook Pro").assertIsDisplayed()
-        assertEquals("two lines are no taller", one, bounds("nextBar").height, 1f)
+        compose.onNodeWithText("MacBook Pro").assertDoesNotExist()
+        compose.onNodeWithContentDescription("下一个，MacBook Pro 上的 实验数据表").assertIsDisplayed()
+        compose.onNodeWithTag("nextOs:ubuntu", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(one, bounds("nextBar").height, 1f)
 
         compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("nextBar").performClick()
@@ -181,6 +186,29 @@ class InkChatTest {
         assertEquals(0, bars())
         update(state.copy(answering = false))
         assertEquals(1, bars())
+    }
+
+    @Test fun typingParksTheSameOfferAndTasksWithoutLosingTheBottom() {
+        state = state.copy(tasks = listOf(clauderc.app.protocol.ChatTask("1", "检查改动", status = "in_progress")))
+        show()
+        wait(entry("b", "别的会话"))
+        compose.waitForIdle()
+        val offer = next.offer!!
+        keyboard(true)
+        assertEquals(0, bars())
+        compose.onNodeWithTag("taskBar").assertDoesNotExist()
+        update(state.copy(items = state.items + reply(61)))
+        settle()
+        assertEquals(0, orbs())
+        keyboard(false)
+        assertEquals(1, bars())
+        assertTrue(offer === next.offer)
+        compose.onNodeWithTag("taskBar").assertIsDisplayed()
+        keyboard(true)
+        wait()
+        compose.waitForIdle()
+        keyboard(false)
+        assertEquals(0, bars())
     }
 
     // ---- back to the latest ----

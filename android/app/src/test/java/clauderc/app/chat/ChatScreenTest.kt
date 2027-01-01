@@ -852,7 +852,7 @@ class ChatScreenTest {
         val state = baseState().copy(switchingMode = true)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            ClaudercTheme(darkTheme = false, accent = Color.Magenta) { fg = Clauderc.colors.fg; ChatScreen(state, ChatActions()) }
+            ClaudercTheme(darkTheme = false) { fg = Clauderc.colors.fg; ChatScreen(state, ChatActions()) }
         }
         compose.onNodeWithTag("inkChatCtlPill").performClick()
         compose.mainClock.advanceTimeBy(1000)
@@ -985,10 +985,13 @@ class ChatScreenTest {
         )
         compose.setContent { ClaudercTheme(darkTheme = false) { ChatScreen(state, ChatActions()) } }
         assertEquals(1, compose.onAllNodesWithText("排队中").fetchSemanticsNodes().size)
-        // The formal entry replaces it under the same seq.
-        state = state.copy(items = listOf(state.items[0], ChatItem(2, ItemKind.USER, text = "排队的消息")))
+        val key = state.queue.single().key
+        state = state.copy(
+            items = listOf(state.items[0], ChatItem(3, ItemKind.USER, text = "排队的消息")),
+            keys = mapOf(3L to key), deliveredBatch = listOf(key),
+        )
         compose.onNodeWithText("排队中").assertDoesNotExist()
-        state = state.copy(outgoing = listOf(Outgoing(1, "/compact", emptyList(), afterSeq = 2, queued = true)))
+        state = state.copy(outgoing = listOf(Outgoing(1, "/compact", emptyList(), afterSeq = 3, queued = true)))
         compose.onNodeWithText("/compact").assertIsDisplayed()
         compose.onNodeWithText("排队中").assertIsDisplayed()
     }

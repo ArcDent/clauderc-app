@@ -78,6 +78,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -351,9 +352,11 @@ internal fun RunsText(
     style: TextStyle = UserBubbleText,
     softWrap: Boolean = true,
     promoteMath: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
+    onBubbleLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     if (!promoteMath || !softWrap || runs.none { it.kind == RunKind.MATH }) {
-        InlineRunsText(runs, shown, color, modifier, style, softWrap)
+        InlineRunsText(runs, shown, color, modifier, style, softWrap, maxLines = maxLines, onBubbleLayout = onBubbleLayout)
         return
     }
     val fontSize = style.fontSize.takeIf { it.isSpecified } ?: BubbleText.fontSize
@@ -402,6 +405,8 @@ private fun InlineRunsText(
     style: TextStyle = BubbleText,
     softWrap: Boolean = true,
     premeasured: Map<String, InlineTextContent>? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    onBubbleLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val links = remember { TextLinks() }
     val codeSpots = remember { CodeSpots() }
@@ -448,7 +453,10 @@ private fun InlineRunsText(
             style = style,
             softWrap = softWrap,
             inlineContent = math,
+            maxLines = maxLines,
+            overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
             onTextLayout = {
+                onBubbleLayout?.invoke(it)
                 links.laidOut(it)
                 codeSpots.laidOut(it)
             },

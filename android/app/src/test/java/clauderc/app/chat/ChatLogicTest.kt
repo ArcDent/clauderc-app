@@ -16,6 +16,9 @@ import clauderc.app.protocol.ChatRewindResponse
 import clauderc.app.protocol.ChatPendingEvent
 import clauderc.app.protocol.ChatSendRequest
 import clauderc.app.protocol.ChatSendResponse
+import clauderc.app.protocol.ChatSendNowRequest
+import clauderc.app.protocol.ChatSendNowResponse
+import clauderc.app.protocol.SessionIdRequest
 import clauderc.app.protocol.ChatSetModelRequest
 import clauderc.app.protocol.ChatSetPermissionModeRequest
 import clauderc.app.protocol.ChatStateEvent
@@ -201,6 +204,164 @@ class ChatLogicTest {
         val status = ToolCall("command-103", "!", "! git status", buildJsonObject { put("args", "git status") })
         val left = settleOutgoing(out, listOf(ChatItem(102, ItemKind.TOOL, tool = ls), ChatItem(103, ItemKind.TOOL, tool = status)))
         assertTrue(left.isEmpty())
+    }
+
+    private fun working(vararg items: ChatItem): ChatViewModel {
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(items.toList(), state = SessionState.Working))
+        relay.respond(Method.CHAT_SEND, ChatSendResponse.serializer(), ChatSendResponse(queued = true))
+        return viewModel()
+    }
+
+    private fun queued(seq: Long, body: String? = null) = ChatItem(seq, ItemKind.USER, text = body, queued = true)
+    private fun removed(seq: Long) = ChatItem(seq, ItemKind.REMOVED)
+
+    @Test fun theQueueKeepsOneCopyWhenTheRecordBeatsTheAcknowledgement() = runTest(dispatcher) {
+        val vm = working(queued(1, "电脑排的"))
+        val gate = hold(Method.CHAT_SEND) { ProtocolJson.encodeToJsonElement(ChatSendResponse.serializer(), ChatSendResponse(true)) }
+        vm.send("手机排的")
+        val key = vm.state.value.queue.last().key
+        assertFalse(vm.state.value.queue.last().ready)
+        pushItems(1, queued(2, "手机排的"), text(3))
+        assertEquals(listOf("电脑排的", "手机排的"), vm.state.value.queue.map { it.text })
+        assertFalse(vm.state.value.queue.last().ready)
+        vm.sendNow()
+        assertTrue(relay.sent(Method.CHAT_SEND_NOW).isEmpty())
+        gate.complete(Unit)
+        assertTrue(vm.state.value.queue.all { it.ready })
+        assertEquals(key, vm.state.value.queue.last().key)
+    }
+
+    @Test fun anIdleSendDoesNotJoinTheQueueWhenTheSessionStartsWorking() = runTest(dispatcher) {
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(emptyList()))
+        val vm = viewModel()
+        val gate = hold(Method.CHAT_SEND)
+        vm.send("第一句")
+        relay.event(Method.CHAT_STATE, "m-1", ChatStateEvent.serializer(), ChatStateEvent("s-need", SessionState.Working))
+        assertTrue(vm.state.value.queue.isEmpty())
+        assertEquals("第一句", vm.state.value.outgoing.single().text)
+        gate.complete(Unit)
+    }
+
+    @Test fun blankRecordsShowOnlyAsThisPhonesCommandsAndLeaveBeforeTheirRowsArrive() = runTest(dispatcher) {
+        val vm = working(queued(1))
+        assertTrue(vm.state.value.queue.isEmpty())
+        vm.send("/compact")
+        vm.send("/model opus")
+        pushItems(1, queued(3), queued(2), queued(4, "继续"))
+        val queue = vm.state.value.queue
+        assertEquals(listOf("/compact", "/model opus", "继续"), queue.map { it.text })
+        assertEquals(listOf(true, true, false), queue.map { it.command })
+        pushItems(2, removed(1), ChatItem(5, ItemKind.TOOL, tool = ToolCall("command-5", "/help", "/help")))
+        pushItems(3, removed(2))
+        assertEquals(listOf("/model opus", "继续"), vm.state.value.queue.map { it.text })
+        val out = vm.state.value.outgoing.first()
+        assertTrue(out.delivered && !out.queued)
+        pushItems(4, ChatItem(6, ItemKind.TOOL, tool = ToolCall("command-6", "/compact", "/compact")))
+        assertEquals(queue[0].key, vm.state.value.keys[6L])
+        assertEquals("/model opus", vm.state.value.outgoing.single().text)
+    }
+
+    @Test fun aQueuedPhotoStaysUntilTheRealImageRowAndAComputerPlaceholderGetsALabel() = runTest(dispatcher) {
+        val vm = working(queued(1, "[Image #1]"))
+        vm.addImage("图.jpg", 3) { byteArrayOf(1, 2, 3) }
+        vm.send("")
+        val key = vm.state.value.queue.last().key
+        pushItems(1, queued(2, "[Image #2]"))
+        assertEquals(listOf("[图片]", ""), vm.state.value.queue.map { it.text })
+        assertEquals("图.jpg", vm.state.value.queue.last().local!!.attachments.single().name)
+        val pic = clauderc.app.protocol.Image("image/jpeg", "AA==", id = "remote")
+        pushItems(2, removed(1), removed(2), ChatItem(3, ItemKind.USER, images = listOf(pic)), ChatItem(4, ItemKind.USER, images = listOf(pic)))
+        assertTrue(vm.state.value.queue.isEmpty())
+        assertTrue(vm.state.value.outgoing.isEmpty())
+        assertEquals(key, vm.state.value.keys[4L])
+    }
+
+    @Test fun aPhotoAcknowledgedWhileIdleAlsoWaitsForTheTranscript() = runTest(dispatcher) {
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(emptyList()))
+        val vm = viewModel()
+        vm.addImage("图.jpg", 3) { byteArrayOf(1, 2, 3) }
+        vm.send("")
+        assertTrue(vm.state.value.outgoing.single().delivered)
+        pushItems(1, ChatItem(1, ItemKind.USER, images = listOf(clauderc.app.protocol.Image("image/jpeg", "AA=="))))
+        assertTrue(vm.state.value.outgoing.isEmpty())
+    }
+
+    @Test fun sendNowNamesTheLastMessageBeforeTheCommandOrTheCommandAlone() = runTest(dispatcher) {
+        val vm = working()
+        relay.respond(Method.CHAT_SEND_NOW, ChatSendNowResponse.serializer(), ChatSendNowResponse(true))
+        vm.send("一")
+        vm.sendNow()
+        assertTrue("its record has not come", relay.sent(Method.CHAT_SEND_NOW).isEmpty())
+        vm.send("/compact")
+        pushItems(1, queued(1, "一"), queued(2, "二"), queued(3), queued(4, "三"))
+        vm.sendNow()
+        pushItems(2, removed(1), text(5, ItemKind.USER, "一"), removed(2), text(6, ItemKind.USER, "二"))
+        vm.sendNow()
+        assertEquals(listOf(2L, 3L), relay.sent(Method.CHAT_SEND_NOW).map { it.decode(ChatSendNowRequest.serializer()).through })
+    }
+
+    @Test fun aMessageTakenBackOnTheComputerLeavesNothingBehind() = runTest(dispatcher) {
+        val vm = working(queued(1, "电脑排的"))
+        vm.send("手机排的")
+        vm.send("/compact")
+        pushItems(1, queued(2, "手机排的"), queued(3))
+        assertEquals(3, vm.state.value.queue.size)
+        pushItems(2, removed(1).copy(returned = true), removed(2).copy(returned = true), removed(3).copy(returned = true))
+        assertTrue(vm.state.value.queue.isEmpty())
+        assertTrue(vm.state.value.outgoing.isEmpty())
+        assertTrue(vm.state.value.deliveredBatch.isEmpty())
+    }
+
+    @Test fun duplicateWordsTakeTheirKeysInOrderAcrossSeparatePushesAndOnlyThePrefixLeaves() = runTest(dispatcher) {
+        val vm = working(queued(1, "同一句"))
+        vm.send("同一句")
+        pushItems(1, queued(2, "同一句"), queued(3), queued(4, "后来一句"))
+        val queue = vm.state.value.queue
+        assertEquals(3, queue.size)
+        pushItems(2, removed(1), text(5, ItemKind.ASSISTANT, "上轮末尾"), text(6, ItemKind.USER, "同一句"))
+        assertEquals(listOf(queue[0].key), vm.state.value.deliveredBatch)
+        assertEquals(queue.drop(1), vm.state.value.queue)
+        assertEquals(queue[0].key, vm.state.value.keys[6L])
+        pushItems(3, removed(2), text(7, ItemKind.USER, "同一句"))
+        assertEquals(listOf(queue[1].key), vm.state.value.deliveredBatch)
+        assertEquals(queue.drop(2), vm.state.value.queue)
+        assertEquals(queue[1].key, vm.state.value.keys[7L])
+        assertTrue(vm.state.value.outgoing.isEmpty())
+    }
+
+    @Test fun aSendNowRequestExcludesAnotherTapAndInterruptAndWaitsForTheItems() = runTest(dispatcher) {
+        val vm = working(queued(1, "发这句"))
+        val gate = hold(Method.CHAT_SEND_NOW) { ProtocolJson.encodeToJsonElement(ChatSendNowResponse.serializer(), ChatSendNowResponse(true)) }
+        vm.sendNow()
+        assertTrue(vm.state.value.sendingNow)
+        vm.sendNow()
+        vm.interrupt()
+        assertTrue(relay.sent(Method.CHAT_INTERRUPT).isEmpty())
+        assertEquals(ChatSendNowRequest("s-need", 1), relay.sent(Method.CHAT_SEND_NOW).single().decode(ChatSendNowRequest.serializer()))
+        gate.complete(Unit)
+        assertFalse(vm.state.value.sendingNow)
+        assertEquals(1, vm.state.value.queue.size)
+        pushItems(1, removed(1), text(2, ItemKind.USER, "发这句"))
+        assertTrue(vm.state.value.queue.isEmpty())
+        assertNull(withTimeoutOrNull(1_000) { vm.messages.first() })
+    }
+
+    @Test fun aFailedSendNowCanBeTappedAgainAndDistinguishesAnOlderMachine() = runTest(dispatcher) {
+        val vm = working(queued(1, "先等一下"))
+        relay.respond(Method.CHAT_SEND_NOW, ChatSendNowResponse.serializer(), ChatSendNowResponse())
+        vm.sendNow()
+        assertEquals("没能立即发送，还在排队", vm.messages.first())
+        relay.fail(Method.CHAT_SEND_NOW, ErrorCode.NOT_DELIVERED)
+        vm.sendNow()
+        assertEquals("没能立即发送，还在排队", vm.messages.first())
+        relay.fail(Method.CHAT_SEND_NOW, ErrorCode.UNKNOWN_METHOD)
+        vm.sendNow()
+        assertEquals("这台目标机的程序还不支持立即发送", vm.messages.first())
+        assertFalse(vm.state.value.sendingNow)
+        assertEquals(1, vm.state.value.queue.size)
+        relay.state.value = ConnectionState.Waiting(1, 0)
+        vm.sendNow()
+        assertEquals(3, relay.sent(Method.CHAT_SEND_NOW).size)
     }
 
     @Test fun aQueuedCommandIsMarkedUntilItRuns() = runTest(dispatcher) {
@@ -1482,6 +1643,63 @@ class ChatLogicTest {
         assertEquals("没送到的消息", vm.state.value.restore?.text)
         assertTrue("user is told it was not delivered", notices.any { it.contains("没有送到") })
         job.cancel()
+    }
+
+    /** Sends [text], loses the answer and reconnects to a snapshot that also holds [found]. */
+    private fun reopenAfterLosing(text: String, found: List<ChatItem>, working: Boolean): ChatViewModel {
+        var state = if (working) SessionState.Working else SessionState.Idle
+        var items = listOf(text(1, ItemKind.USER, "旧消息"))
+        relay.on(Method.CHAT_OPEN) { ProtocolJson.encodeToJsonElement(ChatOpenResponse.serializer(), ChatOpenResponse(items, state = state)) }
+        val gate = hold(Method.CHAT_SEND) { throw clauderc.app.net.NotConnectedException() }
+        val vm = viewModel()
+        assertTrue(vm.send(text))
+        relay.state.value = ConnectionState.Waiting(1, 0)
+        gate.complete(Unit)
+        state = SessionState.Working
+        items = items + found
+        relay.state.value = ConnectionState.Connected
+        return vm
+    }
+
+    @Test fun aLostReplySettlesOnItsOwnWordsInTheQueueEvenIfThePhoneStillSawItIdle() = runTest(dispatcher) {
+        val vm = reopenAfterLosing("排上了的消息", listOf(queued(2, "排上了的消息")), working = false)
+        assertNull(vm.state.value.restore)
+        assertEquals("排上了的消息", vm.state.value.queue.single().local?.text)
+        assertTrue(vm.state.value.queue.single().ready)
+    }
+
+    @Test fun aBlankRecordDoesNotSettleACommandWhoseReplyWasLost() = runTest(dispatcher) {
+        val vm = reopenAfterLosing("/todolist-workflow 做这个", listOf(queued(2)), working = true)
+        assertEquals("/todolist-workflow 做这个", vm.state.value.restore?.text)
+        assertTrue(vm.state.value.queue.isEmpty())
+    }
+
+    @Test fun whatLeftTheQueueWhileAwayDoesNotWaitForever() = runTest(dispatcher) {
+        val vm = working(text(1))
+        vm.send("排着的消息")
+        vm.send("/compact")
+        pushItems(1, queued(2, "排着的消息"), queued(3))
+        assertEquals(2, vm.state.value.queue.size)
+        relay.state.value = ConnectionState.Waiting(1, 0)
+        relay.respond(Method.CHAT_OPEN, ChatOpenResponse.serializer(), ChatOpenResponse(listOf(text(1), text(4)), state = SessionState.Working))
+        relay.state.value = ConnectionState.Connected
+        assertTrue(vm.state.value.queue.isEmpty())
+        // The command may be running, and its row comes once it is done.
+        assertEquals(listOf("/compact" to true), vm.state.value.outgoing.map { it.text to it.delivered })
+    }
+
+    @Test fun pictureOriginalsFollowTheKeysWhenTheComputerSentTheSameWords() = runTest(dispatcher) {
+        val vm = working(queued(1, "[Image #1] 看图"))
+        vm.addImage("图.jpg", 3) { byteArrayOf(1, 2, 3) }
+        vm.send("看图")
+        pushItems(1, queued(2, "[Image #2] 看图"))
+        fun pic(id: String) = listOf(clauderc.app.protocol.Image("image/jpeg", "AA==", id = id))
+        pushItems(
+            2, removed(1), removed(2),
+            ChatItem(3, ItemKind.USER, text = "[Image #1] 看图", images = pic("computer")),
+            ChatItem(4, ItemKind.USER, text = "[Image #2] 看图", images = pic("phone")),
+        )
+        assertEquals(setOf("phone"), vm.state.value.wholeImages.keys)
     }
 
     @Test fun lostPictureOnlyReplySettlesFromTheReopenSnapshotButUsesTheRemoteOriginals() = runTest(dispatcher) {

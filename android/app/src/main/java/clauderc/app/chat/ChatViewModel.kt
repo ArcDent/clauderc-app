@@ -36,6 +36,8 @@ import clauderc.app.protocol.ChatOpenResponse
 import clauderc.app.protocol.ChatPendingEvent
 import clauderc.app.protocol.ChatTask
 import clauderc.app.protocol.ChatTasksEvent
+import clauderc.app.protocol.ChatSendNowRequest
+import clauderc.app.protocol.ChatSendNowResponse
 import clauderc.app.protocol.ChatSendRequest
 import clauderc.app.protocol.ChatSendResponse
 import clauderc.app.protocol.ChatSetModelRequest
@@ -138,6 +140,8 @@ data class Outgoing(
     val draft: Boolean = true,
     /** Stable per-send id for agent-side deduplication. */
     val clientReqId: String = java.util.UUID.randomUUID().toString(),
+    /** Starting a turn from idle must not move its bubble into the queue when the state changes. */
+    val sentWhileWorking: Boolean = false,
 )
 
 /** A send that failed; [out] goes back to the composer unless the transcript showed it meanwhile. */
@@ -182,11 +186,83 @@ fun settleOutgoing(outgoing: List<Outgoing>, delivered: List<ChatItem>): List<Ou
  * The list keys of [delivered] items that show an outgoing message: the outgoing bubble's own key,
  * so the bubble turns into the transcript's item in place instead of one fading out and another in.
  */
-fun deliveredKeys(outgoing: List<Outgoing>, delivered: List<ChatItem>): Map<Long, String> =
-    matchOutgoing(outgoing, delivered).associate { (o, item) -> item.seq to outgoingKey(o) }
+fun deliveredKeys(
+    outgoing: List<Outgoing>, delivered: List<ChatItem>, leaving: List<QueueMessage> = emptyList(),
+): Map<Long, String> {
+    val keys = mutableMapOf<Long, String>()
+    if (leaving.isNotEmpty()) {
+        // Those leaving the queue go first: a later identical send must not take an earlier one's key.
+        val pending = leaving.toMutableList()
+        for (item in delivered.sortedBy { it.seq }) {
+            val hit = pending.firstOrNull { it.matches(item) } ?: continue
+            pending.remove(hit)
+            keys[item.seq] = hit.key
+        }
+    }
+    val rest = if (keys.isEmpty()) delivered else delivered.filterNot { it.seq in keys }
+    for ((out, item) in matchOutgoing(outgoing, rest)) keys[item.seq] = outgoingKey(out)
+    return keys
+}
 
 /** The list key of an outgoing bubble. */
 fun outgoingKey(o: Outgoing) = "out-${o.id}"
+
+/** A queued record and its local original share one place, even if the push beats chat.send. */
+data class QueueMessage(val item: ChatItem?, val local: Outgoing?) {
+    val key = local?.let(::outgoingKey) ?: "queue-${item!!.seq}"
+    val ready = local == null || local.queued
+    val pictures = local?.attachments?.size?.takeIf { it > 0 } ?: item?.images.orEmpty().size
+    val command = if (item == null) local!!.text.startsWith('/') else item.text.isNullOrBlank() && item.images.isNullOrEmpty()
+    val text = when {
+        local != null -> if (local.attachments.isEmpty()) local.text else withoutImagePlaceholders(local.text)
+        else -> withoutImagePlaceholders(item?.text.orEmpty()).ifEmpty { if (item?.images.isNullOrEmpty()) "[图片]" else "" }
+    }
+
+    fun matches(next: ChatItem): Boolean = when {
+        next.queued == true || next.seq <= (item?.seq ?: local!!.afterSeq) -> false
+        command -> when {
+            next.tool?.let(::isCommand) == true -> next.tool.summary.endsWith(text)
+            else -> next.kind == ItemKind.USER && next.text == text
+        }
+        next.kind != ItemKind.USER -> false
+        else -> withoutImagePlaceholders(next.text.orEmpty()) == withoutImagePlaceholders((local?.text ?: item?.text).orEmpty())
+    }
+}
+
+private val Outgoing.mayWait get() = queued || sentWhileWorking
+
+private fun ChatItem.inQueue() = kind == ItemKind.USER && queued == true
+
+/** The messages waiting in the queue. A blank record that is no command of this phone's may be another session's, so it is left out. */
+internal fun queueMessages(items: List<ChatItem>, outgoing: List<Outgoing>): List<QueueMessage> {
+    val records = items.filter { it.inQueue() }.sortedBy { it.seq }
+    val waiting = outgoing.filter { !it.delivered }.toMutableList()
+    return buildList {
+        for (item in records) {
+            val raw = item.text.orEmpty().trim()
+            val blank = raw.isEmpty() && item.images.isNullOrEmpty()
+            val pictures = item.images?.takeIf { it.isNotEmpty() }?.size ?: imagePlaceholders.find(raw)?.value.orEmpty().count { it == '[' }
+            val local = waiting.firstOrNull { out ->
+                item.seq > out.afterSeq && when {
+                    // A blank is no proof that a command whose answer was lost got there.
+                    blank -> out.mayWait && !out.uncertain && out.text.startsWith('/')
+                    out.attachments.isEmpty() -> raw == out.text
+                    else -> (pictures == 0 || pictures == out.attachments.size) &&
+                        withoutImagePlaceholders(raw) == withoutImagePlaceholders(out.text)
+                }
+            }
+            if (local != null) waiting.remove(local)
+            if (local != null || !blank) add(QueueMessage(item, local))
+        }
+        waiting.filter { it.mayWait }.forEach { add(QueueMessage(null, it)) }
+    }
+}
+
+/** What one press of 立即发送 sends: the messages before the first slash command, or that command alone. */
+internal fun firstBatch(queue: List<QueueMessage>): List<QueueMessage> = queue.takeWhile { !it.command }.ifEmpty { queue.take(1) }
+
+/** The seq that batch ends with; null while a message in the queue is unconfirmed or its record is on its way. */
+internal fun sendThrough(queue: List<QueueMessage>): Long? = firstBatch(queue).lastOrNull()?.item?.seq.takeIf { queue.all { it.ready } }
 
 private val imagePlaceholders = Regex("""(?:\[Image #[1-9][0-9]*\]\s*)*""")
 
@@ -205,6 +281,7 @@ private fun matchOutgoing(
     val left = outgoing.toMutableList()
     val matched = mutableListOf<Pair<Outgoing, ChatItem>>()
     for (item in delivered) {
+        if (item.inQueue()) continue
         val user = item.kind == ItemKind.USER
         val shown = when {
             user && !item.images.isNullOrEmpty() -> withoutImagePlaceholders(item.text.orEmpty())
@@ -214,7 +291,7 @@ private fun matchOutgoing(
         }
         val hit = left.firstOrNull { o ->
             !o.beforeOpen && item.seq > o.afterSeq && when {
-                o.pictureOnly -> matchUncertainPictures && o.uncertain && user &&
+                o.pictureOnly -> (o.delivered || o.queued || matchUncertainPictures && o.uncertain) && user &&
                     item.images?.size == o.attachments.size && shown.isEmpty()
                 user -> {
                     val typed = if (o.attachments.isEmpty()) o.text else withoutImagePlaceholders(o.text)
@@ -451,6 +528,9 @@ data class ChatUiState(
     val attachments: List<Attachment> = emptyList(),
     val attachError: String? = null,
     val sending: Boolean = false,
+    val sendingNow: Boolean = false,
+    /** List keys of the messages that left the queue last, oldest first. */
+    val deliveredBatch: List<String> = emptyList(),
     /** Messages sent from this phone that the transcript has not shown yet, oldest first. */
     val outgoing: List<Outgoing> = emptyList(),
     /** List keys of items that took over an outgoing bubble, by seq; see [deliveredKeys]. */
@@ -490,7 +570,10 @@ data class ChatUiState(
     /** The session's prompt cache and keep-alive state; null when unavailable or for a subagent. */
     val cache: SessionCache? = session?.cache,
     val stopping: Boolean = false,
-)
+) {
+    val queue get() = queueMessages(items, outgoing)
+    val showSendNow get() = online && state == SessionState.Working && !stopping && pending == null && !answering && !unknownDialog
+}
 
 /**
  * A reply drawn on the computer's screen and not yet in the transcript. [key] is its bubble's list key: the
@@ -527,7 +610,7 @@ private fun ChatItem.startsTurn() = kind == ItemKind.USER && queued != true
 
 /** True when the latest reply since the last user message begins with [partial], ignoring markdown and spacing. */
 private fun writtenAlready(items: List<ChatItem>, partial: String): Boolean {
-    val reply = items.subList(items.indexOfLast { it.kind == ItemKind.USER } + 1, items.size).lastOrNull { it.kind == ItemKind.ASSISTANT } ?: return false
+    val reply = items.subList(items.indexOfLast { it.startsTurn() } + 1, items.size).lastOrNull { it.kind == ItemKind.ASSISTANT } ?: return false
     val written = letters(reply.text.orEmpty())
     val drawn = letters(partial).take(40)
     return drawn.isNotEmpty() && written.startsWith(drawn)
@@ -800,29 +883,41 @@ class ChatViewModel(
                     notice = null,
                     partial = null,
                     outgoing = outbox.outgoing.value,
-                    keys = deliveredKeys(before, fresh),
+                    keys = deliveredKeys(before, fresh), deliveredBatch = emptyList(),
                 )
             }
         } else {
-            val settledUncertain = mutableListOf<Outgoing>()
+            val previous = _state.value
+            val queue = previous.queue
+            val removed = e.items.filter { it.kind == ItemKind.REMOVED }.associateBy { it.seq }
+            val leaving = queue.filter { it.item?.seq in removed }
+            val paired = queue.filter { it.item != null }.mapNotNull { it.local?.id }.toSet()
+            val available = if (reconcile) outbox.outgoing.value.filterNot { it.id in paired } else emptyList()
+            val keys = deliveredKeys(available, e.items, leaving)
+            // Only a command that starts to run leaves before its row comes; the others that leave alone were taken back.
+            val sent = queue.filter { it.key in keys.values || it in leaving && it.command && removed.getValue(it.item!!.seq).returned != true }
             val before = if (!reconcile) emptyList() else outbox.outgoing.getAndUpdate { o ->
-                val matched = matchOutgoing(o, e.items).map { it.first.id }.toSet()
-                if (matched.isEmpty()) o
-                else {
-                    o.filter { it.id in matched && it.uncertain }.forEach { settledUncertain += it }
-                    o.filter { it.id !in matched }
+                o.mapNotNull { out ->
+                    when {
+                        outgoingKey(out) in keys.values -> null
+                        sent.any { it.local?.id == out.id } -> out.copy(queued = false, delivered = true)
+                        leaving.any { it.local?.id == out.id } -> null
+                        else -> out
+                    }
                 }
             }
-            settledUncertain.forEach(::clearSettledDraft)
-            val localImgs = rememberSentImages(before, e.items)
+            val settled = before.filter { outgoingKey(it) in keys.values }
+            settled.filter { it.uncertain }.forEach(::clearSettledDraft)
+            val own = settled.map(::outgoingKey)
+            val localImgs = rememberSentImages(settled, e.items.filter { keys[it.seq] in own })
             _state.update {
-                // The written reply takes over the bubble its screen preview was typing in.
                 val taker = takeOver(it.partial, e.items)
                 it.copy(
                     items = mergeNewer(it.items, e.items), notice = null,
                     outgoing = outbox.outgoing.value,
                     wholeImages = it.wholeImages + localImgs,
-                    keys = it.keys + deliveredKeys(before, e.items) + listOfNotNull(taker?.let { t -> t.seq to it.partial!!.key }),
+                    keys = it.keys + keys + listOfNotNull(taker?.let { t -> t.seq to it.partial!!.key }),
+                    deliveredBatch = if (sent.isEmpty()) it.deliveredBatch else sent.map { m -> m.key },
                     partial = if (taker != null || turnChanged(it.partial, e.items)) null else it.partial,
                 )
             }
@@ -966,21 +1061,31 @@ class ChatViewModel(
                     uncertainFound.clear()
                     uncertainLost.clear()
                     // A picture-only row can settle a lost reply, but cannot identify the device's original bytes.
-                    val matched = matchOutgoing(o.map(::atSnapshot), snap, matchUncertainPictures = true).map { it.first.id }.toSet()
+                    val anchored = o.map(::atSnapshot)
+                    val waiting = queueMessages(snap, anchored).filter { it.item != null }.mapNotNull { it.local?.id }.toSet()
+                    val matched = matchOutgoing(anchored.filterNot { it.id in waiting }, snap, matchUncertainPictures = true).map { it.first.id }.toSet()
                     buildList {
                         for (item in o) {
                             when {
+                                item.id in waiting && item.uncertain -> {
+                                    uncertainFound += item
+                                    add(atSnapshot(item).copy(queued = true, uncertain = false))
+                                }
                                 item.id in matched -> if (item.uncertain) uncertainFound += item
                                 item.uncertain && item.text.isNotEmpty() && item.text in pendingHandbackTexts -> add(atSnapshot(item))
                                 item.uncertain -> uncertainLost += item
                                 item.delivered && !item.beforeOpen -> Unit
+                                // It left the queue while the page was away: a command may be running, anything else was taken back.
+                                item.queued && !item.beforeOpen && item.id !in waiting && (olderCutoff == null || item.afterSeq >= olderCutoff - 1) ->
+                                    if (item.text.startsWith('/')) add(atSnapshot(item).copy(queued = false, delivered = true))
                                 else -> add(atSnapshot(item))
                             }
                         }
                     }
                 }.map(::atSnapshot)
                 uncertainFound.forEach(::clearSettledDraft)
-                val localImgs = rememberSentImages(before, snap)
+                val settled = before.filterNot { out -> outbox.outgoing.value.any { it.id == out.id } }
+                val localImgs = rememberSentImages(settled, snap)
                 if (pendingFresh) pendingNews++
                 resetEpoch++
                 _state.update {
@@ -1019,7 +1124,8 @@ class ChatViewModel(
                         tasks = if (tasksFresh) (if (agentId == null) res.tasks.orEmpty() else emptyList()) else it.tasks,
                         wholeImages = it.wholeImages + localImgs,
                         outgoing = outbox.outgoing.value,
-                        keys = current.keys + deliveredKeys(before, snap),
+                        keys = current.keys + deliveredKeys(settled, snap),
+                        deliveredBatch = emptyList(),
                     )
                 }
                 openingItems = null
@@ -1093,7 +1199,10 @@ class ChatViewModel(
         // While a rewind is under way the text would land in Claude Code's /rewind panel.
         if (!s.online || s.sending || s.rewinding || (text.isBlank() && images.isEmpty())) return false
         val stopped = s.state == SessionState.Stopped
-        val out = Outgoing(cache.nextId(), text.trim(), images, afterSeq = s.items.lastOrNull()?.seq ?: 0, beforeOpen = !s.opened, draft = !command)
+        val out = Outgoing(
+            cache.nextId(), text.trim(), images, afterSeq = s.items.lastOrNull()?.seq ?: 0,
+            beforeOpen = !s.opened, draft = !command, sentWhileWorking = s.state == SessionState.Working,
+        )
         outbox.outgoing.update { it + out }
         _state.update {
             it.copy(
@@ -1133,13 +1242,16 @@ class ChatViewModel(
             outbox.draftLock.withLock {
                 if (outbox.sending.remove(out.clientReqId) == null) return
                 val queued = res.queued == true
-                // With no text beyond placeholders, an image row cannot identify this send.
+                // A photo alone can settle after the acknowledgement, but cannot identify local bytes.
                 outbox.outgoing.update { list ->
                     list.mapNotNull {
                         when {
                             it.id != out.id -> it
-                            out.pictureOnly -> null
-                            else -> it.copy(queued = queued, delivered = !queued, uncertain = false)
+                            it.delivered -> it
+                            else -> {
+                                val ack = it.copy(queued = queued, delivered = !queued, uncertain = false)
+                                if (ack.pictureOnly && !queued) settleOutgoing(listOf(ack), _state.value.items).singleOrNull() else ack
+                            }
                         }
                     }
                 }
@@ -1172,7 +1284,7 @@ class ChatViewModel(
     private fun rememberSentImages(outgoing: List<Outgoing>, delivered: List<ChatItem>): Map<String, WholeImage> {
         val added = LinkedHashMap<String, WholeImage>()
         for ((o, item) in matchOutgoing(outgoing, delivered)) {
-            if (o.attachments.isEmpty() || item.images.isNullOrEmpty()) continue
+            if (o.pictureOnly || o.attachments.isEmpty() || item.images.isNullOrEmpty()) continue
             item.images.forEachIndexed { idx, img ->
                 val id = img.id
                 if (id != null && idx < o.attachments.size) {
@@ -1374,8 +1486,30 @@ class ChatViewModel(
         }
     }
 
+    fun sendNow() {
+        val s = _state.value
+        val through = sendThrough(s.queue)
+        if (!s.showSendNow || s.sendingNow || through == null) return
+        _state.update { it.copy(sendingNow = true) }
+        viewModelScope.launch {
+            val failed = "没能立即发送，还在排队"
+            try {
+                val response = relay.call(
+                    Method.CHAT_SEND_NOW, machineId, ChatSendNowRequest(sessionId, through),
+                    ChatSendNowRequest.serializer(), ChatSendNowResponse.serializer(),
+                )
+                if (response.sent != true) _messages.send(failed)
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                _messages.send(if (e is RemoteException && e.code == ErrorCode.UNKNOWN_METHOD) "这台目标机的程序还不支持立即发送" else failed)
+            } finally {
+                _state.update { it.copy(sendingNow = false) }
+            }
+        }
+    }
+
     fun interrupt() {
-        if (interrupting) return
+        if (interrupting || _state.value.sendingNow) return
         interrupting = true
         _state.update { it.copy(notice = INTERRUPTED) }
         appScope.launch {

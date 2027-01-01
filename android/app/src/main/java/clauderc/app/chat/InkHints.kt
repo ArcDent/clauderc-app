@@ -13,11 +13,10 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -64,7 +63,8 @@ import clauderc.app.data.WaitRounds
 import clauderc.app.data.waitKey
 import clauderc.app.machines.PendingEntry
 import clauderc.app.sessions.display
-import clauderc.app.ui.components.WaitDot
+import clauderc.app.ui.theme.OsIcons
+import clauderc.app.ui.theme.resolveMachineOs
 import clauderc.app.ui.components.inkSurface
 import clauderc.app.ui.theme.Clauderc
 import clauderc.app.ui.theme.InkMotion
@@ -106,7 +106,7 @@ class NextUp(private val rounds: WaitRounds, val machineId: String, sessionId: S
 
     /**
      * [asking]: this chat waits for the user itself. [held]: it has a request open or an answer on its way.
-     * With [typing] nothing new comes up, but what is up stays.
+     * [typing] parks the existing offer without passing its round and blocks new ones.
      */
     fun update(asking: Boolean, held: Boolean, typing: Boolean, entries: List<PendingEntry>) {
         if (asking) asked = true else if (asked) done = true
@@ -204,19 +204,21 @@ internal fun WatchLatest(latest: ToLatest, mark: String) {
 }
 
 @Composable
-internal fun InkHints(next: NextUp?, latest: ToLatest, machineId: String?, onOpenNext: (PendingEntry) -> Unit) {
+internal fun InkHints(next: NextUp?, latest: ToLatest, keyboard: Float, opening: Boolean, onOpenNext: (PendingEntry) -> Unit) {
     val scope = rememberCoroutineScope()
     var drawn by remember { mutableStateOf(next?.offer) }
     val up = remember { Animatable(if (drawn != null) 1f else 0f) }
+    val animate = Motion.animationsEnabled()
+    val room by animateFloatAsState(if (next?.offer == null) 0f else 1f, InkMotion.change(), label = "nextRoom")
     LaunchedEffect(next?.offer) {
         val offer = next?.offer
         if (offer != null) {
             drawn = offer
-            up.animateTo(1f, tween(InkMotion.durS, easing = Motion.inkEase))
+            if (animate) up.animateTo(1f, InkMotion.change()) else up.snapTo(1f)
         } else if (drawn != null) {
             next?.busy = true
             try {
-                up.animateTo(0f, tween(InkMotion.durFade, easing = Motion.inkEaseIn))
+                if (animate && keyboard < 1f) up.animateTo(0f, InkMotion.exit()) else up.snapTo(0f)
                 drawn = null
             } finally {
                 next?.busy = false
@@ -226,18 +228,23 @@ internal fun InkHints(next: NextUp?, latest: ToLatest, machineId: String?, onOpe
     val last = latest.shown
     val slot by animateDpAsState(if (last) 48.dp else 0.dp, tween(InkMotion.durS, easing = Motion.inkEase), label = "latestSlot")
     val orb by animateFloatAsState(if (last) 1f else 0f, tween(if (last) InkMotion.durS else InkMotion.durFade, easing = if (last) Motion.inkEase else Motion.inkEaseIn), label = "latestOrb")
-    if (drawn == null && !last && orb == 0f) return
-    // The row keeps 8dp over the island, 6 of them the island's own.
+    val space = (if (animate) room else if (next?.offer != null) 1f else 0f) * (1f - keyboard)
+    val opacity = (1f - keyboard / (if (opening) 0.5f else 0.4f)).coerceAtLeast(0f)
+    val height = maxOf(48.dp, with(LocalDensity.current) { 22.sp.toDp() } + 26.dp)
+    if (drawn == null && space == 0f && !last && orb == 0f) return
+    // The island already contributes 6dp of the gap below the bar.
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = if (drawn != null || last) 2.dp else 0.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .padding(top = 6.dp * space, bottom = if (last) 2.dp else 2.dp * space),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f)) {
-            drawn?.let { offer ->
+        Box(Modifier.weight(1f).height(height * space), contentAlignment = Alignment.BottomCenter) {
+            drawn?.takeIf { keyboard < 1f }?.let { offer ->
                 NextBar(
                     offer,
-                    elsewhere = offer.entry.machineId != machineId,
-                    progress = { up.value },
+                    modifier = Modifier.requiredHeight(height),
+                    enabled = !opening && keyboard == 0f && next?.offer != null,
+                    progress = { up.value * opacity },
                     onDrag = { next?.busy = it },
                     onOpen = { onOpenNext(offer.entry) },
                     onGone = {
@@ -257,7 +264,8 @@ internal fun InkHints(next: NextUp?, latest: ToLatest, machineId: String?, onOpe
 @Composable
 private fun NextBar(
     offer: NextOffer,
-    elsewhere: Boolean,
+    modifier: Modifier,
+    enabled: Boolean,
     progress: () -> Float,
     onDrag: (Boolean) -> Unit,
     onOpen: () -> Unit,
@@ -270,10 +278,10 @@ private fun NextBar(
     var fade by remember { mutableFloatStateOf(1f) }
     var width by remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
-    // Two lines of text and 10dp: 52dp at the normal text size, taller with bigger text.
-    val tall = with(density) { (22.sp.toPx() + 20.sp.toPx()).toDp() } + 10.dp
+    val name = display(offer.entry.session)
+    val os = resolveMachineOs(offer.entry.os)
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .onSizeChanged { width = it.width.toFloat() }
             .graphicsLayer {
@@ -285,6 +293,7 @@ private fun NextBar(
             .draggable(
                 rememberDraggableState { dx = (dx + it).coerceAtLeast(0f) },
                 Orientation.Horizontal,
+                enabled = enabled,
                 onDragStarted = { onDrag(true) },
                 onDragStopped = {
                     scope.launch {
@@ -305,29 +314,26 @@ private fun NextBar(
                 },
             )
             .pressShrink(press, PressKind.Pending)
-            .shadow(if (c.isDark) 0.dp else 10.dp, RoundedCornerShape(26.dp), ambientColor = c.scrim, spotColor = c.scrim)
-            .inkSurface(c.float, c.edge, 26.dp)
-            .clickable(press, controlPress(PressKind.Pending, corner = 26.dp), role = Role.Button, onClick = onOpen)
-            .semantics { customActions = listOf(CustomAccessibilityAction("这一次不再提示") { onGone(); true }) }
-            .heightIn(min = tall)
-            .padding(horizontal = 14.dp, vertical = 5.dp)
-            .testTag("nextBar"),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .shadow(if (c.isDark) 0.dp else 10.dp, RoundedCornerShape(24.dp), ambientColor = c.scrim, spotColor = c.scrim)
+            .inkSurface(c.float, c.edge, 24.dp)
+            .clickable(press, controlPress(PressKind.Pending, corner = 24.dp), enabled = enabled, role = Role.Button, onClick = onOpen)
+            .semantics {
+                contentDescription = "下一个，${offer.entry.machineName} 上的 $name"
+                if (enabled) customActions = listOf(CustomAccessibilityAction("这一次不再提示") { onGone(); true })
+            }
+            .testTag("nextBar")
+            .padding(start = 12.dp, end = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WaitDot()
-        Column(Modifier.weight(1f)) {
-            Text(
-                buildAnnotatedString {
-                    append("下一个 · ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(display(offer.entry.session)) }
-                },
-                style = inkText(14.sp, 22.sp, c.fg),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (elsewhere) Text(offer.entry.machineName, style = inkText(13.sp, 20.sp, c.fg2), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Icon(OsIcons.forOs(os), contentDescription = null, tint = c.fg, modifier = Modifier.size(24.dp).testTag("nextOs:${os.key}"))
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = c.fg2)) { append("下一个 · ") }
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(name) }
+            },
+            Modifier.weight(1f), style = inkText(14.sp, 22.sp, c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         Icon(Symbols.ArrowForward, contentDescription = null, tint = c.faint, modifier = Modifier.size(20.dp))
     }
 }
