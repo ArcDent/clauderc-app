@@ -206,6 +206,25 @@ func TestViewCursorCountsCharacters(t *testing.T) {
 	}
 }
 
+func TestScreenQueuedPrompt(t *testing.T) {
+	const prompt = "❯ "
+	const cursor = "\x1b[7mP\x1b[27m"
+	for _, c := range []struct{ name, input, want string }{
+		{"queued", cursor + "\x1b[2mress up to edit queued messages", ""},
+		{"one typed letter", cursor, "P"},
+		{"more typed text", cursor + "r\x1b[2mess", "Press"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := attach.NewScreen(40, 120)
+			s.Write([]byte("\x1b[36;1H────────\r\n" + prompt + "\x1b[49m" + c.input + "\r\x1b[18C\x1b[3B\x1b[22m\x1b[40;1H\x1b[37;3H"))
+			v := s.View()
+			if got := strings.Split(v.Text(), "\n")[36]; got != prompt+c.want || !strings.HasPrefix(v.Lines[36], prompt+"P") {
+				t.Fatalf("input = %q, visible = %q", got, v.Lines[36])
+			}
+		})
+	}
+}
+
 func TestScreenSuggestion(t *testing.T) {
 	const prompt = "❯ "
 	const suggestion = "只回复 FOUR"

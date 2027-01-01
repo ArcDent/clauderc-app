@@ -26,6 +26,7 @@ const (
 	MethodChatOpen              Method = "chat.open"
 	MethodChatClose             Method = "chat.close"
 	MethodChatSend              Method = "chat.send"
+	MethodChatSendNow           Method = "chat.sendNow" // through Claude Code's own "send now" keys
 	MethodChatAnswer            Method = "chat.answer"
 	MethodChatInterrupt         Method = "chat.interrupt"
 	MethodChatHandback          Method = "chat.handback"

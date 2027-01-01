@@ -63,8 +63,8 @@ func TestParseSample(t *testing.T) {
 		{kind: transcript.ItemCommand, text: "/model", result: "Set model to `Opus 5.5` for this session only"},
 		{kind: transcript.ItemCommand, text: "/model", result: "Kept model as `deepseek-v4.1-flash[1m]`"},
 		{kind: protocol.ItemUser, text: "请写一篇约 2000 字的中文文章，主题是城市里的树，直接输出正文，不要使用任何工具"},
-		{kind: protocol.ItemUser, text: "第二条消息：只回复 SECOND"},
 		{kind: protocol.ItemAssistant, text: "# 城市里的树\n\n"},
+		{kind: protocol.ItemUser, text: "第二条消息：只回复 SECOND"},
 		{kind: protocol.ItemAssistant, text: "SECOND\n\n喵呜~"},
 		{kind: protocol.ItemTool, text: "读取 README.md", tool: "Read", result: "1\t# proj\n2\thello"},
 		{kind: protocol.ItemTool, text: "mcp__gsearch__search", tool: "mcp__gsearch__search", result: "no results"},
@@ -78,8 +78,12 @@ func TestParseSample(t *testing.T) {
 	}
 	for i, w := range wants {
 		it := items[i]
-		if it.Seq != int64(i+1) {
-			t.Errorf("item %d: seq %d, want %d", i, it.Seq, i+1)
+		seq := int64(i + 1)
+		if seq >= 16 { // The queued item at 16 was removed on delivery.
+			seq++
+		}
+		if it.Seq != seq {
+			t.Errorf("item %d: seq %d, want %d", i, it.Seq, seq)
 		}
 		if it.Kind != w.kind {
 			t.Errorf("item %d: kind %q, want %q", i, it.Kind, w.kind)
@@ -149,7 +153,7 @@ func TestParseSample(t *testing.T) {
 }
 
 // Until the formal user entry arrives, an enqueued message is a queued user
-// item; the formal entry then replaces it under the same seq.
+// item; the formal entry then gets a new seq.
 func TestParseQueuedMessage(t *testing.T) {
 	raw, err := os.ReadFile("testdata/session.jsonl")
 	if err != nil {
@@ -232,9 +236,12 @@ func TestParseQueueRemoved(t *testing.T) {
 		if it.Queued {
 			s += " queued"
 		}
+		if it.Returned {
+			s += "returned"
+		}
 		got = append(got, s)
 	}
-	want := []string{"1 user 写一篇长文", "2 removed ", "3 removed ", "4 interrupted ", "5 removed ", "6 user 第五条"}
+	want := []string{"1 user 写一篇长文", "2 removed returned", "3 removed returned", "4 interrupted ", "5 removed returned", "6 removed ", "7 user 第五条"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("items\n%q\nwant\n%q", got, want)
 	}
@@ -242,8 +249,8 @@ func TestParseQueueRemoved(t *testing.T) {
 
 // Messages queued while a tool runs can be taken in by the running turn:
 // Claude Code writes a remove with reason absorbed_mid_turn and hands them
-// over as queued_command attachments, with no user record. Their items
-// stay under the same seq and are no longer queued.
+// over as queued_command attachments, with no user record. They appear
+// after the tool, where the turn took them in.
 func TestParseQueueAbsorbed(t *testing.T) {
 	lines := []string{
 		`{"type":"user","message":{"role":"user","content":"1"}}`,
@@ -271,7 +278,7 @@ func TestParseQueueAbsorbed(t *testing.T) {
 		}
 		got = append(got, s)
 	}
-	want := []string{"1 user 1", "2 user 111", "3 user 1"}
+	want := []string{"1 user 1", "5 user 111", "6 user 1"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("items\n%q\nwant\n%q", got, want)
 	}

@@ -160,7 +160,7 @@ func (h *Handler) leaveAgent(client, key, subID string) {
 func agentItems(items []transcript.Item) []protocol.ChatItem {
 	out := toProtocol(items)
 	for i, it := range out {
-		if it.Seq == 1 && it.Kind == protocol.ItemUser {
+		if it.Seq == 1 && it.Kind == protocol.ItemUser && !it.Queued {
 			out[i] = protocol.ChatItem{Seq: 1, Kind: protocol.ItemNotice, Title: "任务", Text: it.Text}
 		}
 	}

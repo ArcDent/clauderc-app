@@ -61,9 +61,8 @@ func (t *Transcript) attachment(a *attachment) []int {
 		}
 	case "queued_command":
 		// Something taken in by a running turn; the queue remove next to
-		// it often carries the same text. A message of the user's, origin
-		// human, shows as its queued item already, and a subagent's
-		// report is not shown.
+		// it often carries the same text. The remove already delivered
+		// human messages, and a subagent's report is not shown.
 		prompt := userText(textOf(a.Prompt))
 		switch {
 		case a.Origin.Kind == "task-notification":

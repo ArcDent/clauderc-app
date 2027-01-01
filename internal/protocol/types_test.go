@@ -62,6 +62,9 @@ var bodyCases = []bodyCase{
 	{protocol.MethodChatAnswer, "chat.answer", protocol.KindRequest, func() any { return &protocol.ChatAnswerRequest{} },
 		`{"sessionId":"a1","toolUseId":"toolu_2","answers":[{"selected":[1]},{"custom":"都不喜欢"}]}`},
 	{protocol.MethodChatAnswer, "chat.answer", protocol.KindResponse, func() any { return &protocol.Empty{} }, `{}`},
+	{protocol.MethodChatSendNow, "chat.sendNow", protocol.KindRequest, func() any { return &protocol.ChatSendNowRequest{} }, `{"sessionId":"a1","through":7}`},
+	{protocol.MethodChatSendNow, "chat.sendNow", protocol.KindResponse, func() any { return &protocol.ChatSendNowResponse{} }, `{"sent":true}`},
+	{protocol.MethodChatSendNow, "chat.sendNow", protocol.KindResponse, func() any { return &protocol.ChatSendNowResponse{} }, `{}`},
 	{protocol.MethodChatInterrupt, "chat.interrupt", protocol.KindRequest, func() any { return &protocol.ChatInterruptRequest{} }, `{"sessionId":"a1"}`},
 	{protocol.MethodChatInterrupt, "chat.interrupt", protocol.KindResponse, func() any { return &protocol.ChatInterruptResponse{} }, `{}`},
 	{protocol.MethodChatInterrupt, "chat.interrupt", protocol.KindResponse, func() any { return &protocol.ChatInterruptResponse{} }, `{"restored":"帮我看看这个报错"}`},
@@ -221,7 +224,7 @@ func TestEveryMethodHasBodyTypes(t *testing.T) {
 	calls := []string{
 		"machines.list",
 		"sessions.subscribe", "sessions.unsubscribe",
-		"chat.open", "chat.close", "chat.send", "chat.answer", "chat.interrupt", "chat.handback",
+		"chat.open", "chat.close", "chat.send", "chat.sendNow", "chat.answer", "chat.interrupt", "chat.handback",
 		"chat.models", "chat.setModel", "chat.setPermissionMode", "chat.commands", "chat.toolOutput", "chat.image",
 		"chat.autoResume", "chat.keepAlive", "chat.rewind", "session.create", "session.stop", "session.remove", "dirs.recent", "usage.get",
 		"warmup.get", "warmup.set",

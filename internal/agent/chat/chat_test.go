@@ -326,25 +326,29 @@ func TestOpenLatestPageAndFollow(t *testing.T) {
 }
 
 // A queued message goes to the phone marked queued; its formal entry then
-// replaces it under the same seq without the mark.
+// removes it and adds a new item after the interrupted reply.
 func TestQueuedItemIsMarkedUntilItsEntry(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, setup{})
 	f.ok(t, "c1", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: shortID})
-	next := func() protocol.ChatItem {
+	next := func(n int) []protocol.ChatItem {
 		t.Helper()
 		var ev protocol.ChatItemsEvent
-		if err := json.Unmarshal(f.nextEvent(t, protocol.EventChatItems, 2*time.Second).Body, &ev); err != nil || len(ev.Items) != 1 {
+		if err := json.Unmarshal(f.nextEvent(t, protocol.EventChatItems, 2*time.Second).Body, &ev); err != nil || len(ev.Items) != n {
 			t.Fatalf("chat.items = %+v, %v", ev, err)
 		}
-		return ev.Items[0]
+		return ev.Items
 	}
 	f.appendTranscript(t, `{"type":"queue-operation","operation":"enqueue","content":"排队的消息"}`+"\n")
-	if it := next(); it.Seq != 61 || it.Text != "排队的消息" || !it.Queued {
+	if it := next(1)[0]; it.Seq != 61 || it.Text != "排队的消息" || !it.Queued {
 		t.Fatalf("queued item = %+v", it)
 	}
-	f.appendTranscript(t, userLine("排队的消息"))
-	if it := next(); it.Seq != 61 || it.Text != "排队的消息" || it.Queued {
+	f.appendTranscript(t, assistantLine("半截回复")+userLine("排队的消息"))
+	items := next(3)
+	if items[0].Seq != 61 || items[0].Kind != protocol.ItemRemoved || items[1].Seq != 62 || items[1].Text != "半截回复" {
+		t.Fatalf("delivery = %+v", items)
+	}
+	if it := items[2]; it.Seq != 63 || it.Text != "排队的消息" || it.Queued {
 		t.Fatalf("formal item = %+v", it)
 	}
 }
@@ -1054,6 +1058,7 @@ func TestErrorMessagesAreChinese(t *testing.T) {
 	}{
 		{"no session id", protocol.MethodChatOpen, protocol.ChatOpenRequest{}, "缺少会话 id"},
 		{"unknown session", protocol.MethodChatOpen, protocol.ChatOpenRequest{SessionID: "zzz99999"}, "找不到这个后台会话，可能已经被移除"},
+		{"send now to unknown session", protocol.MethodChatSendNow, protocol.ChatSendNowRequest{SessionID: "zzz99999"}, "找不到这个后台会话，可能已经被移除"},
 		{"empty message", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID}, "消息是空的"},
 		{"control bytes only", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "\x1b\x15\r"}, "消息是空的"},
 		{"images too big together", protocol.MethodChatSend, protocol.ChatSendRequest{SessionID: shortID, Text: "x", Images: []protocol.Image{{MediaType: "image/png", Data: half}, {MediaType: "image/png", Data: half}}}, "图片加起来不能超过 11 MB"},
@@ -1100,7 +1105,7 @@ func TestErrorMessagesAreChinese(t *testing.T) {
 
 	// A stopped session.
 	f = newFixture(t, setup{status: "idle", state: "done", pid: "null"})
-	for _, m := range []protocol.Method{protocol.MethodChatModels, protocol.MethodChatSend} {
+	for _, m := range []protocol.Method{protocol.MethodChatModels, protocol.MethodChatSend, protocol.MethodChatSendNow} {
 		res := f.call(t, "c1", m, protocol.ChatSendRequest{SessionID: shortID, Text: "x"})
 		if res.Error == nil || res.Error.Message != "会话已停止，无法操作" {
 			t.Errorf("%s on a stopped session: error %+v", m, res.Error)

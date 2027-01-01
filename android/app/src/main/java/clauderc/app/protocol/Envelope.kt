@@ -104,6 +104,7 @@ object Method {
     const val CHAT_OPEN = "chat.open"
     const val CHAT_CLOSE = "chat.close"
     const val CHAT_SEND = "chat.send"
+    const val CHAT_SEND_NOW = "chat.sendNow"
     const val CHAT_ANSWER = "chat.answer"
     const val CHAT_INTERRUPT = "chat.interrupt"
     const val CHAT_HANDBACK = "chat.handback"

@@ -99,7 +99,8 @@ func (h *Handler) sendOnce(ctx context.Context, body protocol.ChatSendRequest) (
 	defer unlock()
 
 	if transcript.IsPanelCommand(body.Text) && len(paths) == 0 {
-		return protocol.ChatSendResponse{}, h.sendPanel(ctx, target, conn, strings.TrimSpace(body.Text))
+		queued, err := h.sendPanel(ctx, target, conn, strings.TrimSpace(body.Text))
+		return protocol.ChatSendResponse{Queued: queued}, err
 	}
 
 	w := &watch{claudeDir: h.opts.Source.ClaudeDir, sessionID: target.SessionID}
@@ -175,10 +176,12 @@ var panelTyped = 2 * time.Second
 // sendPanel sends one of transcript.PanelCommands. Claude Code records it
 // only once its panel closes, so the screen tells: the command must show in
 // the input box before Enter, and be gone from it after: its panel open in
-// place of the box, or the box empty when the command was queued.
-func (h *Handler) sendPanel(ctx context.Context, target discovery.Target, conn *attach.Conn, cmd string) error {
+// place of the box, or the box empty when the command was queued, which its
+// enqueue record then confirms.
+func (h *Handler) sendPanel(ctx context.Context, target discovery.Target, conn *attach.Conn, cmd string) (queued bool, err error) {
 	steps := attach.SendKeys(cmd, nil, 0)
-	return conn.Do(ctx, func(t *attach.Term) error {
+	f := openFollower(h.opts.Source.ClaudeDir, target.SessionID)
+	err = conn.Do(ctx, func(t *attach.Term) error {
 		if err := h.prepareSend(t, target); err != nil {
 			return err
 		}
@@ -205,8 +208,19 @@ func (h *Handler) sendPanel(ctx context.Context, target discovery.Target, conn *
 		if !t.WaitFor(func(sc string) bool { return inputTook(sc, cmd) }, h.opts.DeliveryTimeout) {
 			return &opError{protocol.CodeNotDelivered, fmt.Sprintf("命令按下回车后 %g 秒内还留在输入框里，可能没有送达", h.opts.DeliveryTimeout.Seconds())}
 		}
+		if f == nil || target.SessionState(false) != protocol.StateWorking {
+			return nil
+		}
+		before := f.QueuedCommands()
+		t.WaitFor(func(sc string) bool {
+			if _, err := f.Poll(); err == nil {
+				queued = f.QueuedCommands() > before
+			}
+			return queued || !hasInputBox(sc)
+		}, panelTyped)
 		return nil
 	})
+	return queued, err
 }
 
 // tookCommand reports whether the screen shows that Claude Code took the
@@ -593,6 +607,9 @@ func delivered(it transcript.Item, text string) bool {
 	text = strings.TrimSpace(text)
 	switch it.Kind {
 	case protocol.ItemUser:
+		if it.QueuedBlank() {
+			return false
+		}
 		return strings.HasSuffix(strings.TrimSpace(it.Text), text)
 	case transcript.ItemCommand:
 		if it.Command == nil {

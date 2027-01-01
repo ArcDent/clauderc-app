@@ -39,6 +39,8 @@ class ProtocolSamplesTest {
         "chat.close.res" to Empty.serializer(),
         "chat.send.req" to ChatSendRequest.serializer(),
         "chat.send.res" to ChatSendResponse.serializer(),
+        "chat.sendNow.req" to ChatSendNowRequest.serializer(),
+        "chat.sendNow.res" to ChatSendNowResponse.serializer(),
         "chat.answer.req" to ChatAnswerRequest.serializer(),
         "chat.answer.res" to Empty.serializer(),
         "chat.interrupt.req" to SessionIdRequest.serializer(),

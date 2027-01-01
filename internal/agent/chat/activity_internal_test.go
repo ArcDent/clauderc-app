@@ -214,6 +214,36 @@ func TestScreenReplyMatchesFullScreenWindow(t *testing.T) {
 	}
 }
 
+func TestQueuedCommandIsNotTheLastUser(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.jsonl")
+	const records = `{"type":"queue-operation","operation":"enqueue","content":"A"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"半截回复"}]}}
+{"type":"user","uuid":"sent","message":{"content":"A"}}
+{"type":"queue-operation","operation":"enqueue"}
+`
+	if err := os.WriteFile(path, []byte(records), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := transcript.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handbackSeq(f, "sent") != 3 || interruptPrompt(f).Seq != 3 || !previousUserMatches(f, 5, "A") {
+		t.Error("last user should be the delivered message after the partial reply")
+	}
+	if msgs := branchMessages(f); len(msgs) != 1 || msgs[0].UUID != "sent" {
+		t.Fatalf("rewind messages = %+v", msgs)
+	}
+	items, _ := f.Page(0, 1)
+	if delivered(items[0], "") {
+		t.Error("a queued command counted as an image-only send")
+	}
+	items[0].Seq = 1
+	if agentItems(items)[0].Title != "" {
+		t.Error("a queued command counted as a subagent task")
+	}
+}
+
 func TestScreenReplyWaitsForNewUser(t *testing.T) {
 	for _, partial := range []string{"", "Old reply"} {
 		s := session{target: discovery.Target{Running: true, Status: "busy"}, partial: partial}

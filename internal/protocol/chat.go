@@ -80,8 +80,17 @@ type ChatItem struct {
 	Images []Image `json:"images,omitempty"`
 	// Tool is set for tool items.
 	Tool *ToolCall `json:"tool,omitempty"`
-	// Queued marks a user item still waiting in Claude Code's queue.
+	// Queued marks a user item still waiting in Claude Code's queue, oldest
+	// first by Seq. One without text and images is a slash command or a
+	// message from another session, whose text Claude Code leaves out of its
+	// record; the phone shows it only if it can tell it for a command of its
+	// own. Once an item leaves the queue its Seq turns into ItemRemoved, and
+	// a delivered message follows as a new item at the place where Claude
+	// Code took it in.
 	Queued bool `json:"queued,omitempty"`
+	// Returned is set with ItemRemoved for a queued message that was taken
+	// back unsent, such as into the computer's input box.
+	Returned bool `json:"returned,omitempty"`
 	// UUID is set for a user item once its record is in the transcript:
 	// the record's uuid, which chat.rewind names.
 	UUID string `json:"uuid,omitempty"`
@@ -441,6 +450,25 @@ type ChatSendResponse struct {
 	// Queued is set when the message waits in Claude Code's queue until
 	// the current turn ends.
 	Queued bool `json:"queued,omitempty"`
+}
+
+// ChatSendNowRequest hands Claude Code the queued messages without waiting
+// for the turn to end: all of them, or those before the first slash
+// command, or that command alone when it comes first.
+type ChatSendNowRequest struct {
+	SessionID string `json:"sessionId"`
+	// Through is the Seq of the last message of that batch as the phone
+	// shows it. Once the batch is gone nothing behind it is sent.
+	Through int64 `json:"through"`
+}
+
+// ChatSendNowResponse answers chat.sendNow once the transcript shows the
+// outcome.
+type ChatSendNowResponse struct {
+	// Sent is set when those messages left the queue, also when they did so
+	// on their own just before. Without it they still wait and the phone can
+	// try again.
+	Sent bool `json:"sent,omitempty"`
 }
 
 // Decision answers a permission request.

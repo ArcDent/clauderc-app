@@ -523,20 +523,8 @@ func lastHandbackMessage(f *transcript.Follower, uuid string) bool {
 }
 
 func handbackSeq(f *transcript.Follower, uuid string) int64 {
-	for before := int64(0); f != nil; {
-		items, more := f.Page(before, protocol.ChatPageSize)
-		for _, it := range slices.Backward(items) {
-			if it.Kind == protocol.ItemUser {
-				if it.UUID == uuid {
-					return it.Seq
-				}
-				return 0
-			}
-		}
-		if !more {
-			break
-		}
-		before = items[0].Seq
+	if it := lastInterruptUser(f); it.UUID == uuid {
+		return it.Seq
 	}
 	return 0
 }

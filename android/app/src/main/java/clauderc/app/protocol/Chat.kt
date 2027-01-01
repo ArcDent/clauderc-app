@@ -79,8 +79,14 @@ data class ChatItem(
     val title: String? = null,
     val images: List<Image>? = null,
     val tool: ToolCall? = null,
-    /** True for a user message still waiting in Claude Code's queue. */
+    /**
+     * True for a user message still waiting in Claude Code's queue, oldest first by [seq]. One without text and images
+     * is a slash command or a message from another session; it shows only as a command sent from this phone.
+     * Once it leaves the queue its seq is removed, and a delivered message follows as a new item.
+     */
     val queued: Boolean? = null,
+    /** True with [ItemKind.REMOVED] for a queued message that was taken back unsent, e.g. into the computer's input box. */
+    val returned: Boolean? = null,
     /** A user message's uuid in the transcript, which chat.rewind names; absent while it is queued. */
     val uuid: String? = null,
 )
@@ -342,6 +348,14 @@ data class ChatSendRequest(
 /** [queued] is true when the message waits in Claude Code's queue until the current turn ends. */
 @Serializable
 data class ChatSendResponse(val queued: Boolean? = null)
+
+/** [through] is the seq of the last message one press sends, as shown here; once those are gone nothing behind them is sent. */
+@Serializable
+data class ChatSendNowRequest(val sessionId: String, val through: Long)
+
+/** [sent] is true when the messages up to the first queued slash command left the queue; otherwise they still wait. */
+@Serializable
+data class ChatSendNowResponse(val sent: Boolean? = null)
 
 @Serializable
 data class Answer(val selected: List<Int>? = null, val custom: String? = null)

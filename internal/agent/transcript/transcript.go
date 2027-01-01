@@ -2,7 +2,7 @@
 // (~/.claude/projects/<dir>/<sessionId>.jsonl) into chat items (design D6).
 //
 // The transcript is only ever read. Formats are those of Claude Code
-// 2.1.323; record types this package does not know are ignored.
+// 2.1.358; record types this package does not know are ignored.
 package transcript
 
 import (
@@ -35,6 +35,13 @@ type Item struct {
 	Command *Command
 }
 
+// QueuedBlank reports whether it stands for an enqueue record without text:
+// a slash command, or a message from another session. Nothing tells them
+// apart until they leave the queue.
+func (it Item) QueuedBlank() bool {
+	return it.Queued && it.Kind == protocol.ItemUser && it.Text == "" && len(it.Images) == 0
+}
+
 // Command is a slash command run in the session, e.g. /model.
 type Command struct {
 	// Name includes the leading slash.
@@ -49,8 +56,12 @@ type Transcript struct {
 	items []Item
 	// tools maps a tool_use id to its item index.
 	tools map[string]int
-	// queued lists indexes of queued items, oldest first.
-	queued []int
+	// queued lists visible items, oldest first. Notifications have no
+	// item and can go ahead of any of them, so only their count matters.
+	queued              []int
+	queuedNotifications int
+	// dequeued counts dequeues still waiting for an identifying record.
+	dequeued int
 	// command is the index of the command waiting for its output, or -1.
 	command int
 	// lastTool is the index of the latest tool_use item, or -1.
@@ -285,28 +296,21 @@ func (t *Transcript) record(r *record) []int {
 	return nil
 }
 
-// queueOperation follows Claude Code's input queue. A message enqueued
-// while the session is busy shows as queued until its user record
-// arrives, or until a remove with reason absorbed_mid_turn says the
-// running turn took it in; popAll, on interrupt, puts every queued
-// message back into the input box and any other remove drops one, so
-// those items are removed.
+// A dequeue has no content. Only a leading blank with no notifications
+// competing for it can be removed before its record.
 func (t *Transcript) queueOperation(op, reason, raw string) []int {
 	text := userText(raw)
 	switch op {
 	case "enqueue":
-		if raw == "" {
-			// A slash command: the record leaves out its text.
+		switch {
+		case raw == "":
 			t.queuedCommands++
+		case isTaskNotification(text):
+			t.queuedNotifications++
 			return nil
-		}
-		if text == "" || isTaskNotification(text) {
-			// Only wrappers, or a notification: no queued item. The
-			// notification's notice comes from the remove or the
-			// attachment, or from a later user record.
+		case text == "":
 			return nil
-		}
-		if strings.HasPrefix(text, "<bash-") {
+		case strings.HasPrefix(text, "<bash-"):
 			// A "!" command typed while busy runs at once; its input and
 			// output wait in the queue for the user record repeating them.
 			return t.bashCommand(text, true)
@@ -314,34 +318,81 @@ func (t *Transcript) queueOperation(op, reason, raw string) []int {
 		i := t.add(Item{ChatItem: protocol.ChatItem{Kind: protocol.ItemUser, Text: text, Queued: true}})
 		t.queued = append(t.queued, i)
 		return []int{i}
+	case "dequeue":
+		if len(t.queued) == 0 && t.queuedNotifications == 0 {
+			return nil
+		}
+		t.dequeued++
+		if t.queuedNotifications == 0 && t.items[t.queued[0]].QueuedBlank() {
+			return t.dequeueBlank()
+		}
 	case "popAll":
 		changed := t.queued
 		for _, i := range changed {
-			t.remove(i)
+			t.takeBack(i)
 		}
 		t.queued = nil
+		t.queuedNotifications, t.dequeued = 0, 0
 		return changed
 	case "remove":
-		if i, ok := t.unqueue(text); ok {
-			if reason != "absorbed_mid_turn" {
-				t.remove(i)
+		if isTaskNotification(text) {
+			if reason == "absorbed_mid_turn" {
+				return t.pairedNotice(noticeFromRemove, text, "", taskNotificationText(text))
 			}
-			// Otherwise delivered within the turn as a queued_command
-			// attachment; no user record follows.
-			return []int{i}
-		}
-		if reason != "absorbed_mid_turn" {
+			t.unqueueNotification()
 			return nil
 		}
-		// Taken in by the running turn with no queued item, which is how
-		// a notification or a message from another session arrives.
-		if isTaskNotification(text) {
-			return t.pairedNotice(noticeFromRemove, text, "", taskNotificationText(text))
+		if i, ok := t.unqueue(text); ok {
+			it := t.items[i]
+			if reason == "absorbed_mid_turn" && it.Kind == ItemCommand {
+				return []int{i} // A "!" command already ran at enqueue.
+			}
+			if reason != "absorbed_mid_turn" {
+				t.takeBack(i)
+				return []int{i}
+			}
+			t.remove(i)
+			if text != "" {
+				// A queued_command attachment follows, not a user record.
+				return []int{i, t.add(it)}
+			}
+			return []int{i}
 		}
-		if strings.HasPrefix(text, "<cross-session-message") {
+		// The remove of a blank does tell its text.
+		var changed []int
+		if i, ok := t.unqueue(""); ok {
+			if reason == "absorbed_mid_turn" {
+				t.remove(i)
+			} else {
+				t.takeBack(i)
+			}
+			changed = append(changed, i)
+		}
+		if reason == "absorbed_mid_turn" && strings.HasPrefix(text, "<cross-session-message") {
 			title, body := peerNotice(origin{}, text)
-			return t.pairedNotice(noticeFromRemove, text, title, body)
+			changed = append(changed, t.pairedNotice(noticeFromRemove, text, title, body)...)
 		}
+		return changed
+	}
+	return nil
+}
+
+func (t *Transcript) unqueueNotification() {
+	if t.queuedNotifications > 0 {
+		t.queuedNotifications--
+		t.dequeued = max(0, t.dequeued-1)
+	}
+}
+
+// dequeueBlank removes the first blank for a record that matches no queued
+// text, if a dequeue still waits for its record.
+func (t *Transcript) dequeueBlank() []int {
+	if t.dequeued == 0 {
+		return nil
+	}
+	if i, ok := t.unqueue(""); ok {
+		t.remove(i)
+		return []int{i}
 	}
 	return nil
 }
@@ -351,7 +402,8 @@ func (t *Transcript) queueOperation(op, reason, raw string) []int {
 func (t *Transcript) unqueue(text string) (int, bool) {
 	for k, i := range t.queued {
 		if t.items[i].Text == text {
-			t.queued = append(t.queued[:k:k], t.queued[k+1:]...)
+			t.queued = slices.Delete(t.queued, k, k+1)
+			t.dequeued = max(0, t.dequeued-1)
 			t.items[i].Queued = false
 			return i, true
 		}
@@ -362,6 +414,12 @@ func (t *Transcript) unqueue(text string) (int, bool) {
 // remove turns item i into a removed item, keeping its seq.
 func (t *Transcript) remove(i int) {
 	t.items[i] = Item{ChatItem: protocol.ChatItem{Seq: t.items[i].Seq, Kind: protocol.ItemRemoved}}
+}
+
+// takeBack removes the queued item i, which left the queue unsent.
+func (t *Transcript) takeBack(i int) {
+	t.remove(i)
+	t.items[i].Returned = true
 }
 
 // isInterruptMarker reports whether text is the note Claude Code records
@@ -389,7 +447,7 @@ func (t *Transcript) userRecord(r *record) []int {
 	if r.Origin.Kind == "peer" {
 		if r.Origin.SenderTaskID != "" {
 			// A subagent's report, which the phone does not show.
-			return nil
+			return t.dequeueBlank()
 		}
 		// Delivered while the session was idle; a busy session delivers
 		// it as a queue remove and a queued_command attachment instead.
@@ -397,7 +455,7 @@ func (t *Transcript) userRecord(r *record) []int {
 		if r.Message != nil {
 			text = textOf(r.Message.Content)
 		}
-		return t.notice(peerNotice(r.Origin, text))
+		return append(t.dequeueBlank(), t.notice(peerNotice(r.Origin, text))...)
 	}
 	if r.IsCompactSummary {
 		return t.notice("", "上下文已压缩")
@@ -413,12 +471,13 @@ func (t *Transcript) userRecord(r *record) []int {
 	}
 	switch r.Origin.Kind {
 	case "task-notification":
+		t.unqueueNotification()
 		return t.notice("", taskNotificationText(textOf(r.Message.Content)))
 	case "":
 		// The desktop client delivers a message from another session as
 		// a plain user record after a system reminder.
 		if text := userText(textOf(r.Message.Content)); strings.HasPrefix(text, "<cross-session-message") {
-			return t.notice(peerNotice(origin{}, text))
+			return append(t.dequeueBlank(), t.notice(peerNotice(origin{}, text))...)
 		}
 	}
 	return t.user(r.Message.Content, r.ToolUseResult)
@@ -516,19 +575,23 @@ func (t *Transcript) user(content, toolUseResult json.RawMessage) []int {
 	return changed
 }
 
-// userMessage adds a user bubble, or turns the matching queued item into
-// it, keeping that item's seq. Any attached pictures are downscaled to
-// UserImageThumbEdge thumbnails with stable IDs for chat.image.
+// The reply interrupted by delivery belongs before the new user item,
+// even when the message was queued before the reply was written.
 func (t *Transcript) userMessage(text string, images []protocol.Image) []int {
 	if text == "" && len(images) == 0 {
 		return nil
 	}
-	if i, ok := t.unqueue(text); ok {
-		t.items[i].Images = t.thumbUserImages(t.items[i].Seq, images)
-		return []int{i}
+	var changed []int
+	if text != "" {
+		if i, ok := t.unqueue(text); ok {
+			t.remove(i)
+			changed = append(changed, i)
+		} else {
+			changed = t.dequeueBlank()
+		}
 	}
 	seq := int64(len(t.items) + 1)
-	return []int{t.add(Item{ChatItem: protocol.ChatItem{Kind: protocol.ItemUser, Text: text, Images: t.thumbUserImages(seq, images)}})}
+	return append(changed, t.add(Item{ChatItem: protocol.ChatItem{Kind: protocol.ItemUser, Text: text, Images: t.thumbUserImages(seq, images)}}))
 }
 
 var validUserImgPrefix = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -567,8 +630,9 @@ func (t *Transcript) commandText(s string) []int {
 		if a := commandArgs.FindStringSubmatch(s); a != nil {
 			c.Args = strings.TrimSpace(a[1])
 		}
+		changed := t.dequeueBlank()
 		t.command = t.add(Item{ChatItem: protocol.ChatItem{Kind: ItemCommand}, Command: c})
-		return []int{t.command}
+		return append(changed, t.command)
 	}
 	if m := commandOutput.FindStringSubmatch(s); m != nil && t.command >= 0 {
 		return []int{t.setOutput(terminalOutput(m[1]))}
@@ -790,6 +854,9 @@ func (t *Transcript) pairedNotice(side noticeSide, text, title, body string) []i
 	t.unpaired = kept
 	if paired {
 		return nil
+	}
+	if isTaskNotification(text) {
+		t.unqueueNotification()
 	}
 	t.unpaired = append(t.unpaired, unpairedNotice{side: side, text: text, line: t.line})
 	return t.notice(title, body)

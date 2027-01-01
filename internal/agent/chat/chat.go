@@ -155,7 +155,7 @@ type Handler struct {
 	agents  map[string]*agentChat // by agentKey
 	terms   map[string]*termView  // by short session id
 	opening map[*openAttempt]struct{}
-	// sending holds, by short session id, the chat.send under way: a message
+	// sending holds, by short session id, the send or sendNow under way: a message
 	// is typed only once the one before showed up or was given up, as its
 	// record, written a moment after its Enter, would count for the next one
 	// too. autoResuming serializes chat.autoResume and chat.keepAlive per
@@ -259,6 +259,7 @@ func (h *Handler) Methods() []protocol.Method {
 		protocol.MethodChatOpen,
 		protocol.MethodChatClose,
 		protocol.MethodChatSend,
+		protocol.MethodChatSendNow,
 		protocol.MethodChatAnswer,
 		protocol.MethodChatInterrupt,
 		protocol.MethodChatHandback,
@@ -295,6 +296,8 @@ func (h *Handler) Handle(ctx context.Context, req protocol.Envelope) protocol.En
 		return agent.Reply(req, struct{}{})
 	case protocol.MethodChatSend:
 		return h.send(ctx, req)
+	case protocol.MethodChatSendNow:
+		return h.sendNow(ctx, req)
 	case protocol.MethodChatAnswer:
 		return h.answer(ctx, req)
 	case protocol.MethodChatInterrupt:
