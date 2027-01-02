@@ -1,99 +1,120 @@
-<p align="center">
-  <img src="design/screenshots/icon.png" alt="clauderc 图标" width="76" height="76">
-</p>
-
-<h1 align="center">clauderc</h1>
-
-<p align="center">
-  <strong>在手机上远程查看和操作电脑上的 Claude Code 后台会话</strong>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/readme/en/hero-dark.svg">
+    <img alt="clauderc: View and control Claude Code background sessions on your computer from your phone" src="design/readme/en/hero.svg" width="100%">
+  </picture>
 </p>
 
 <p align="center">
-  <a href="#功能一览">功能一览</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#配置">配置</a> ·
-  <a href="../../releases/latest">下载最新版</a>
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#how-it-connects">How it connects</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="../../releases/latest">Latest release</a>
+</p>
+
+<p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/cover-dark.png">
-    <img alt="clauderc 界面：会话列表、权限确认、子代理与任务清单、Git 时间线" src="design/screenshots/cover.png" width="100%">
+    <img alt="clauderc app screens: session list, permission approval, subagents and task list, and git timeline" src="design/screenshots/cover.png" width="100%">
   </picture>
-  <br>
-  <sub>会话列表 · 权限确认 · 子代理与任务清单 · Git 时间线</sub>
 </p>
 
----
+The app's interface is in Chinese. The illustrations below are translated for reference.
 
-## 功能一览
+## Features
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>对话与待确认</h3>
-      <ul>
-        <li>实时看记录、发文字和图片，批准权限请求并回答单题或多题提问</li>
-        <li>渲染 Markdown、表格和排版公式，点链接可打开或复制，代码块点一下就能复制，长按气泡选字</li>
-        <li>左滑自己发过的消息可回溯到它之前，与电脑端 <code>/rewind</code> 一致，支持只回对话、只回代码或都回</li>
-        <li>Claude Code 建了任务清单时，输入框上方会显示进度条，点开看全部。设了 <code>CLAUDE_CODE_TASK_LIST_ID</code>、多代理团队及 <code>TodoWrite</code> 的会话不显示</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <h3>会话与多机管理</h3>
-      <ul>
-        <li>底栏有「会话 / git / 设置」三页，页内可以切换多台目标机，别的目标机有会话待确认时也能直接跳过去</li>
-        <li>打开「等你时通知」后，锁屏时有会话等你就弹系统通知，点开直接进那个会话</li>
-        <li>先按接口地址分成不同启动档位，再按工作目录分组，可以只看活跃会话、显示分支并折叠分组</li>
-        <li>新建会话可沿用已有档位、使用账户登录或自填接口地址与 API key，各档模型均可修改</li>
-        <li>支持停止、移出、Fork 当前会话，或照当前会话在新的 worktree 中开启独立分支会话</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>子代理、终端与用量</h3>
-      <ul>
-        <li>查看每个后台子代理正在做什么，也能看执行详情，随时切进实时终端视图直接按键</li>
-        <li>展示 Claude 账号的 5 小时和每周用量，以及每个会话的上下文占用</li>
-        <li>撞到限额时显示重置倒计时，支持设置到点自动发一句话继续会话</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <h3>Git 工作流</h3>
-      <ul>
-        <li>浏览多分支提交时间线，查看提交详情与文件差异，支持沿父提交逐层回看</li>
-        <li>在工作区按已暂存 / 未暂存管理改动，直接暂存、取消暂存与填写说明提交</li>
-        <li>切换本地或远端分支、拉取和推送，也能在目录选择器里切到目标机上最近用过的目录</li>
-      </ul>
-    </td>
-  </tr>
-</table>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/readme/en/ask-dark.svg">
+    <img alt="Respond right away" src="design/readme/en/ask.svg" width="100%">
+  </picture>
+</p>
 
-## 快速开始
+- Approve, deny, or answer permission requests and questions from your phone. Both single-question and multi-question prompts work.
+- Turn on **Notify when waiting** (等你时通知) to get a system notification on your lock screen whenever a session needs you. Tap it to open that session directly.
+- Jump straight to another waiting session, even one on a different host. A host is the computer running Claude Code.
+- See the reset countdown when your account hits a usage limit, and schedule a message that resumes the session once it resets.
 
-```
-手机 APP  ⇄  中转服务器 relay (公网 WSS)  ⇄  目标机 clauderc  ⇄  Claude Code 后台会话
-```
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/readme/en/chat-dark.svg">
+    <img alt="Chat, images, rewind" src="design/readme/en/chat.svg" width="100%">
+  </picture>
+</p>
 
-| 程序 | 运行环境 | 职责 |
+- Follow transcripts in real time and send text or images. Claude can also send images back to your phone.
+- Read replies with rendered Markdown, tables, and math formulas, and copy any code block with a single tap.
+- Queue new messages while Claude is working, or tap **Send now** (立即发送) to deliver them right away.
+- Swipe left on any message you sent to rewind to the point before it. Choose conversation only, code only, or both. It works the same way as `/rewind` on your computer.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/readme/en/sessions-dark.svg">
+    <img alt="One app, many hosts" src="design/readme/en/sessions.svg" width="100%">
+  </picture>
+</p>
+
+- Manage multiple hosts in one app. The app groups sessions first by launch profile, the API endpoint used to start a session, and then by directory.
+- Start a new session from an existing launch profile, with account login (the official account signed in on the host), or with your own API endpoint and API key.
+- Stop or remove sessions, fork a new session from the current context, or start one in a new git worktree with its own directory.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/readme/en/usage-dark.svg">
+    <img alt="Progress and usage" src="design/readme/en/usage.svg" width="100%">
+  </picture>
+</p>
+
+- Inspect what each subagent spawned by Claude is doing, and see which item the task list is on.
+- Switch to a live terminal view and press keys directly.
+- Check your account's 5-hour and weekly usage, plus each session's context usage.
+- Let the host run automatic cache renewal when a session's prompt cache is about to expire, so your next message does not have to write the whole context to the cache again.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/readme/en/git-dark.svg">
+    <img alt="Git on your phone" src="design/readme/en/git.svg" width="100%">
+  </picture>
+</p>
+
+- Browse multi-branch commit timelines, commit details, and file diffs.
+- Stage or unstage files, write a message, and commit.
+- Switch branches, pull, and push.
+
+## How it connects
+
+You deploy the relay server on a Linux server with a public address. Both your phone and your host connect outbound to the relay server, so your host does not need any open inbound ports.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/readme/en/flow-dark.svg">
+    <img alt="Both your phone and your host connect outbound to the relay server. Your phone sends messages and keystrokes, and clauderc on the host types them into the Claude Code session, then sends transcripts and approval requests back to your phone." src="design/readme/en/flow.svg" width="100%">
+  </picture>
+</p>
+
+| Program | Where it runs | What it does |
 |---|---|---|
-| **中转服务器 `relay`** | 有公网地址的 Linux 服务器（Docker + HTTPS 反向代理） | 手机与目标机都主动连它，负责认证与加密通道转发 |
-| **目标机程序 `clauderc`** | 跑 Claude Code 的 macOS / Linux 电脑（Node.js 18+） | 发现后台会话、同步记录与用量，将手机操作转为按键 |
-| **Android APP** | Android 10 或更新的手机 | 扫码配对后经中转服务器远程查看和操作会话 |
+| Relay server `relay` | Linux server with a public address, Docker, and an HTTPS reverse proxy | Authenticates your phone and hosts, and forwards data between them |
+| The `clauderc` host program | macOS or Linux computer running Claude Code, with Node.js 18 or newer | Discovers background sessions, syncs transcripts and usage, and turns actions from your phone into keystrokes in the session |
+| Android app | Phone running Android 10 or newer | Pairs via QR code to view and control sessions |
 
-APK、各平台二进制与 `compose.yaml` 均在 [Releases](../../releases/latest) 发布，中转服务器镜像地址为 `ghcr.io/arcdent/clauderc-relay`。
+## Quick start
 
-**三步上手：**
+1. Start the relay server on your server with Docker, and forward HTTPS and WebSocket traffic through a reverse proxy.
+2. Run `npm i -g @arcdent/clauderc` on your host, create `agent.toml`, and run `clauderc start`.
+3. Install the APK from [Releases](../../releases/latest) on your phone, run `clauderc pair` on your host, and scan the QR code in the app to pair.
 
-1. 在服务器上用 Docker 启动中转服务器，并用反向代理转发 HTTPS / WebSocket
-2. 在每台目标机运行 `npm i -g @arcdent/clauderc`，写好 `agent.toml`，执行 `clauderc start`
-3. 手机安装 Releases 里的 APK，扫描电脑上 `clauderc pair` 显示的二维码完成配对
+Expand the sections below for the commands and configuration for each step. Prebuilt binaries for each platform and `compose.yaml` are also in Releases, and the relay server image is `ghcr.io/arcdent/clauderc-relay`.
 
 <details>
-<summary><b>1. 部署中转服务器</b></summary>
+<summary><b>1. Deploy the relay server</b></summary>
 
-服务器要有 Docker，amd64 或 arm64 都行。把地址换成自己的，一条命令拉镜像启动：
+Your server needs Docker. The relay image supports both amd64 and arm64. Replace the URL below with your own, then pull and start the container:
 
 ```sh
 docker run -d --name clauderc-relay --restart unless-stopped \
@@ -102,37 +123,37 @@ docker run -d --name clauderc-relay --restart unless-stopped \
   ghcr.io/arcdent/clauderc-relay:latest
 ```
 
-想用 Compose 管理，就把 Releases 里的 `compose.yaml` 放进服务器上的一个目录，比如 `/opt/clauderc-relay`，同目录写一个 `.env`：
+If you prefer Docker Compose, place `compose.yaml` from Releases in a directory on your server, such as `/opt/clauderc-relay`, and create a `.env` file next to it:
 
 ```sh
 PUBLIC_URL=wss://relay.example.com
 ```
 
-然后在这个目录里运行 `docker compose up -d`，以后升级运行 `docker compose pull && docker compose up -d`。
+Run `docker compose up -d` in that directory. To upgrade later, run `docker compose pull && docker compose up -d`.
 
-本机有这个仓库时，部署脚本可以经 ssh 替你做完 Compose 这几步。它等健康检查通过后打印接下来要做的事，再运行一次就是升级。服务器要有 Compose v2，ssh 登录用户要能直接执行 docker：
+If you have this repository locally, the deployment script can run the Docker Compose setup over ssh for you. Your server needs Compose v2, and the ssh user must be able to run `docker` directly. The script prints the next steps once the health check passes. Run the same command again to upgrade:
 
 ```sh
-scripts/deploy-relay.sh <ssh 主机> wss://relay.example.com
+scripts/deploy-relay.sh <ssh-host> wss://relay.example.com
 ```
 
-首次启动时，容器自动生成注册密钥，目标机凭它连接中转服务器。密钥和配对数据一起存在 Docker 卷里。
+On first startup, the relay container generates an enrollment key that hosts use to join the relay. The Docker volume stores both the enrollment key and pairing data.
 
-`.env` 和部署脚本可调的设置：
+Available settings for `.env` and the deployment script:
 
-| 设置 | 默认 | 说明 |
+| Setting | Default | Description |
 |---|---|---|
-| `.env` 的 `PUBLIC_URL` | 必填 | 手机和目标机使用的 `wss://` 地址 |
-| `.env` 的 `RELAY_BIND` | `127.0.0.1:8787` | 服务在宿主机上监听的地址 |
-| `.env` 的 `RELAY_IMAGE` | `ghcr.io/arcdent/clauderc-relay:latest` | 要运行的镜像，可以换成镜像站的地址，或固定版本如 `ghcr.io/arcdent/clauderc-relay:1.2.3` |
-| `.env` 的 `TRUSTED_PROXIES` | `172.30.87.1/32` | 信任哪些地址发来的 `X-Forwarded-For`，多个网段用逗号或空格分开，单个地址写成 `/32`。默认是 Compose 网络的网关，宿主机上的反向代理从这个地址连进容器。设为空就不信任任何代理 |
-| 本机环境变量 `SSH` | `ssh` | 部署脚本用的 ssh 命令，可以带参数，如 `SSH="ssh -p 2222"` |
-| 本机环境变量 `REMOTE_DIR` | `/opt/clauderc-relay` | 部署脚本在服务器上用的目录 |
-| 本机环境变量 `RELAY_IMAGE` | 不设置 | 设置后部署脚本把它写进服务器的 `.env` |
+| `PUBLIC_URL` in `.env` | Required | The `wss://` URL that phones and hosts connect to |
+| `RELAY_BIND` in `.env` | `127.0.0.1:8787` | Address the relay binds to on the server |
+| `RELAY_IMAGE` in `.env` | `ghcr.io/arcdent/clauderc-relay:latest` | Image to run. You can point it to a mirror or pin a version such as `ghcr.io/arcdent/clauderc-relay:1.2.3` |
+| `TRUSTED_PROXIES` in `.env` | `172.30.87.1/32` | Proxy subnets trusted for `X-Forwarded-For`, separated by commas or spaces (write a single IP with `/32`). The default is the Compose network gateway, the address a reverse proxy on the server uses to connect to the container. Leave empty to trust no proxies |
+| Local env var `SSH` | `ssh` | The ssh command the deployment script uses. You can include flags, such as `SSH="ssh -p 2222"` |
+| Local env var `REMOTE_DIR` | `/opt/clauderc-relay` | Directory the deployment script uses on the server |
+| Local env var `RELAY_IMAGE` | Unset | When set, the deployment script writes it into the server's `.env` |
 
-反向代理把 `https://relay.example.com` 转到 `127.0.0.1:8787`，要支持 WebSocket 升级。
+Configure your reverse proxy to forward `https://relay.example.com` to `127.0.0.1:8787` with WebSocket upgrade support.
 
-Caddy 配置如下：
+For Caddy:
 
 ```
 relay.example.com {
@@ -140,7 +161,7 @@ relay.example.com {
 }
 ```
 
-nginx 要带上升级头和 `X-Forwarded-For`：
+For nginx, pass the WebSocket upgrade headers and `X-Forwarded-For`:
 
 ```nginx
 location / {
@@ -153,154 +174,162 @@ location / {
 }
 ```
 
-手机开了「等你时通知」又退到后台时，中转服务器每 4 分钟才发一次心跳，好让手机少醒几次，所以反向代理至少要允许连接空闲 5 分钟，上面的 `proxy_read_timeout` 不要改短。Caddy 默认不限。
+Your reverse proxy must allow connections to stay idle for at least 5 minutes, so do not shorten `proxy_read_timeout` above. When you turn on **Notify when waiting** (等你时通知) and move the app to the background, the relay sends a heartbeat only every 4 minutes so your phone wakes less often. Caddy imposes no idle timeout by default.
 
-中转服务器按 `X-Forwarded-For` 分别统计每台手机的配对失败次数，Caddy 默认就会加这个头。上面 `docker run` 里的 `172.17.0.1` 是 Docker 默认网桥的网关，可用 `docker network inspect bridge` 核对。
+The relay counts failed pairing attempts per phone using `X-Forwarded-For`, and it only trusts that header from configured trusted proxies. Caddy adds `X-Forwarded-For` automatically. In the `docker run` command above, `172.17.0.1` is Docker's default bridge gateway; you can check yours with `docker network inspect bridge`.
 
-`curl https://relay.example.com/healthz` 返回 200 说明服务正常。
+Verify the relay is healthy by running `curl https://relay.example.com/healthz`. A `200` response means it is working.
 
-不用 Docker 时，也可以直接运行 Releases 里的 `relay-linux-<架构>`：
+If you do not use Docker, you can run `relay-linux-<arch>` from Releases directly:
 
-1. 用 `openssl rand -hex 32` 生成注册密钥，存成 600 权限的文件
-2. 按[配置](#配置)一节写 `relay.toml`
-3. 运行 `relay serve --config <relay.toml 的路径>`
+1. Generate an enrollment key with `openssl rand -hex 32` and save it to a file with `600` permissions.
+2. Write `relay.toml` following the [Configuration](#configuration) section.
+3. Run `relay serve --config <path-to-relay.toml>`.
 
 </details>
 
 <details>
-<summary><b>2. 安装目标机程序</b></summary>
+<summary><b>2. Install the host program</b></summary>
 
-需要 Node.js 18 或更新：
+Your host needs Node.js 18 or newer:
 
 ```sh
 npm i -g @arcdent/clauderc
 clauderc --version
 ```
 
-npm 只装本机系统和架构对应的程序包，支持 macOS、Linux 的 x64 和 arm64。不用 npm 时，用 Releases 里的 `agent-<系统>-<架构>`，把下面命令里的 `clauderc` 换成它的文件名即可。
+npm installs only the package matching your host's OS and architecture. It supports macOS and Linux on x64 and arm64. If you prefer not to use npm, download `agent-<os>-<arch>` from Releases and substitute that binary name for `clauderc` in the commands below.
 
-先把服务器上的注册密钥拉到本机。下面这条对应 Compose 部署在 `/opt/clauderc-relay`，用 `docker run` 部署时，把引号里的命令换成 `docker exec clauderc-relay cat /data/enroll.key`：
+First, copy the enrollment key from your relay server to your host. The command below assumes a Docker Compose deployment in `/opt/clauderc-relay`. If you used `docker run`, replace the quoted command with `docker exec clauderc-relay cat /data/enroll.key`:
 
 ```sh
-mkdir -p ~/.config/clauderc && (umask 077; ssh <ssh 主机> 'cd /opt/clauderc-relay && docker compose exec -T relay cat /data/enroll.key' > ~/.config/clauderc/enroll.key)
+mkdir -p ~/.config/clauderc && (umask 077; ssh <ssh-host> 'cd /opt/clauderc-relay && docker compose exec -T relay cat /data/enroll.key' > ~/.config/clauderc/enroll.key)
 ```
 
-然后写 `~/.config/clauderc/agent.toml`：
+Next, create `~/.config/clauderc/agent.toml`:
 
 ```toml
 relay_url = "wss://relay.example.com"
-name = "书房的 Mac"
+name = "Study Mac"
 claude_path = "/Users/me/.nvm/versions/node/v22.23.2/bin/claude"
 enroll_key_file = "/Users/me/.config/clauderc/enroll.key"
 ```
 
-先在前台试跑，确认能连上，再放到后台运行：
+Test it in the foreground first to confirm it connects to the relay, then run it in the background:
 
 ```sh
-clauderc run     # 前台运行，Ctrl+C 结束
-clauderc start   # 在后台运行，关掉终端也不停
-clauderc stop    # 结束后台运行
+clauderc run     # Run in the foreground; press Ctrl+C to stop
+clauderc start   # Run in the background; keeps running after you close the terminal
+clauderc stop    # Stop the background process
 ```
 
-同一份配置只能运行一个，已经有一个在运行时，再执行 `clauderc run` 会提示它的进程号并退出。
+Only one instance of the `clauderc` host program can run per configuration file. If one is already running, `clauderc run` prints its PID and exits.
 
-后台运行的进程号和日志写在配置文件同目录的 `agent.pid`、`agent.log`。想开机自动运行，就装成服务，不要和 `clauderc start` 同时用：
+Background runs write the PID and logs to `agent.pid` and `agent.log` in the same directory as the config file.
+
+To start the host program automatically when the computer starts, install it as a system service. Do not run it alongside `clauderc start`:
 
 ```sh
-clauderc service install            # 写服务文件并打印启用命令
-clauderc service install --dry-run  # 只打印，不写文件
+clauderc service install            # Write the service file and print the enable command
+clauderc service install --dry-run  # Print the output without writing any files
 ```
 
-命令不会自己启用服务，按它打印的命令执行即可。服务文件和日志的位置：
+Installing does not enable the service automatically. Run the command it prints to enable it. Service file and log locations:
 
-| 系统 | 服务文件 | 日志 |
+| OS | Service file | Log |
 |---|---|---|
 | macOS | `~/Library/LaunchAgents/clauderc.agent.plist` | `~/Library/Logs/clauderc-agent.log` |
 | Linux | `~/.config/systemd/user/clauderc-agent.service` | |
 
-Linux 上想在没登录时也运行，再执行一次 `loginctl enable-linger $USER`。
+On Linux, run `loginctl enable-linger $USER` if you want the service to stay running when you are not logged in.
 
-以服务方式运行前，先看这几条：
+Keep these points in mind before running as a system service:
 
-- 服务文件里写的是当前 Node.js 版本的 npm 全局目录下的程序路径。用 nvm 换了 Node.js 版本并在新版本下重装后，要再执行一次 `clauderc service install`，否则服务还在跑旧目录里的程序。
-- 服务的 PATH 里通常找不到 nvm 装的 claude，所以 `claude_path` 要写绝对路径。
-- 新建会话的接口、API key 和模型都在 APP 里填，服务的运行环境里不用配 `ANTHROPIC_BASE_URL` 这类变量。唤醒会话时用的是那个会话自己记下的启动参数。
+- The service file points to the global npm install path for your current Node.js version. If you switch Node.js versions with nvm and reinstall there, run `clauderc service install` again, or the service will keep running the binary from the old directory.
+- A service's `PATH` usually does not include a `claude` binary installed via nvm, so set `claude_path` to an absolute path.
+- The service environment does not need variables such as `ANTHROPIC_BASE_URL`. You enter the API endpoint, API key, and model in the app when starting a new session, and waking an existing session reuses its own recorded launch arguments.
 
 </details>
 
 <details>
-<summary><b>3. 安装 APP 并配对</b></summary>
+<summary><b>3. Install the app and pair</b></summary>
 
-把 Releases 里的 APK 装到手机上。然后在任意一台目标机上运行：
+Install the APK from Releases on your phone. Then run this command on any host:
 
 ```sh
 clauderc pair
 ```
 
-终端会显示二维码和截止时间，用 APP 扫码完成配对。配对码 5 分钟内有效，只能用一次。
+Your terminal prints a QR code and its expiration time. Scan it with the app to pair. Each pairing code expires in 5 minutes and works once.
+
+Once paired, you can list or revoke paired phones from any host:
 
 ```sh
-clauderc devices         # 列出已配对的手机
-clauderc revoke <id>     # 吊销一台手机，它的连接会立即断开
+clauderc devices         # List paired phones
+clauderc revoke <id>     # Revoke a phone and disconnect it immediately
 ```
 
-不想用了，停掉目标机上的服务，再在服务器上停掉容器：Compose 部署的在它的目录里运行 `docker compose down`，`docker run` 部署的运行 `docker rm -f clauderc-relay`。
+When you stop using clauderc, stop the service on each host first, then stop the relay container. For Docker Compose, run `docker compose down` in the deployment directory. For `docker run`, run `docker rm -f clauderc-relay`.
 
 </details>
 
-## 配置
+## Configuration
 
 <details>
-<summary><b>中转服务器 <code>relay.toml</code></b>（只在不用 Docker 时手写）</summary>
+<summary><b>Relay server <code>relay.toml</code></b> (only needed without Docker)</summary>
 
-用 Docker 部署时，容器按 `PUBLIC_URL` 和 `TRUSTED_PROXIES` 自动生成这个文件，不用手写。
+When you deploy with Docker, the container generates this file from `PUBLIC_URL` and `TRUSTED_PROXIES` automatically, so you do not need to write it.
 
-| 键 | 必填 | 说明 |
+| Key | Required | Description |
 |---|---|---|
-| `listen` | 否 | 本机监听地址，默认 `127.0.0.1:8787`。对外由反向代理提供 HTTPS |
-| `public_url` | 是 | 手机和目标机使用的 `wss://` 地址，会直接写进配对二维码 |
-| `enroll_key_file` | 是 | 注册密钥文件，权限必须是 600 或更严 |
-| `state_file` | 是 | 状态文件路径，存目标机列表和已配对手机的凭证摘要，权限 600 |
-| `trusted_proxies` | 否 | 可信代理的网段列表，如 `["172.30.87.1/32"]`。直连地址在这些网段里时，才按 `X-Forwarded-For` 认出手机的地址。回环地址总是可信，反向代理和中转服务器在同一台机器上直接运行时不用写 |
+| `listen` | No | Local address the relay listens on. Defaults to `127.0.0.1:8787`. Put a reverse proxy in front for HTTPS |
+| `public_url` | Yes | The `wss://` URL that phones and hosts connect to. Embedded directly into pairing QR codes |
+| `enroll_key_file` | Yes | Path to the enrollment key file. Permissions must be `600` or stricter |
+| `state_file` | Yes | Path to the state file storing the host list and credential digests of paired phones, with `600` permissions |
+| `trusted_proxies` | No | List of trusted proxy subnets, such as `["172.30.87.1/32"]`. The relay uses `X-Forwarded-For` to identify a phone's IP only when the direct connection comes from these subnets. Loopback addresses are always trusted, so you can omit this when the reverse proxy runs directly on the same server |
 
 </details>
 
 <details>
-<summary><b>目标机 <code>agent.toml</code></b>（默认 <code>~/.config/clauderc/agent.toml</code>）</summary>
+<summary><b>Host <code>agent.toml</code></b> (default <code>~/.config/clauderc/agent.toml</code>)</summary>
 
-每个命令都可以用 `--config <路径>` 指定其他配置文件。
+Every command accepts `--config <path>` to use a different config file.
 
-| 键 | 必填 | 说明 |
+| Key | Required | Description |
 |---|---|---|
-| `relay_url` | 是 | 中转服务器地址，只接受 `https://` 或 `wss://` |
-| `name` | 否 | 手机上显示的名字，默认是主机名 |
-| `claude_path` | 否 | claude 可执行文件，默认按 PATH 查找 `claude`。不能是会补参数的包装脚本 |
-| `enroll_key_file` | 二选一 | 注册密钥文件，权限必须是 600 或更严 |
-| `claude_dir` | 否 | Claude Code 的数据目录，默认 `~/.claude` |
+| `relay_url` | Yes | Relay server URL. Accepts `https://` or `wss://` only |
+| `name` | No | Display name for this host in the app. Defaults to the hostname |
+| `claude_path` | No | Path to the `claude` executable. Defaults to looking up `claude` on `PATH`. Must not be a wrapper script that adds arguments |
+| `enroll_key_file` | Yes, unless set by env var | Path to the enrollment key file. Permissions must be `600` or stricter |
+| `claude_dir` | No | Claude Code data directory. Defaults to `~/.claude` |
 
-注册密钥也可以用环境变量 `CLAUDERC_ENROLL_KEY` 提供，设置后优先于 `enroll_key_file`。
+You can also pass the enrollment key in the `CLAUDERC_ENROLL_KEY` environment variable, which takes precedence over `enroll_key_file`.
 
-目标机程序会在 `agent.toml` 所在目录生成下面这些文件，都不需要手动改：
+The `clauderc` host program creates the following files in the same directory as `agent.toml`. You do not need to edit them:
 
-- `machine-id` 是这台目标机的标识，首次运行时生成。把配置拷到别的电脑时不要带上它，否则后运行的那台会被中转服务器拒绝
-- `profiles.json` 记着见过的启动档位和每个档位最近一次的启动参数，会话全部移出后分组仍然显示，手机选档位新建时也从这里取接口和模型，权限 600
-- `forks.json` 记着目标机替账户登录的会话 Fork 出的新会话分别来自哪一条，会话页靠它把新会话挂在原会话下面
-- `launch/` 放新建会话用的文件
-  - 账户登录用的设置副本和自定义接口的 API key，权限 600
-  - `launch/user-skills/` 里只有一个指向 `~/.claude/skills` 的软链，账户登录的会话靠它用上个人技能
-- `agent.pid` 和 `agent.log` 是 `clauderc start` 在后台运行时的进程号和日志
-- `agent.lock` 保证同一份配置只运行一个，里面写着正在运行的进程号
+- `machine-id` identifies this host. The host program generates it on first run. Do not copy it to another host, or the relay will reject the second host when it starts.
+- `profiles.json` stores discovered launch profiles and the latest launch arguments for each profile, with `600` permissions. Profile groups stay visible even after you remove all sessions, and the app reads the API endpoint and model from this file when you start a session from a launch profile.
+- `forks.json` tracks the parent of each session forked from an account login session, so the session list can nest forks under their original session.
+- `launch/` holds files used when starting new sessions.
+  - Settings copies for account login and API keys for custom endpoints (with `600` permissions).
+  - `launch/user-skills/`, a directory containing only a symlink to `~/.claude/skills` so account login sessions can load your personal skills.
+- `agent.pid` and `agent.log` store the PID and logs while `clauderc start` runs in the background.
+- `agent.lock` ensures only one host program runs per configuration file and records the active PID.
 
-用账户登录新建的会话不读 `~/.claude/settings.json`，个人技能要靠 `launch/user-skills/` 接回来，而 Claude Code 只接受信任过的目录。第一次用账户登录新建会话时，目标机会在这个目录里替你点一次 Claude Code 的信任提示，之后的会话都带个人技能。万一自动信任没成功，这次新建会报错，按提示在目标机上进入 `launch/user-skills/` 运行一次 `claude`，选「Yes, I trust this folder」，再重新新建。
+The first time you start a session with account login, the host program automatically accepts Claude Code's folder trust prompt in `launch/user-skills/` so subsequent sessions include your personal skills. Account login sessions do not read `~/.claude/settings.json`, so they load personal skills through that directory, and Claude Code only loads skills from trusted directories.
 
-5 小时和每周用量是目标机程序拿 Claude Code 的登录凭证向 `api.anthropic.com` 查的。凭证在 macOS 上从钥匙串里的 `Claude Code-credentials` 读，其他情况读 `~/.claude/.credentials.json`。电脑上没有登录官方账号时，APP 不显示用量。
+If automatic trust fails, that launch returns an error. Follow the message: go to `launch/user-skills/` on the host, run `claude` once, select "Yes, I trust this folder", and start the session again.
+
+The host program queries `api.anthropic.com` for 5-hour and weekly usage with your Claude Code login credentials. On macOS, it reads credentials from `Claude Code-credentials` in Keychain; on other systems, it reads `~/.claude/.credentials.json`. If you are not signed in to an official account on the host, the app does not show usage.
+
+The app does not show a task list for sessions that set `CLAUDE_CODE_TASK_LIST_ID`, belong to a multi-agent team, or use `TodoWrite`.
 
 </details>
 
-## 开发
+## Development
 
-构建、测试和开发规则见 [AGENTS.md](AGENTS.md)。
+See [AGENTS.md](AGENTS.md) for build, test, and development guidelines.
 
-## 许可证
+## License
 
-以 [AGPL-3.0](LICENSE) 许可证发布。
+Released under the [AGPL-3.0](LICENSE) license.
