@@ -17,6 +17,7 @@ clauderc-app/
 ├── android/                Kotlin + Compose 工程
 ├── design/ui-mockup/       界面高保真稿（HTML）
 ├── design/app-icon/icon.svg 应用图标的矢量原稿，android 的 ic_launcher_* 和 README 的图标都照它画
+├── design/readme/          README 的横幅、流程图和功能图，en、zh-CN 各一套，每张有深浅两版 SVG，文字已转成路径
 ├── design/screenshots/     README 和 npm 页面的封面图，即 ./gradlew testDebugUnitTest -Pscreens 合成的 readme-cover*.png
 ├── test/e2e/               中转服务器、目标机、模拟手机一起跑的端到端测试，用假的 claude
 ├── test/e2e/claude/        对真实 Claude Code 的回归测试，带 e2e 构建标签，手动运行
